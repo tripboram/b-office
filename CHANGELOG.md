@@ -7,7 +7,41 @@
 
 ## [Unreleased]
 
-(없음 — 다음 작업은 V1.2 설계·구현 시 추가)
+V1.2 설계 보완(2026-11-28, CTO & CSO 지시서 5절 TASK 01~06)을 `docs/SUPABASE_DESIGN.md`에 반영했다. `dev`에만 있으며 **운영에는 반영되지 않는다**(`main` = `743f5bc`, V1.1.0).
+
+### Added (Unreleased)
+- 상태값 단일 정의(`public.task_status`)·`done_changed_at`·완료 시각 단일 트리거·patch의 생략/NULL 구분
+- 쓰기 RPC 표준 골격(7.1 단일 `update_task`)·`SECURITY DEFINER` 호출자 검증 표준(6.5)
+- `localStorage` 전 필드 매핑표, 자동 중복 제거 제한, 재실행 멱등·`on conflict` 호환성·롤백 시 수정분 보존
+- V1.4 실행 정합성(`claim_result` 구분·타임아웃/상태 불명/외부 대조·DB 선점과 외부 멱등키 분리)
+- Supabase 무료 플랜 조건(2026-11-28 확인)과 CEO 1회 설정 목록(16절)
+
+## [1.1.0] — 2026-11-28
+
+**운영 배포 완료.** `dev @ 85d96a5`를 `main`에 병합해 V1.1.0을 배포했다. CTO & CSO 최종 승인(`dev @ 85d96a5`)과 CEO 명시적 승인(2026-11-28 23:41 KST)에 따른 배포다.
+
+### Added
+- `index.html` `<head>`에 `<meta name="robots" content="noindex, nofollow" />`(1줄, 그 외 코드 변경 없음)
+- 협업 문서 6종(`AGENTS.md`, `ARCHITECTURE.md`, `CHANGELOG.md`, `ROADMAP.md`, `TASKS.md`, `docs/SUPABASE_DESIGN.md`)
+- 릴리스 태그 `v1.1.0`(병합 커밋 `743f5bc`)
+
+### Changed
+- 운영 브랜치 `main`: `fc4d784` → `743f5bc`(PR #1, merge commit 방식). `dev`는 `85d96a5` 그대로 보존.
+- GitHub Pages 최신 빌드 = `743f5bc`, status `built`.
+
+### Verified (운영 URL 실측)
+- `https://tripboram.github.io/b-office/` HTTP **200**, 587,551 bytes, 응답 본문 SHA-256 = `main:index.html` SHA-256(`f855f36f…`) 일치.
+- 라이브 HTML에 `noindex, nofollow` 메타 존재.
+- Playwright Chromium(데스크톱 1440×900 / 모바일 390×844 iPhone UA) **58/58 검사 통과**: 5개 탭·7개 파트, 일러스트 렌더(1600×1000), 모션 ON/OFF 실제 동작(`float 5.6s` ↔ `none`), 체크리스트 추가·기한 파싱·완료·삭제, 메모 저장·새로고침 유지, GPT/벨라/합동 브리프, JSON 내보내기·불러오기·초기화, 기존 `b-office-v1` 스키마 유지·옛 데이터 로드, 콘솔·JS 오류 0, 모바일 가로 스크롤 0.
+- 스크린샷 11장: `work/b-office-v1.1-prod-shots/`(저장소 외부).
+
+### Not changed (의도적)
+- 오피스 일러스트·캐릭터·색상·레이아웃·애니메이션, 5개 탭, 7개 파트, 체크리스트·메모·브리프·JSON 백업 기능, `localStorage`(`b-office-v1`, `version: 1`) 구조 — 코드·데이터 구조 변경 없음.
+- 실제 iPhone Safari 실기 확인은 CEO 별도 항목으로 남긴다.
+
+### Known issues
+- `noindex`는 검색 노출만 줄인다(V1.2 인증 전까지 URL을 아는 사람은 접근 가능).
+- 재작성 전 커밋 SHA의 GitHub 캐시에 옛 이메일이 남아 있다(도달 불가 dangling 객체, 지원팀 퍼지 요청 문구 준비됨).
 
 ## [1.1.0-dev] — 2026-11-28
 
