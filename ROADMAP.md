@@ -9,7 +9,7 @@
 |---|---|---|
 | V1.0 | 최초 공개 (단일 HTML 데스크) | ✅ 배포 완료 |
 | V1.1 | 개발 환경 분리 및 보안 (+ CTO 보완 반영) | ✅ **V1.1.0 배포 완료**(`743f5bc`) |
-| V1.2 | 로그인 및 클라우드 데이터 동기화 | 🟡 설계·SQL 준비 완료 · Cel CTO 검수·CEO 설정 대기 |
+| V1.2 | 로그인 및 클라우드 데이터 동기화 | 🟡 설계·SQL 준비 완료(2차 개정) · Cel CTO 검수·CEO 설정 대기 |
 | V1.3 | 대표 결재함, 업무 보고, 공통 기억 | ⬜ 대기 |
 | V1.4 | Bella 실무 연동 및 자동화 | ⬜ 대기 |
 | V2.0 | 웹 내 AI 직접 대화 및 자동 협업 (선택) | ⬜ 보류 |
@@ -52,7 +52,7 @@
 - 오프라인 캐시로 `localStorage` 유지.
 - 동시 수정 방지(`version` 낙관적 잠금) — RPC·직접 테이블 경로 모두 가드.
 
-**Pre-SQL 산출물(2026-11-29)**: `supabase/01_schema.sql`(스키마·RLS·권한·트리거) · `supabase/02_rpc.sql`(사람용 7 + 벨라용 3 RPC) · `supabase/03_verify_security_and_concurrency.sql`(검증 41항목) · `docs/V1.2_MIGRATION_AND_TEST_PLAN.md`(12행 매핑표·드라이런·롤백·실패 주입).
+**Pre-SQL 산출물(2026-11-29, 2차 개정)**: `supabase/01_schema.sql`(스키마·RLS·권한·트리거·이관 보호 컬럼) · `supabase/02_rpc.sql`(사람용 8 + V1.4용 3 비활성) · `supabase/03_verify_security_and_concurrency.sql`(검증 **53항목**, 실행별 `run_id`) · `supabase/tools/sql_static_check.py`(재현 가능한 정적 검사) · `docs/V1.2_MIGRATION_AND_TEST_PLAN.md`(매핑표·드라이런·롤백·실패 주입·HTTP/동시성 계획). CTO 재검수 지적 TASK 01~05(`pg_catalog.nullif`·`min(uuid)`·생성 순서·이관 보호·검증 안전성·소유자 등록)를 반영했다.
 
 **완료 조건**: 두 기기에서 동일 데이터 확인, 이관 전후 항목 수·완료 수 일치, 롤백 리허설 1회, 정상 흐름 + 비인가/우회 시도 테스트 통과(`docs/SUPABASE_DESIGN.md` 12.2절).
 

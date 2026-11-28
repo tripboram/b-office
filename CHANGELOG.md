@@ -7,20 +7,50 @@
 
 ## [Unreleased]
 
+### Fixed (2026-11-29, V1.2 Pre-SQL 2차 — CTO 재검수 TASK 01~05 반영, `dev` 전용, 스테이징 미실행)
+
+**TASK 01 — PostgreSQL 실제 실행 호환성**
+- `pg_catalog.nullif(...)` 5곳을 표준 `NULLIF(...)` 로 교체(문법 요소라 스키마 한정 불가). 파일 전체의 `pg_catalog.` 참조를 감사해 특수 구문 한정 0건으로 정리.
+- `private.owner_id()` 의 `min(o.user_id)`(uuid 집계 없음) 제거 → `count(*)` 로 1행 검증 후 `ORDER BY created_at, user_id LIMIT 1` 로 결정적 선택.
+- `private.log_event()` 를 `public.activity_logs` 테이블·부분 인덱스 **뒤(6-9절)** 로 이동. SQL 언어 함수 본문은 생성 시점에 파싱되므로 순서가 틀리면 즉시 실패한다. 생성 순서 전체를 정적 검사기로 확인.
+- `pg_policy.polcmd` 비교를 `::text` 로 캐스팅(`"char"` vs text 연산자 모호성 제거).
+
+**TASK 02 — 이관 시 사용자 변경사항 보호**
+- `tasks.user_edited`·`tasks.user_modified_at`, `settings.user_edited`·`settings.user_modified_at` 추가. `update_task`·`delete_task`·`restore_task`·`upsert_setting` 이 `true` 로 세운다(`source` 만으로 판단하지 않는다).
+- `public.restore_task(uuid, integer)` 신설 — 삭제된 업무 복원은 **대표의 명시적 호출**로만. 이관 배치는 삭제된 행을 되살리지 않고 `skipped_deleted` 로 집계.
+- `import_local_backup` 재설계: 상태 분류(inserted/updated/unchanged/protected/skipped_deleted/part_changed/conflict) + 무변경 UPDATE 생략 + `part_id` 변경 반영·보고 + 설정 보호(`private.import_setting`).
+- `private.migration_batches(owner_id, batch_id, payload_hash, …)` 신설 — 같은 배치 ID + 같은 내용은 `replayed=true` 로 쓰기 0, 같은 배치 ID + **다른 내용**은 `P0001 batch_payload_mismatch` 로 거부.
+
+**TASK 03 — 검증 스크립트 안전성**
+- 실행마다 고유 `run_id`(uuid) 발급, 모든 합성 값(제목·`legacy_id`·설정 키·배치 ID·멱등키)에 접두사 부여.
+- **광범위 DELETE 제거**: `action = 'migration.import'` 전체 삭제, `legacy_id like 'verify-%'` 삭제를 없애고 이 실행의 ID·접두사만 지운다.
+- 정리 후 사전/사후 스냅샷(행 수·내용 해시·기존 설정 `version`) 비교 Z01·Z02 추가, SQL Editor 트랜잭션 동작 문서화.
+
+**TASK 04 — 인증·소유자 등록 안전성**
+- `auth.users` 1행 자동 등록 **제거** → `01_schema.sql` 10절 `c_owner` 에 대표 UUID 명시 입력. 자리표시자·형식 오류·미존재·기존 소유자 불일치 시 **전체 롤백**.
+- `private` 접근 범위 정리: 테이블 2개는 클라이언트 권한 0 + RLS, `authenticated` 가 실행 가능한 헬퍼는 `is_owner()` 하나뿐. S16·S17·C06 검사 추가.
+
+**TASK 05 — 자기점검·테스트 정확성**
+- 자기점검을 **B. Office 객체 이름 기준**으로 한정하고, 정책 25개를 이름·명령·역할·정책식까지 확인. `SKIP` 을 PASS 로 쓰지 않도록 요약 문구 수정.
+- **V1.4 외부 실행 RPC 3개(`claim_approval`·`complete_approval`·`reconcile_stale_executions`) `REVOKE ALL`**(service_role 포함). 정의만 남기고 V1.2 에서는 실행 권한 0 — S10 이 검사하고, 로직은 소유자 권한으로 B21~B25 에서 검증.
+- 검사 확대: 41 → **53개**(S19 · B26 · C06 · Z02). 이관 후 수정(B14)·삭제(B13)·설정 보호(B17)·무변경(B15)·파트 변경(B16)·배치 재사용 거부(B12)·복원(B19) 추가.
+- `supabase/tools/sql_static_check.py` — 재현 가능한 정적 검사기(구문·plpgsql 본문·SQL 특수 구문·uuid 집계·생성 순서·`ON CONFLICT` 추론·컬럼 존재·함수 시그니처). 음성 시험 3종으로 검출력 확인.
+
 ### Added (2026-11-29, V1.2 Pre-SQL 준비 — `dev` 전용, 스테이징 미실행)
 - `supabase/01_schema.sql` — 실행 가능한 스키마 1차 적용본. 7개 테이블, `public.task_status` enum(5값, `todo`/`doing` 없음), 부분 고유 인덱스 5개 + `projects` 부분 인덱스, `task_guard` 단일 트리거(version·완료 시각·전이표)·`*_touch`·결재 전이 가드, RLS 25정책(`anon` 정책 없음), 도메인 테이블 **읽기 전용(A안)**, `activity_logs` 쓰기 전면 차단, `private` 헬퍼(`is_owner`·`owner_id`·`assert_human_owner`·`assert_pickle_caller`·`caller_role`·`patch_text`·`patch_date`·`log_event`), `ALTER DEFAULT PRIVILEGES ... REVOKE EXECUTE`, 소유자·설정 시드, 적용 자기점검.
 - `supabase/02_rpc.sql` — RPC 10개. 사람용 7(`create_task`·`update_task`·`delete_task`·`upsert_setting`·`create_approval`·`decide_approval`·`import_local_backup`), 벨라용 3(`claim_approval`·`complete_approval`·`reconcile_stale_executions`). 전부 `security definer` + `set search_path = ''` + 첫 줄 호출자 검증 + 같은 트랜잭션 감사 로그 + 역할별 `grant execute`.
 - `supabase/03_verify_security_and_concurrency.sql` — 스테이징 전용 검증 스크립트 41개 검사(S 구조·권한 15 / B 동작·멱등 21 / C RLS 실제 5). 합성 데이터만, 단일 트랜잭션, 자동 정리, FAIL/SKIP/PASS 요약 출력.
 - `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` — 12행 `localStorage` 매핑표, 이관 JSON 계약, 합성 세트 3종, 드라이런(V1~V12), 롤백, 실패 주입(F1~F7), 12.2 대응표.
 
-### Verified (2026-11-29)
-- libpg_query(PG18 문법) 파서로 3개 파일 **254문장 + plpgsql 본문 66개** 검사 → 구문 오류 0.
-- INSERT 72·UPDATE 10·DELETE 4문장의 컬럼 이름·개수를 테이블 정의와 대조 → 불일치 0.
-- `ON CONFLICT` 추론 8곳을 부분 고유 인덱스·제약 정의(조건 포함)와 대조 → 42P10 위험 0.
-- `todo`/`doing` 미사용, definer 함수 10개 `search_path` 고정, GRANT/REVOKE 대상 함수 존재 확인.
+### Verified (2026-11-29, 2차 기준)
+- libpg_query(PG18.6 문법, pglast 8.9)로 3개 파일 **287문장 + plpgsql 본문 79개 + 본문 내 SQL 371개** 검사 → 구문 오류 0.
+- INSERT/UPDATE 컬럼 이름을 테이블 정의와 대조 → 불일치 0(음성 시험: 없는 컬럼 주입 시 검출).
+- 생성 순서(의존성) 검사 → 위반 0(음성 시험: `log_event` 를 `activity_logs` 앞으로 옮긴 사본에서 검출).
+- `ON CONFLICT` 추론 8곳을 부분 고유 인덱스 정의(조건 포함)와 대조 → 42P10 위험 0.
+- `pg_catalog.nullif` 등 SQL 특수 구문 한정 0건, `min(uuid)`/`max(uuid)` 0건, `todo`/`doing` 미사용, definer 11개 `search_path` 고정, V1.4 RPC 3개 실행 권한 0.
 
 ### Not verified (정직하게)
-- **실행·의미 검증은 하지 않았다**: RLS 실제 차단, 트리거 동작, `SET ROLE`, `auth.uid()` 연동, Supabase 기본 권한 구성. 작업 환경에 PostgreSQL **서버**가 없고(클라이언트만) `b-office-staging` 실행은 Cel CTO 검수 전 금지다. `03` 스크립트로 스테이징에서 확인한다.
+- **실행·의미 검증은 하지 않았다**: RLS 실제 차단, 트리거 동작, `SET ROLE`, `auth.uid()` 연동, Supabase 기본 권한 구성, `CREATE FUNCTION` 시점의 타입·연산자 해석. 작업 환경에는 **실행 가능한 PostgreSQL 서버가 없다** — 번들 16.2 바이너리는 있으나 컨테이너에 `/etc/passwd` 가 없어 `getpwuid(1000)` 이 실패하고 비특권 user namespace 도 막혀 `initdb`/`postgres` 를 띄울 수 없다. `b-office-staging` 실행은 Cel CTO 검수 전 금지다. `03` 스크립트로 스테이징에서 확인한다.
 - 실제 `anon` 키 HTTP 응답, 브라우저 로그인·동기화, 실데이터 이관은 범위 밖(미실시).
 
 ### Changed (2026-11-29)

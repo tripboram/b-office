@@ -13,7 +13,7 @@ B. Office 경영진의 공식 명칭은 아래와 같다(문서·지시서·보�
 
 - 저장소: `tripboram/b-office` (Public · GitHub Pages로 서빙)
 - 운영 주소: `https://tripboram.github.io/b-office/`
-- 문서 기준 버전: V1.1 + V1.2 준비(Pre-SQL) (`dev` 브랜치)
+- 문서 기준 버전: V1.1 + V1.2 준비(Pre-SQL, 2차 개정) (`dev` 브랜치)
 
 ---
 
@@ -93,7 +93,11 @@ B. Office 경영진의 공식 명칭은 아래와 같다(문서·지시서·보�
 - SQL 파일에는 실제 업무 제목·메모·금액·예약번호·이메일을 넣지 않는다. 예시는 `verify-…` 같은 자리표시자를 쓴다.
 - `service_role`(secret) 키·DB 비밀번호·연결 문자열을 파일·주석·로그에 넣지 않는다. 공개 가능한 것은 프로젝트 URL과 publishable 키뿐이다.
 - 스키마 변경은 **문서(설계) → SQL → 검증 스크립트** 순서로 함께 갱신한다(한쪽만 바꾸지 않는다).
-- SQL 파일을 바꾸면 파서 검사(구문)와 `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` 11절의 확인 항목을 다시 돌리고 결과를 보고에 적는다.
+- SQL 파일을 바꾸면 정적 검사(**`python3 supabase/tools/sql_static_check.py supabase/01_schema.sql supabase/02_rpc.sql supabase/03_verify_security_and_concurrency.sql`**)와 `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` 11절의 확인 항목을 다시 돌리고 결과를 보고에 적는다.
+- **SQL 특수 구문을 스키마 한정하지 않는다**: `pg_catalog.nullif`·`pg_catalog.coalesce`·`pg_catalog.cast`·`pg_catalog.extract`·`pg_catalog.current_timestamp` 등은 문법 요소라 함수가 아니다(실행 시 `does not exist`). `pg_catalog.` 는 실제 `pg_proc` 함수에만 붙인다.
+- **`min(uuid)`·`max(uuid)` 를 쓰지 않는다**(집계 없음). 하나를 고를 때는 `ORDER BY … LIMIT 1`.
+- **생성 순서**: 테이블을 참조하는 함수·인덱스·트리거·정책은 그 테이블 뒤에 정의한다. SQL 언어 함수는 생성 시점에 본문이 파싱된다.
+- `03` 스크립트의 합성 데이터는 **실행별 `run_id` 접두사**로만 만들고, 정리도 그 범위로만 한다(광범위 `DELETE`·`like 'verify-%'` 금지). `SKIP` 을 통과로 보고하지 않는다.
 
 ## 6. 커밋 규칙
 

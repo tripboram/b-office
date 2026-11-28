@@ -2,7 +2,7 @@
 
 상태 범례: ✅ 완료 · 🟡 완료(검토 대기) · 🔄 진행 중 · ⬜ 대기 · ⛔ 보류 · ⚠️ 미검증
 
-기준 브랜치: `dev` (V1.2 설계 반영) · 운영 태그: `v1.1.0`(`743f5bc`) · 최종 갱신: 2026-11-28
+기준 브랜치: `dev` (V1.2 설계 반영) · 운영 태그: `v1.1.0`(`743f5bc`) · 최종 갱신: 2026-11-29
 구성: **CEO**(대표) · **CHIEF & COO** Bella(벨라) · **CTO & CSO** Celeste(셀레스테, Cel)
 
 ---
@@ -141,21 +141,33 @@ CEO가 `b-office-staging`(`https://adqnpldmoqmzrvjcwxl.supabase.co`, Northeast A
 | # | 산출물 | 상태 | 내용 |
 |---|---|---|---|
 | 1 | `supabase/01_schema.sql` | 🟡 | 7개 테이블·`task_status` enum·부분 고유 인덱스·`task_guard` 단일 트리거·RLS 25정책·권한 회수(A안)·기본 EXECUTE 회수·소유자/설정 시드·적용 자기점검 |
-| 2 | `supabase/02_rpc.sql` | 🟡 | 사람용 7 + 벨라용 3 RPC. 전부 `security definer` + `search_path=''` + 호출자 검증 + 같은 트랜잭션 감사 로그 |
-| 3 | `supabase/03_verify_security_and_concurrency.sql` | 🟡 | S(구조·권한 15) + B(동작·멱등 21) + C(RLS 실제 5) = 41개 검사. 합성 데이터만, 자동 정리 |
-| 4 | `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` | 🟡 | 12행 매핑표, 이관 JSON 계약, 합성 세트 3종, 드라이런·검증(V1~V12)·롤백·실패 주입(F1~F7), 12.2 대응표 |
+| 2 | `supabase/02_rpc.sql` | 🟡 | 사람용 8(`restore_task` 포함) + V1.4용 3(**EXECUTE 권한 0, 비활성**). 전부 `security definer` + `search_path=''` + 호출자 검증 + 같은 트랜잭션 감사 로그 |
+| 3 | `supabase/03_verify_security_and_concurrency.sql` | 🟡 | S(구조·권한 19) + B(동작·이관·멱등 26) + C(RLS 실제 6) + Z(정리 자기검증 2) = **53개 검사**. 실행별 `run_id` 합성 데이터만, 실행 범위 정리 |
+| 4 | `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` | 🟡 | 12행 매핑표, 이관 계약, 합성 세트 3종, 드라이런·검증(V1~V15)·롤백·실패 주입(F1~F9), 12.2 대응표, **파일별 실행·복구(11절)**, **스테이징 인증 분리(12절)**, **HTTP(13절)·동시성(14절) 계획** |
 | 5 | 검수 번들 | 🟡 | `documents/b-office-v1.2-pre-sql-review-bundle.zip` + 보고서 `documents/b-office-v1.2-pre-sql-report.md` |
+
+**개정 2차 (2026-11-29, CTO 재검수 지적 TASK 01~05 반영)**
+
+| # | 지적 | 수정 |
+|---|---|---|
+| TASK 01 | PostgreSQL 실제 실행 호환성 | `pg_catalog.nullif(...)` → `NULLIF(...)`(5곳), `min(uuid)` 제거 → `ORDER BY created_at, user_id LIMIT 1`, **`private.log_event` 를 `public.activity_logs`·인덱스 뒤(6-9절)로 이동**(생성 순서), `polcmd` 비교 `::text` 캐스팅 |
+| TASK 02 | 이관 시 사용자 변경 보호 | `tasks.user_edited`·`settings.user_edited`(+`user_modified_at`) 도입. `update_task`·`delete_task`·`restore_task`·`upsert_setting` 이 세운다. 삭제된 항목 **되살리지 않음**(`skipped_deleted`, 복원은 `restore_task` 로만), 무변경 UPDATE 생략(`unchanged`), `part_id` 변경 반영·보고, `private.migration_batches(batch_id, payload_hash)` 로 **같은 배치 다른 내용 거부** |
+| TASK 03 | 검증 스크립트 안전성 | 실행별 `run_id`(uuid) 도입, **광범위 DELETE 제거**(`action='migration.import'`·`like 'verify-%'`), 정리 후 **사전/사후 해시 비교(Z01·Z02)**, SQL Editor 트랜잭션 동작 문서화 |
+| TASK 04 | 인증·소유자 등록 | `auth.users` 1행 자동 등록 **제거** → 10절 `c_owner` UUID **명시 입력**(형식·존재·불일치 시 전체 롤백), private 접근을 `is_owner()` 하나로 제한하고 S16·S17·C06 으로 검사 |
+| TASK 05 | 자기점검·테스트 정확성 | 자기점검을 **B. Office 객체 이름 기준**으로 한정(정책 25개를 이름·명령·역할·정책식까지), `SKIP` 을 PASS 로 쓰지 않음(요약 문구), **V1.4 RPC 3개 `REVOKE ALL`**(service_role 포함) + S10 검사, HTTP·동시성·이관 후 수정/삭제/재실행 테스트 계획 추가 |
 
 **검증 결과(이번 단계에서 실제로 한 것)**
 
 | 항목 | 방법 | 결과 |
 |---|---|---|
-| 구문 | libpg_query(PG18 문법) 파서로 3개 파일 254문장 + plpgsql 본문 66개 검사 | ✅ 오류 0 |
-| 컬럼 | INSERT 72·UPDATE 10·DELETE 4문장의 컬럼명·개수를 테이블 정의와 대조 | ✅ 불일치 0 |
-| `ON CONFLICT` 추론 | 8곳을 부분 고유 인덱스·제약 정의(조건 포함)와 대조 | ✅ 42P10 위험 0 |
+| 구문 | libpg_query(PG18.6 문법, pglast 8.9)로 3개 파일 **287문장 + plpgsql 본문 79개 + 본문 내 SQL 371개** 검사 | ✅ 오류 0 |
+| 컬럼 | INSERT/UPDATE 문장의 컬럼명을 테이블 정의와 대조(음성 시험 포함) | ✅ 불일치 0 |
+| 생성 순서 | 참조 객체가 먼저 정의됐는지 검사(`log_event` 를 앞으로 옮긴 사본으로 검출 확인) | ✅ 위반 0 |
+| `ON CONFLICT` 추론 | 8곳을 부분 고유 인덱스 정의(조건 포함)와 대조 | ✅ 42P10 위험 0 |
+| SQL 표기 | `pg_catalog.nullif` 등 특수 구문 한정 0건, `min(uuid)`/`max(uuid)` 0건 | ✅ |
 | 상태값 | `todo`/`doing` 미사용, enum 5값 | ✅ |
-| definer 규율 | 10개 RPC 모두 `security definer` + `search_path` 고정 | ✅ |
-| **실행·의미 검증** | RLS 실제 차단·트리거·`SET ROLE`·`auth.uid()` | ❌ **미실시**(로컬 PG 서버 없음 + 스테이징 실행 금지) → 스테이징에서 `03`으로 확인 |
+| definer 규율 | 11개 RPC 모두 `security definer` + `search_path` 고정, V1.4 3개는 실행 권한 0 | ✅ |
+| **실행·의미 검증** | RLS 실제 차단·트리거·`SET ROLE`·`auth.uid()` | ❌ **미실시**(실행 가능한 로컬 PG 서버 없음 + 스테이징 실행 금지) → 스테이징에서 `03`으로 확인 |
 
 - `private` 스키마 USAGE를 `authenticated`에 부여했다(설계 3.3의 "미부여"에서 변경). 이유: RLS 정책이 `private.is_owner()`를 호출하는데, PostgreSQL은 스키마 USAGE 없이 그 스키마 함수를 호출할 수 없다. 테이블·함수 권한은 그대로 회수 상태다.
 
@@ -199,14 +211,14 @@ CEO가 `b-office-staging`(`https://adqnpldmoqmzrvjcwxl.supabase.co`, Northeast A
 | 0 | V1.1.0 운영 배포·검증 | ✅ | — |
 | 1 | Supabase 프로젝트 생성·무료 플랜 확인 | ✅ | CEO 완료 — `b-office-staging`(Seoul, Free, Healthy) |
 | 2 | 대표 계정 1개 생성, 공개 가입 차단, 리디렉션 URL 제한 | 🟡 | 프로젝트 생성됨 / **Auth Email ON·가입 OFF·URL·소유자 추가는 CEO 남은 설정** |
-| 3 | `private.app_owners` 허용목록 + `is_owner()` | 🟡 | `01_schema.sql`에 작성(단일 소유자 자동 시드). 실행은 검수 후 |
+| 3 | `private.app_owners` 허용목록 + `is_owner()` | 🟡 | `01_schema.sql` 10절에 작성 — **자동 등록 없이 대표 UUID 를 사람이 입력**(TASK 04). 실행은 검수 후 |
 | 4 | 7개 테이블 스키마 적용(`projects`→`tasks`→…→`activity_logs`) | 🟡 | `01_schema.sql` 작성 완료. **스테이징 실행 대기**(Cel CTO 검수) |
-| 5 | RLS·권한 적용, `anon` 접근 0건·직접 쓰기 차단 검증 | 🟡 | `01`(RLS·권한) + `03`(S01~S15) 작성. 실행 대기 |
+| 5 | RLS·권한 적용, `anon` 접근 0건·직접 쓰기 차단 검증 | 🟡 | `01`(RLS·권한) + `03`(S01~S19·C01~C06) 작성. 실행 대기 |
 | 6 | 로그인 UI(최소) + 읽기 동기화 | ⬜ | 5 실행 후 |
-| 7 | 쓰기 동기화 + `version` 낙관적 잠금 RPC + 직접 경로 가드 | 🟡 | `02_rpc.sql` 작성 완료(`update_task`·`create_task`·`delete_task` 등). 실행 대기 |
+| 7 | 쓰기 동기화 + `version` 낙관적 잠금 RPC + 직접 경로 가드 | 🟡 | `02_rpc.sql` 작성 완료(사람용 8개 + V1.4용 3개 **비활성**). 실행 대기 |
 | 8 | 충돌 UI(양쪽 값·시각·선택) — 이관 충돌에도 재사용 | ⬜ | 7 |
 | 9 | `localStorage` 비교·병합 도구(로컬 스크립트) | ⬜ | 6 |
-| 10 | 스테이징 드라이런 2회 + 실패 주입 + **우회 시도 테스트**(`docs/SUPABASE_DESIGN.md` 12.2절) | 🟡 | 절차·합성 세트·검사 스크립트 작성(`docs/V1.2_MIGRATION_AND_TEST_PLAN.md` 4~9절). 실행 대기 |
+| 10 | 스테이징 드라이런 2회 + 실패 주입 + **우회 시도 테스트**(`docs/SUPABASE_DESIGN.md` 12.2절) | 🟡 | 절차·합성 세트·검사 스크립트·HTTP/동시성 계획 작성(`docs/V1.2_MIGRATION_AND_TEST_PLAN.md` 4~14절). 실행 대기 |
 | 11 | 본 이관 + 검증 리포트 + 롤백 리허설 | ⬜ | 10, CEO 승인 |
 | 12 | 오프라인 캐시 전환, 2주 관찰 | ⬜ | 11 |
 

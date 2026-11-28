@@ -97,6 +97,37 @@ grant execute on function private.is_owner() to authenticated;
 - `anon` 에는 `private` 스키마 권한을 전혀 주지 않는다(`grant usage` 미부여).
 - **`authenticated` 에는 `USAGE` 만 부여한다**(테이블·함수 권한은 회수). 이유: PostgreSQL 은 스키마 안의 함수를 호출하려면 그 스키마의 `USAGE` 가 필요하고, RLS 정책식이 `private.is_owner()` 를 호출한다. `USAGE` 가 없으면 정책 평가 시 `permission denied for schema private` 로 **조회 자체가 실패**한다. 이 조정은 `supabase/01_schema.sql` 1절에 반영되어 있다(2026-11-29).
 
+**소유자 등록 방식 (TASK 04 — 자동 등록 금지)**
+
+초안은 "`auth.users` 가 정확히 1행이면 그 계정을 소유자로 자동 등록"이었다. 이 방식은 ① 가입 설정이 꺼져 있다는 사실을 SQL 이 확인하지 못하고, ② 운영 실수로 생긴 다른 계정 하나를 조용히 대표로 승격시키며, ③ 나중에 두 번째 계정이 생겨도 아무도 모른다. 그래서 **사람이 UUID 를 직접 적는 방식**으로 바꿨다.
+
+```sql
+-- 01_schema.sql 10절 (요지)
+do $$
+declare
+  c_owner text := '@@CEO_OWNER_UUID@@';   -- ← 대표 계정 UUID 를 사람이 넣는다
+  v_owner uuid;
+begin
+  if c_owner = '@@CEO_OWNER_UUID@@' then
+    raise exception 'owner_uuid_required: … 자동 등록하지 않습니다' using errcode = 'P0001';
+  end if;
+  if c_owner !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    raise exception 'owner_uuid_invalid' using errcode = 'P0001';
+  end if;
+  v_owner := c_owner::uuid;
+  if not exists (select 1 from auth.users u where u.id = v_owner) then
+    raise exception 'owner_uuid_not_found' using errcode = 'P0001';
+  end if;
+  -- 이미 다른 소유자가 등록되어 있으면 조용히 바꾸지 않고 멈춘다
+  insert into private.app_owners (user_id, note) values (v_owner, 'explicit CEO uuid')
+  on conflict (user_id) do nothing;
+end $$;
+```
+
+- 자리표시자가 남아 있으면 이 파일 **전체가 롤백**된다(절반만 적용된 상태를 만들지 않는다).
+- 사전 조건: Authentication → Providers → Email 의 **Allow new users to sign up = OFF**, Users → Add user 로 대표 계정 1개.
+- `private` 스키마의 접근 범위(TASK 04): 테이블 2개(`app_owners`, `migration_batches`)는 **클라이언트 권한 0 + RLS on**, 함수 중 `authenticated` 가 실행할 수 있는 것은 `is_owner()` **하나뿐**이다(RLS 정책 평가에 필요). 나머지 헬퍼는 `REVOKE ALL` 이고 definer RPC 내부(소유자 권한)에서만 호출된다.
+
 > 구현 확정(2026-11-29): 위 설계는 `supabase/01_schema.sql`·`02_rpc.sql` 로 실행 파일화되었고, 검증은 `supabase/03_verify_security_and_concurrency.sql` 로 한다. 이관 절차는 `docs/V1.2_MIGRATION_AND_TEST_PLAN.md`. **아직 스테이징에 실행하지 않았다**(Cel CTO 검수 전).
 
 ---
@@ -161,6 +192,9 @@ grant execute on function private.is_owner() to authenticated;
 - **상태값은 enum 하나로 정의**한다. 문자열 목록을 함수·트리거마다 다시 쓰지 않고 `enum_range`로 검사한다(5.2.1).
 - **키 생략과 명시적 `NULL`을 구분**한다. JSON patch는 "키가 없음 = 변경 없음", "키가 있고 값이 `null` = `NULL`로 변경"으로 해석한다(7.1의 `private.patch_*`). 기한·상세·프로젝트 연결을 지우는 요청과 건드리지 않는 요청이 섞이지 않게 한다.
 - 모든 `SECURITY DEFINER` 함수는 `set search_path = ''` + 스키마 명시 참조 + 호출자 검증을 갖는다(6.5).
+- **SQL 특수 구문은 스키마 한정하지 않는다**(TASK 01). `NULLIF`·`COALESCE`·`GREATEST`·`LEAST`·`CAST`·`EXTRACT`·`CURRENT_TIMESTAMP` 등은 문법 요소라 `pg_catalog.nullif(...)` 처럼 쓰면 `function pg_catalog.nullif(...) does not exist` 로 실패한다. `pg_catalog.` 는 `pg_proc` 에 실제로 있는 함수(`count`·`now`·`char_length`·`string_agg`…)에만 붙인다.
+- **존재하지 않는 집계를 쓰지 않는다.** `min(uuid)`/`max(uuid)` 는 PostgreSQL 에 없다. uuid 로 하나를 고를 때는 `ORDER BY … LIMIT 1` 을 쓴다(`private.owner_id()`).
+- **생성 순서를 지킨다.** 테이블을 참조하는 함수(`private.log_event` → `public.activity_logs`)는 그 테이블·인덱스 **뒤에** 정의한다. SQL 언어 함수 본문은 생성 시점에 파싱되므로 순서가 틀리면 즉시 실패한다. 이 순서는 정적 검사기(`supabase/tools/sql_static_check.py`)가 검사한다.
 
 ```sql
 create extension if not exists pgcrypto;
@@ -202,6 +236,8 @@ $$;
 | `done_changed_at` | timestamptz null | 완료 상태가 마지막으로 바뀐 시각(완료·취소 모두). 기기 간 병합의 유일한 비교 근거 |
 | `source` | text not null default `'web'` | `web`/`pickle`/`gpt`/`migration` |
 | `idempotency_key` | text null | 중복 생성 방지 |
+| `user_edited` | boolean not null default `false` | 대표가 앱에서 직접 수정·삭제·복원한 흔적. 이관 배치가 이 행을 덮어쓰지 않는 **유일한 근거**(TASK 02) |
+| `user_modified_at` | timestamptz null | `user_edited` 를 마지막으로 세운 시각 |
 | `metadata` | jsonb not null default `'{}'` | 확장 필드(파트별 부가 정보) |
 | `version` | integer not null default 1 | 낙관적 잠금 |
 | `created_at`/`updated_at`/`deleted_at` | timestamptz | |
@@ -225,6 +261,8 @@ create table public.tasks (
   source          text not null default 'web'
                   check (source in ('web','pickle','gpt','migration')),
   idempotency_key text,
+  user_edited     boolean not null default false,
+  user_modified_at timestamptz,
   metadata        jsonb not null default '{}'::jsonb,
   version         integer not null default 1,
   created_at      timestamptz not null default now(),
@@ -248,6 +286,7 @@ create trigger tasks_guard before update on public.tasks
 
 - `legacy_id`는 이관 시 기존 ID를 그대로 보존해 중복 삽입을 `on conflict`로 흡수한다. 부분 인덱스에서 `deleted_at is null` 조건을 **빼는 이유**: 소프트 삭제된 행과 같은 `legacy_id`를 재이관할 때 새 행이 생기지 않고 기존 행을 복원할 수 있어야 하기 때문이다(11.4의 `on conflict` 추론과 직결, 12.2 C14에서 실제 SQL 확인).
 - 데이터 모델 호환: 기존 `{id, text, due, done}` → `legacy_id`, `title`, `due_date`, `status='done'|'open'` (전체 매핑은 11.1).
+- **`user_edited` 가 이관 보호의 기준이다**(TASK 02). `source` 만 보면 안 된다: 이관된 항목을 앱에서 고쳐도 `source` 는 `'migration'` 그대로여서 소스 기준으로는 "배치가 만든 행"과 구분되지 않는다. `update_task`·`delete_task`·`restore_task` 가 `user_edited = true`·`user_modified_at = now()` 를 세우고, 이관 배치는 이 값이 `true` 인 행을 절대 덮어쓰지 않는다(11.4).
 
 #### 5.2.1 상태값 단일 정의와 완료 시각 관리 (TASK 01)
 
@@ -592,6 +631,8 @@ create index activity_logs_entity_idx on public.activity_logs (owner_id, entity_
 | `owner_id` | uuid not null | |
 | `key` | text not null | `ui.motion`, `migration.state`, `pickle.enabled`, `client.min_version` 등 |
 | `value` | jsonb not null | 값 |
+| `user_edited` | boolean not null default `false` | 대표가 `upsert_setting` 으로 직접 쓴 흔적. 이 값이 `true` 인 설정은 이관 배치가 덮어쓰지 않는다(TASK 02) |
+| `user_modified_at` | timestamptz null | 〃 시각 |
 | `version`/`created_at`/`updated_at` | | |
 
 ```sql
@@ -600,6 +641,8 @@ create table public.settings (
   owner_id   uuid not null default auth.uid() references auth.users(id) on delete cascade,
   key        text not null check (char_length(key) between 1 and 80),
   value      jsonb not null default '{}'::jsonb,
+  user_edited      boolean not null default false,
+  user_modified_at timestamptz,
   version    integer not null default 1,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -614,13 +657,14 @@ create trigger settings_touch before update on public.settings
 
 ```sql
 insert into public.settings (owner_id, key, value) values
-  ((select id from auth.users limit 1), 'ui.motion',   '{"enabled": true}'),
-  ((select id from auth.users limit 1), 'migration.state', '{"state": "not_started"}'),
-  ((select id from auth.users limit 1), 'pickle.enabled',  '{"enabled": false}')
+  (private.owner_id(), 'ui.motion',        '{"enabled": true}'),
+  (private.owner_id(), 'migration.state',  '{"state": "not_started"}'),
+  (private.owner_id(), 'pickle.enabled',   '{"enabled": false}')
 on conflict (owner_id, key) do nothing;
 ```
 
 - `settings`에는 **시크릿을 저장하지 않는다.** 키·토큰은 Edge Function 시크릿에 둔다.
+- `auth.users limit 1` 같은 **자동 소유자 추정은 쓰지 않는다**(TASK 04). 소유자는 `private.app_owners` 1행으로만 정해지고, 그 행은 `01_schema.sql` 10절에 사람이 UUID 를 넣어 만든다(3.3).
 
 ### 5.9 관계 요약
 
@@ -820,10 +864,15 @@ declare
   v_n  integer;
   v_id uuid;
 begin
-  select count(*), min(o.user_id) into v_n, v_id from private.app_owners o;
+  -- min(uuid) 는 PostgreSQL 에 없는 집계다. 값은 ORDER BY 로 하나를 고르고, 행 수는 따로 센다.
+  select count(*) into v_n from private.app_owners o;
   if v_n <> 1 then
     raise exception 'owner_not_unique: %', v_n using errcode = 'P0001';
   end if;
+  select o.user_id into v_id
+    from private.app_owners o
+   order by o.created_at asc, o.user_id asc
+   limit 1;
   return v_id;
 end;
 $$;
@@ -1683,38 +1732,56 @@ V1.0~V1.1의 저장 데이터에는 항목별 변경 시각이 없다. 따라서
 | 8 | 앱을 DB 원본 모드로 전환(`settings.migration.state='live'`) | — |
 | 9 | 2주간 원본 `localStorage` 보존 후 정리 | — |
 
-**재실행 멱등성과 `ON CONFLICT` 호환성**
+**재실행 멱등성 · 사용자 변경 보호 (TASK 02 재설계)**
 
-- import는 `on conflict (owner_id, legacy_id) do update`로 재실행 가능하게 만든다.
-- `tasks_owner_legacy_uidx`는 **부분 고유 인덱스**다. Postgres는 추론 조건이 인덱스 조건과 맞을 때만 이 인덱스를 conflict 대상으로 인정한다. 따라서 조건을 **똑같이** 쓴다.
+이관은 "같은 데이터를 몇 번을 보내도 사용자의 화면이 되돌아가지 않는" 것을 목표로 한다. 초안은 `source = 'migration'` 하나로 판단했지만, 그것으로는 **이관된 항목을 대표가 앱에서 고친 경우**를 구분하지 못한다(`source` 는 `'migration'` 그대로다). 그래서 세 가지 장치를 둔다.
+
+| 장치 | 내용 |
+|---|---|
+| ① 사용자 편집 흔적 | `tasks.user_edited` / `settings.user_edited` (boolean, `user_modified_at`). `update_task`·`delete_task`·`restore_task`·`upsert_setting` 만 `true` 로 세운다. 이관 배치는 `true` 인 행을 **덮어쓰지 않는다**(`protected` 집계) |
+| ② 배치 장부 | `private.migration_batches(owner_id, batch_id, payload_hash, …)`. 같은 `batch_id` + 같은 `payload_hash` → **아무것도 쓰지 않고** `replayed=true` 로 1회차 결과를 돌려준다. 같은 `batch_id` + **다른 내용** → `P0001 batch_payload_mismatch` 로 **거부**(부분 반영 0) |
+| ③ 무변경 생략 | 제목·상세·상태·기한·파트·payload metadata 가 지금 행과 같으면 UPDATE 하지 않는다(`unchanged`). `version`·`updated_at` 이 헛되이 오르지 않는다 |
+
+- **삭제된 항목은 되살리지 않는다.** `deleted_at IS NOT NULL` 인 `legacy_id` 는 `skipped_deleted` 로 집계하고 손대지 않는다. 복원은 대표가 `restore_task(p_id, p_expected_version)` 로 **명시적으로** 한다(감사 로그 `task.restore`).
+- **파트 변경은 조용히 무시하지 않는다.** 이관이 만든 그대로인 행이면 `part_id` 변경을 반영하고 `part_changed` 로 보고한다.
+- **설정도 같은 규칙**이다. 모션·링크·메모는 `settings.user_edited = true` 면 건드리지 않고(`settings_protected`), 값이 같으면 쓰지 않는다(`settings_unchanged`). 이관이 쓴 값은 `user_edited = false` 로 되돌려 둔다("사용자 편집"이 아니다).
+- 부분 고유 인덱스 `tasks_owner_legacy_uidx(owner_id, legacy_id) where legacy_id is not null` 은 그대로 쓴다(소프트 삭제된 행과 같은 `legacy_id` 로 **새 행이 생기지 않게** 하기 위해 `deleted_at` 조건을 넣지 않는다). `ON CONFLICT` 추론은 `create_task`·`create_approval`·`activity_logs` 멱등 인덱스에서 계속 쓰이며, 조건 문자열을 인덱스 정의와 똑같이 맞춘다(42P10 방지).
+- 실제 구현은 `ON CONFLICT DO UPDATE` 한 문장이 아니라 **행을 잠그고 상태를 분류하는 절차**다(아래 요지). 그래야 "삭제됨/편집됨/무변경"을 각각 세어 보고할 수 있다.
 
 ```sql
-insert into public.tasks (
-  owner_id, legacy_id, part_id, title, detail, status, due_date, source, metadata
-) values (
-  (select auth.uid()), p_legacy_id, p_part_id, p_title, p_detail,
-  p_status::public.task_status, p_due_date, 'migration',
-  jsonb_build_object('migration_batch', p_batch_id, 'due_raw', p_due_raw,
-                     'done_source', p_done_source)
-)
-on conflict (owner_id, legacy_id) where legacy_id is not null
--- ↑ 인덱스 조건(where legacy_id is not null)과 같은 조건을 반드시 붙인다(42P10 방지)
-do update set
-  title    = excluded.title,
-  detail   = excluded.detail,
-  status   = excluded.status,
-  due_date = excluded.due_date,
-  metadata = public.tasks.metadata || excluded.metadata,
-  deleted_at = null        -- 소프트 삭제된 같은 legacy_id는 복원
-where public.tasks.deleted_at is not null or public.tasks.source = 'migration';
+-- 02_rpc.sql 1-8 요지 (실제 파일이 정본)
+select t.id, t.source, t.deleted_at, t.user_edited, t.part_id, t.title, t.detail,
+       t.status, t.due_date, t.metadata
+  into v_ex_id, v_ex_source, v_ex_deleted, v_ex_edited, v_ex_part, v_ex_title,
+       v_ex_detail, v_ex_status, v_ex_due, v_ex_meta
+  from public.tasks t
+ where t.owner_id = v_owner and t.legacy_id = v_legacy
+ for update;
+
+if v_ex_id is null then                      -- 새 항목
+  insert into public.tasks (...) values (...);
+elsif v_ex_deleted is not null then            -- 대표가 지운 항목: 되살리지 않는다
+  v_deleted := v_deleted + 1;
+elsif v_ex_edited or v_ex_source <> 'migration' then   -- 대표가 만들거나 고친 항목
+  v_protected := v_protected + 1;
+elsif <데이터 필드가 모두 같고 payload metadata 가 이미 포함됨> then
+  v_unchanged := v_unchanged + 1;             -- UPDATE 하지 않는다(version 증가 금지)
+else
+  update public.tasks t
+     set part_id = v_part_id, title = v_title, detail = v_detail,
+         status = v_status, due_date = v_due,
+         metadata = t.metadata || v_meta
+   where t.id = v_ex_id and t.user_edited = false;   -- 그 사이 고쳤으면 다시 보호
+end if;
 ```
 
-- **인덱스 정의와 조건이 어긋나는 흔한 사례**: 초안처럼 인덱스에 `and deleted_at is null`를 넣으면, 소프트 삭제된 행과 같은 `legacy_id`를 재이관할 때 새 행이 생겨 재실행할 때마다 중복이 늘어난다. 그래서 인덱스에서 `deleted_at` 조건을 뺐다(5.2).
-- `do update ... where` 조건으로 **이관하지 않은 사용자 편집 행**(`source <> 'migration'`)은 덮어쓰지 않는다. 수동으로 만든 항목이 배치에 밀려 사라지지 않게 한다.
-- 모든 import 행은 `source='migration'`, `metadata.migration_batch='<batch-id>'`를 갖는다.
-- **실제 SQL 확인 필요(미검증)**: 이 환경에 Postgres 인스턴스가 없어 위 구문을 실행해 보지 못했다. 프로젝트 생성 후 스테이징에서 아래 둘을 먼저 돌려 확인하고, 실패하면 배치를 시작하지 않는다.
-  1. 같은 배치를 연속 2회 import → `select count(*)`가 같아야 한다.
-  2. 인덱스 추론 불일치(42P10)가 나지 않는지 — `\d public.tasks`의 인덱스 정의와 `on conflict`의 `where`를 글자 단위로 대조.
+- **실제 SQL 확인 필요(미검증)**: 이 환경에 실행 가능한 Postgres 서버가 없어 위 구문을 실행해 보지 못했다. 스테이징에서 `03_verify_security_and_concurrency.sql` B10~B17 로 확인한다.
+  1. 같은 배치 2회 → `replayed=true`, 행수·해시·version 동일 (B11)
+  2. 같은 배치 다른 내용 → `P0001` (B12)
+  3. 이관 후 삭제 → 재이관 시 `skipped_deleted=1`, 되살아나지 않음 (B13)
+  4. 이관 후 수정 → 재이관 시 `protected=1`, 수정 유지 (B14)
+  5. 같은 내용 → `unchanged=1`, version 무변화 (B15)
+  6. 인덱스 추론 불일치(42P10) 0 — `\d public.tasks` 와 `on conflict` 조건 문자 대조 (S12)
 
 ### 11.5 검증
 
@@ -1827,6 +1894,8 @@ where public.tasks.deleted_at is not null or public.tasks.source = 'migration';
 | C18 | 수정 patch에 `owner_id`·`version`·`completed_at` 등 허용 밖 키 전달 | `22023 unknown_field` (조용히 무시되지 않음) |
 | C19 | `{"due_date": null}`과 `{}` 를 각각 전송 | 전자는 `NULL`로 삭제, 후자는 유지(구분됨) |
 | C20 | 같은 `execution_key`로 `claim_approval` 재호출 | `already_claimed`/`already_completed` 반환, 외부 호출 유도 없음 |
+| C21 | V1.4 외부 실행 RPC(`claim_approval`·`complete_approval`·`reconcile_stale_executions`) 노출 | **어느 역할(anon·authenticated·service_role)도 실행 불가**. V1.2 는 정의만 두고 `REVOKE ALL`. HTTP 로 호출하면 스키마 캐시에 없다(404/403) |
+| C22 | `private` 스키마 접근 | `app_owners`·`migration_batches` 0행/42501, 헬퍼는 `is_owner()` 만 실행 가능 |
 
 **D. 동시성·일관성**
 
@@ -1844,6 +1913,20 @@ where public.tasks.deleted_at is not null or public.tasks.source = 'migration';
 
 - V1.1에서 통과한 브라우저 검사 58개(개발 52개 + 운영 배포 검증에서 추가된 noindex·모션·기존 데이터·스키마 항목)를 같은 방식(로컬 HTTP + Playwright, 데스크톱·모바일)으로 다시 돌린다.
 - 로그인 후에도 5개 탭·7개 파트·체크리스트·메모·브리프·JSON 백업이 그대로 동작해야 한다.
+
+**F. 실제 HTTP·동시성 (SQL 만으로 확인 불가 — 스테이징 수동)**
+
+| # | 시나리오 | 기대 |
+|---|---|---|
+| F1 | `anon` publishable 키로 `GET /rest/v1/tasks` (토큰 없음/anon 토큰) | 401 또는 `[]` |
+| F2 | 허용목록 밖 계정 JWT 로 `GET /rest/v1/tasks` | 200 + **0행** |
+| F3 | 대표(owner) JWT 로 `GET /rest/v1/tasks` | 200 + 본인 행 |
+| F4 | 대표 JWT 로 `POST /rest/v1/tasks` (직접 쓰기) | 403 |
+| F5 | 두 세션(psql 2개)이 같은 업무를 동시에 수정 | 한쪽 성공, 다른 쪽 `40001` — 덮어쓰기 없음 |
+| F6 | 두 세션이 같은 결재를 동시에 `claim` | 하나만 `claimed` |
+| F7 | 두 세션이 같은 `batch_id` 로 동시 import | 한 번만 적용, 중복 행 0 |
+
+- 절차·요청 예시는 `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` 13·14절에 있다.
 
 ---
 
@@ -1927,14 +2010,16 @@ where public.tasks.deleted_at is not null or public.tasks.source = 'migration';
 | 1 | 계정·조직 | supabase.com 가입 | 무료 조직 1개 | 카드 등록 없음 |
 | 2 | 프로젝트 생성 | New project | 이름 `b-office`, 리전 **Northeast Asia (Seoul)**, DB 비밀번호 생성 | DB 비밀번호는 비밀번호 관리자에 보관(저장소·대화 금지) |
 | 3 | 공개 가입 차단 | Authentication → Providers → Email | **Allow new users to sign up = OFF**, Email provider = ON | API로도 `disable_signup=true` |
-| 4 | 주소 등록 | Authentication → URL Configuration | Site URL = `https://tripboram.github.io/b-office/`, Redirect URLs에 같은 주소 + 로컬 테스트 주소 1개 | 오픈 리디렉트 방지 |
+| 4 | 주소 등록 | Authentication → URL Configuration | **스테이징 전용** Site URL(예: `http://localhost:8000` 또는 `https://tripboram.github.io/b-office-staging/`), Redirect URLs 에 같은 주소 1개 | **운영 주소 `https://tripboram.github.io/b-office/` 를 넣지 않는다** — 인증·데이터 경로가 섞인다 |
 | 5 | 소유자 계정 1개 | Authentication → Users → Add user | 이메일 + 비밀번호로 1명 생성(초대 메일 불필요) | 이 계정이 유일한 사용자 |
-| 6 | 스키마 적용 | SQL Editor | 벨라가 전달하는 `schema.sql` 1개를 붙여넣고 Run | 실행 전 파일 내용 확인은 CEO 판단 |
-| 7 | 키 전달 | Project Settings → API Keys | **URL + publishable 키만** 벨라에게 전달 | secret 키는 전달하지 않는다(4.1) |
-| 8 | 소유자 등록 확인 | SQL Editor | `select private.owner_id();` → 본인 UUID 1행 | 실패 시 5번 계정 UUID로 `private.app_owners` 시드 |
+| 6 | 키 전달 | Project Settings → API Keys | **URL + publishable 키만** 벨라에게 전달 | secret 키는 전달하지 않는다(4.1) |
+| 7 | 소유자 UUID 확인 | Authentication → Users | 방금 만든 계정의 **UUID 를 복사** | 5번 계정이 유일한 사용자다 |
+| 8 | 스키마 적용 | SQL Editor | (검수 후) `01_schema.sql` **10절 `c_owner` 에 7번 UUID 입력** → `01` → `02` → `03` 순서로 실행 | 10절을 비워 두면 `owner_uuid_required` 로 **전체 롤백**된다(자동 등록 없음) |
+| 9 | 적용 확인 | SQL Editor | `select private.owner_id();` → 본인 UUID 1행, `select count(*) from public.settings;` → 3 | `03` SUMMARY `0 FAIL` 도 함께 확인 |
 
-- 8단계까지 끝나면 벨라가 이어서 할 수 있는 것: RLS·권한 검증, `anon` 접근 0건 확인, 로그인 UI 연결, 읽기 동기화.
-- **반복 요청 금지**: 3·4·5번은 한 번만 하면 이후 바뀌지 않는다. 7번은 키 교체 시에만 다시 한다.
+- 9단계까지 끝나면 벨라가 이어서 할 수 있는 것: `anon` 접근 0건 확인(HTTP), 로그인 UI 연결, 읽기 동기화.
+- **스테이징 인증 주소는 운영(`https://tripboram.github.io/b-office/`)과 분리한다** — 스테이징 Site URL 에 운영 주소를 넣지 않는다(상세는 `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` 12절).
+- **반복 요청 금지**: 3·4·5·7번은 한 번만 하면 이후 바뀌지 않는다. 6번은 키 교체 시에만 다시 한다.
 - 유료 결제·카드 등록은 어느 단계에도 없다.
 
 ### 16.3 하지 말아야 할 것(무료 플랜에서 흔한 실수)
