@@ -74,7 +74,7 @@
 | 렌더링 | Playwright로 로컬 서버 접속(데스크톱·모바일 뷰포트) | 콘솔 오류 0, 5개 탭 표시, 파트 카드 7개 |
 | UI 보존 | 작업 전/후 스크린샷 비교 | 의도한 변경 외 차이 없음 |
 | 개인정보 | 저장소 전체 + 커밋 이력 + 커밋 메시지 검사 | 0건 |
-| 시크릿 | 키 패턴(`sk-`, `service_role`, `BEGIN PRIVATE KEY`, `ghp_`, `AIza` 등) 검사 | 0건 |
+| 시크릿 | 키 패턴(`sk-`, `ghp_`, `AIza`, PEM 개인키 헤더, 메신저 봇 토큰 접두사 등) 검사 | 0건 |
 | 브랜치 | `git ls-remote`, `gh api .../branches` | `main`이 기준 커밋 그대로 |
 | 문서 | `CHANGELOG.md`·`TASKS.md` 갱신 여부 | 누락 없음 |
 
