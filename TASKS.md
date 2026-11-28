@@ -134,6 +134,31 @@ CTO & CSO 지시서 5절(TASK 01~06)을 `docs/SUPABASE_DESIGN.md`에 반영했�
 
 ---
 
+## V1.2 — Pre-SQL 준비 (🟡 완료, Cel CTO 검수 대기, 2026-11-29)
+
+CEO가 `b-office-staging`(`https://adqnpldmoqmzrvjcwxl.supabase.co`, Northeast Asia/Seoul)을 만들고 Cel CTO가 "SQL 실행 전 검수"를 지시한 데 따른 **실행 준비 단계**다. `dev`에만 있고, **스테이징에 SQL을 실행하지 않았다**.
+
+| # | 산출물 | 상태 | 내용 |
+|---|---|---|---|
+| 1 | `supabase/01_schema.sql` | 🟡 | 7개 테이블·`task_status` enum·부분 고유 인덱스·`task_guard` 단일 트리거·RLS 25정책·권한 회수(A안)·기본 EXECUTE 회수·소유자/설정 시드·적용 자기점검 |
+| 2 | `supabase/02_rpc.sql` | 🟡 | 사람용 7 + 벨라용 3 RPC. 전부 `security definer` + `search_path=''` + 호출자 검증 + 같은 트랜잭션 감사 로그 |
+| 3 | `supabase/03_verify_security_and_concurrency.sql` | 🟡 | S(구조·권한 15) + B(동작·멱등 21) + C(RLS 실제 5) = 41개 검사. 합성 데이터만, 자동 정리 |
+| 4 | `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` | 🟡 | 12행 매핑표, 이관 JSON 계약, 합성 세트 3종, 드라이런·검증(V1~V12)·롤백·실패 주입(F1~F7), 12.2 대응표 |
+| 5 | 검수 번들 | 🟡 | `documents/b-office-v1.2-pre-sql-review-bundle.zip` + 보고서 `documents/b-office-v1.2-pre-sql-report.md` |
+
+**검증 결과(이번 단계에서 실제로 한 것)**
+
+| 항목 | 방법 | 결과 |
+|---|---|---|
+| 구문 | libpg_query(PG18 문법) 파서로 3개 파일 252문장 + plpgsql 본문 66개 검사 | ✅ 오류 0 |
+| 컬럼 | INSERT 72·UPDATE 10·DELETE 4문장의 컬럼명·개수를 테이블 정의와 대조 | ✅ 불일치 0 |
+| `ON CONFLICT` 추론 | 8곳을 부분 고유 인덱스·제약 정의(조건 포함)와 대조 | ✅ 42P10 위험 0 |
+| 상태값 | `todo`/`doing` 미사용, enum 5값 | ✅ |
+| definer 규율 | 10개 RPC 모두 `security definer` + `search_path` 고정 | ✅ |
+| **실행·의미 검증** | RLS 실제 차단·트리거·`SET ROLE`·`auth.uid()` | ❌ **미실시**(로컬 PG 서버 없음 + 스테이징 실행 금지) → 스테이징에서 `03`으로 확인 |
+
+- `private` 스키마 USAGE를 `authenticated`에 부여했다(설계 3.3의 "미부여"에서 변경). 이유: RLS 정책이 `private.is_owner()`를 호출하는데, PostgreSQL은 스키마 USAGE 없이 그 스키마 함수를 호출할 수 없다. 테이블·함수 권한은 그대로 회수 상태다.
+
 ## CEO 완료 설정 및 확인 결과
 
 | # | 항목 | CEO 완료 | AI 확인 |
@@ -172,16 +197,16 @@ CTO & CSO 지시서 5절(TASK 01~06)을 `docs/SUPABASE_DESIGN.md`에 반영했�
 | # | 작업 | 상태 | 선행 조건 |
 |---|---|---|---|
 | 0 | V1.1.0 운영 배포·검증 | ✅ | — |
-| 1 | Supabase 프로젝트 생성·무료 플랜 확인 | ⬜ | CEO 승인 + `docs/SUPABASE_DESIGN.md` 16.2의 1~8단계 |
-| 2 | 대표 계정 1개 생성, 공개 가입 차단, 리디렉션 URL 제한 | ⬜ | 1 |
-| 3 | `private.app_owners` 허용목록 + `is_owner()` | ⬜ | 2 |
-| 4 | 7개 테이블 스키마 적용(`projects`→`tasks`→…→`activity_logs`) | ⬜ | 2 |
-| 5 | RLS·권한 적용, `anon` 접근 0건·직접 쓰기 차단 검증 | ⬜ | 4 |
-| 6 | 로그인 UI(최소) + 읽기 동기화 | ⬜ | 5 |
-| 7 | 쓰기 동기화 + `version` 낙관적 잠금 RPC + 직접 경로 가드 | ⬜ | 6 |
+| 1 | Supabase 프로젝트 생성·무료 플랜 확인 | ✅ | CEO 완료 — `b-office-staging`(Seoul, Free, Healthy) |
+| 2 | 대표 계정 1개 생성, 공개 가입 차단, 리디렉션 URL 제한 | 🟡 | 프로젝트 생성됨 / **Auth Email ON·가입 OFF·URL·소유자 추가는 CEO 남은 설정** |
+| 3 | `private.app_owners` 허용목록 + `is_owner()` | 🟡 | `01_schema.sql`에 작성(단일 소유자 자동 시드). 실행은 검수 후 |
+| 4 | 7개 테이블 스키마 적용(`projects`→`tasks`→…→`activity_logs`) | 🟡 | `01_schema.sql` 작성 완료. **스테이징 실행 대기**(Cel CTO 검수) |
+| 5 | RLS·권한 적용, `anon` 접근 0건·직접 쓰기 차단 검증 | 🟡 | `01`(RLS·권한) + `03`(S01~S15) 작성. 실행 대기 |
+| 6 | 로그인 UI(최소) + 읽기 동기화 | ⬜ | 5 실행 후 |
+| 7 | 쓰기 동기화 + `version` 낙관적 잠금 RPC + 직접 경로 가드 | 🟡 | `02_rpc.sql` 작성 완료(`update_task`·`create_task`·`delete_task` 등). 실행 대기 |
 | 8 | 충돌 UI(양쪽 값·시각·선택) — 이관 충돌에도 재사용 | ⬜ | 7 |
 | 9 | `localStorage` 비교·병합 도구(로컬 스크립트) | ⬜ | 6 |
-| 10 | 스테이징 드라이런 2회 + 실패 주입 + **우회 시도 테스트**(`docs/SUPABASE_DESIGN.md` 12.2절) | ⬜ | 9 |
+| 10 | 스테이징 드라이런 2회 + 실패 주입 + **우회 시도 테스트**(`docs/SUPABASE_DESIGN.md` 12.2절) | 🟡 | 절차·합성 세트·검사 스크립트 작성(`docs/V1.2_MIGRATION_AND_TEST_PLAN.md` 4~9절). 실행 대기 |
 | 11 | 본 이관 + 검증 리포트 + 롤백 리허설 | ⬜ | 10, CEO 승인 |
 | 12 | 오프라인 캐시 전환, 2주 관찰 | ⬜ | 11 |
 

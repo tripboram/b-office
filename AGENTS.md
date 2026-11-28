@@ -13,7 +13,7 @@ B. Office 경영진의 공식 명칭은 아래와 같다(문서·지시서·보�
 
 - 저장소: `tripboram/b-office` (Public · GitHub Pages로 서빙)
 - 운영 주소: `https://tripboram.github.io/b-office/`
-- 문서 기준 버전: V1.1 (`dev` 브랜치)
+- 문서 기준 버전: V1.1 + V1.2 준비(Pre-SQL) (`dev` 브랜치)
 
 ---
 
@@ -86,6 +86,15 @@ B. Office 경영진의 공식 명칭은 아래와 같다(문서·지시서·보�
   - 그래서 **크롤링은 막지 않고 `noindex`를 읽게 두는 쪽**이 목적에 맞다. 자세한 근거는 `ARCHITECTURE.md` 3.2절.
 - 과거 이력에 남은 민감정보는 "삭제됨"으로 끝나지 않는다(캐시·포크·검색 인덱스). 발견하면 은폐하지 말고 영향 범위와 처리 방안을 보고한다.
 
+### 5.1 DB SQL 파일 규칙 (`supabase/*.sql`)
+
+- `supabase/01_schema.sql`·`02_rpc.sql`은 **스테이징(`b-office-staging`)에만** 실행한다. 운영 프로젝트·운영 데이터에는 CTO 검수와 CEO 승인 전 실행하지 않는다.
+- `03_verify_security_and_concurrency.sql`은 **스테이징 전용**이며, **합성 데이터만** 만든다. 실제 사용자 데이터를 넣지 않는다.
+- SQL 파일에는 실제 업무 제목·메모·금액·예약번호·이메일을 넣지 않는다. 예시는 `verify-…` 같은 자리표시자를 쓴다.
+- `service_role`(secret) 키·DB 비밀번호·연결 문자열을 파일·주석·로그에 넣지 않는다. 공개 가능한 것은 프로젝트 URL과 publishable 키뿐이다.
+- 스키마 변경은 **문서(설계) → SQL → 검증 스크립트** 순서로 함께 갱신한다(한쪽만 바꾸지 않는다).
+- SQL 파일을 바꾸면 파서 검사(구문)와 `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` 11절의 확인 항목을 다시 돌리고 결과를 보고에 적는다.
+
 ## 6. 커밋 규칙
 
 - 작성자 신원은 항상 다음으로 고정한다(개인 메일 노출 방지):
@@ -127,6 +136,7 @@ B. Office 경영진의 공식 명칭은 아래와 같다(문서·지시서·보�
 - 기존 디자인·기능·데이터 구조의 무단 변경
 - 승인 없이 유료 API·유료 플랜 도입
 - 실제 사용자 데이터를 저장소·이슈·PR·로그에 붙여넣기
+- Cel CTO 검수 전 `supabase/*.sql`을 스테이징에 실행하거나, 검증 스크립트를 운영 DB에 실행
 - 검증 없이 "완료" 보고
 
 ## 10. 문서 갱신 규칙
@@ -137,7 +147,7 @@ B. Office 경영진의 공식 명칭은 아래와 같다(문서·지시서·보�
 | 구조·데이터 모델·인증·권한 변경 | `ARCHITECTURE.md`, `CHANGELOG.md` |
 | 일정·범위·단계 변경 | `ROADMAP.md`, `TASKS.md` |
 | 규칙·절차 변경 | `AGENTS.md`, `CHANGELOG.md` |
-| DB 스키마·마이그레이션 설계 변경 | `docs/SUPABASE_DESIGN.md`, `ARCHITECTURE.md` |
+| DB 스키마·마이그레이션 설계 변경 | `docs/SUPABASE_DESIGN.md`, `ARCHITECTURE.md`, `supabase/*.sql`, `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` |
 
 ## 11. 승인 절차
 

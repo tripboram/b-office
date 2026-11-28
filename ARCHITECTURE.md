@@ -1,8 +1,8 @@
 # ARCHITECTURE.md — B. Office 시스템 구조
 
-- 문서 기준: **V1.1** (`dev` 브랜치)
-- 최종 갱신: 2026-11-28
-- 관련 문서: `AGENTS.md`, `ROADMAP.md`, `TASKS.md`, `docs/SUPABASE_DESIGN.md`
+- 문서 기준: **V1.1 + V1.2 준비(Pre-SQL)** (`dev` 브랜치)
+- 최종 갱신: 2026-11-29
+- 관련 문서: `AGENTS.md`, `ROADMAP.md`, `TASKS.md`, `docs/SUPABASE_DESIGN.md`, `docs/V1.2_MIGRATION_AND_TEST_PLAN.md`, `supabase/*.sql`
 - 구성: **CEO**(대표) · **CHIEF & COO** Bella(벨라) · **CTO & CSO** Celeste(셀레스테, 약칭 Cel·셀)
 
 ---
@@ -334,6 +334,21 @@ FORBIDDEN  Resource not accessible by integration
 - 할 수 있는 일: 승인된 결재 조회·선점(claim)·결과 기록, 보고서 작성, 업무 상태 변경.
 - 할 수 없는 일: 결재 승인, 데이터 삭제, 설정·시크릿 조회, 다른 사용자 데이터 접근.
 - 승인은 언제나 대표 세션에서만 이루어진다(에이전트의 자기 승인 금지).
+
+### 4.6 SQL 적용 단위와 검증 (2026-11-29 Pre-SQL 준비)
+
+설계 문서를 실제 실행 파일로 옮겼다. **아직 어떤 프로젝트에도 실행하지 않았다**(Cel CTO 검수 → CEO 실행 확인 후).
+
+| 파일 | 역할 | 실행 단위 |
+|---|---|---|
+| `supabase/01_schema.sql` | 스키마·enum·인덱스·트리거·RLS·권한·`private` 헬퍼·시드 + 적용 자기점검 | 1회(재실행 안전) |
+| `supabase/02_rpc.sql` | RPC 10개(사람용 7 · 벨라용 3) + 권한 + 자기점검 | 1회(재실행 안전) |
+| `supabase/03_verify_security_and_concurrency.sql` | 스테이징 전용 검증 41개 검사(합성 데이터, 자동 정리) | 검증할 때마다 |
+
+- **스테이징 프로젝트**: `b-office-staging` — Supabase 조직 `B.Office`(Free), 리전 Northeast Asia (Seoul), `https://adqnpldmoqmzrvjcwxl.supabase.co`. 운영 프로젝트는 아직 없다.
+- **권한 모델**: 도메인 7개 테이블은 `authenticated`에게 **select만** 준다(6.4 A안). 쓰기는 전부 `security definer` RPC. `activity_logs`는 select 외 전면 차단.
+- **`private` 스키마**: 테이블·함수 권한은 회수하되 **USAGE만 `authenticated`에 부여**한다. RLS 정책이 `private.is_owner()`를 호출할 때 스키마 USAGE가 없으면 조회 자체가 권한 오류가 되기 때문이다(설계 3.3의 "미부여"에서 변경).
+- **검증 한계**: 이 단계에서는 파서(libpg_query PG18)·컬럼 대조·`ON CONFLICT` 추론 대조까지만 했다. RLS 실제 차단·트리거·`SET ROLE`·`auth.uid()`는 스테이징에서 `03` 스크립트로 확인한다. 상세는 `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` 11절.
 
 ---
 

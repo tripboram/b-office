@@ -94,7 +94,10 @@ grant execute on function private.is_owner() to authenticated;
 ```
 
 - 모든 RLS 정책은 `private.is_owner() and owner_id = (select auth.uid())` 형태로 이중 확인한다.
-- `private` 스키마는 `anon`/`authenticated`에 노출하지 않는다(`grant usage` 미부여).
+- `anon` 에는 `private` 스키마 권한을 전혀 주지 않는다(`grant usage` 미부여).
+- **`authenticated` 에는 `USAGE` 만 부여한다**(테이블·함수 권한은 회수). 이유: PostgreSQL 은 스키마 안의 함수를 호출하려면 그 스키마의 `USAGE` 가 필요하고, RLS 정책식이 `private.is_owner()` 를 호출한다. `USAGE` 가 없으면 정책 평가 시 `permission denied for schema private` 로 **조회 자체가 실패**한다. 이 조정은 `supabase/01_schema.sql` 1절에 반영되어 있다(2026-11-29).
+
+> 구현 확정(2026-11-29): 위 설계는 `supabase/01_schema.sql`·`02_rpc.sql` 로 실행 파일화되었고, 검증은 `supabase/03_verify_security_and_concurrency.sql` 로 한다. 이관 절차는 `docs/V1.2_MIGRATION_AND_TEST_PLAN.md`. **아직 스테이징에 실행하지 않았다**(Cel CTO 검수 전).
 
 ---
 

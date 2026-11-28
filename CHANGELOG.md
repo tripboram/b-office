@@ -7,9 +7,29 @@
 
 ## [Unreleased]
 
-V1.2 설계 보완(2026-11-28, CTO & CSO 지시서 5절 TASK 01~06)을 `docs/SUPABASE_DESIGN.md`에 반영했다. `dev`에만 있으며 **운영에는 반영되지 않는다**(`main` = `743f5bc`, V1.1.0).
+### Added (2026-11-29, V1.2 Pre-SQL 준비 — `dev` 전용, 스테이징 미실행)
+- `supabase/01_schema.sql` — 실행 가능한 스키마 1차 적용본. 7개 테이블, `public.task_status` enum(5값, `todo`/`doing` 없음), 부분 고유 인덱스 5개 + `projects` 부분 인덱스, `task_guard` 단일 트리거(version·완료 시각·전이표)·`*_touch`·결재 전이 가드, RLS 25정책(`anon` 정책 없음), 도메인 테이블 **읽기 전용(A안)**, `activity_logs` 쓰기 전면 차단, `private` 헬퍼(`is_owner`·`owner_id`·`assert_human_owner`·`assert_pickle_caller`·`caller_role`·`patch_text`·`patch_date`·`log_event`), `ALTER DEFAULT PRIVILEGES ... REVOKE EXECUTE`, 소유자·설정 시드, 적용 자기점검.
+- `supabase/02_rpc.sql` — RPC 10개. 사람용 7(`create_task`·`update_task`·`delete_task`·`upsert_setting`·`create_approval`·`decide_approval`·`import_local_backup`), 벨라용 3(`claim_approval`·`complete_approval`·`reconcile_stale_executions`). 전부 `security definer` + `set search_path = ''` + 첫 줄 호출자 검증 + 같은 트랜잭션 감사 로그 + 역할별 `grant execute`.
+- `supabase/03_verify_security_and_concurrency.sql` — 스테이징 전용 검증 스크립트 41개 검사(S 구조·권한 15 / B 동작·멱등 21 / C RLS 실제 5). 합성 데이터만, 단일 트랜잭션, 자동 정리, FAIL/SKIP/PASS 요약 출력.
+- `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` — 12행 `localStorage` 매핑표, 이관 JSON 계약, 합성 세트 3종, 드라이런(V1~V12), 롤백, 실패 주입(F1~F7), 12.2 대응표.
 
-### Added (Unreleased)
+### Verified (2026-11-29)
+- libpg_query(PG18 문법) 파서로 3개 파일 **252문장 + plpgsql 본문 66개** 검사 → 구문 오류 0.
+- INSERT 72·UPDATE 10·DELETE 4문장의 컬럼 이름·개수를 테이블 정의와 대조 → 불일치 0.
+- `ON CONFLICT` 추론 8곳을 부분 고유 인덱스·제약 정의(조건 포함)와 대조 → 42P10 위험 0.
+- `todo`/`doing` 미사용, definer 함수 10개 `search_path` 고정, GRANT/REVOKE 대상 함수 존재 확인.
+
+### Not verified (정직하게)
+- **실행·의미 검증은 하지 않았다**: RLS 실제 차단, 트리거 동작, `SET ROLE`, `auth.uid()` 연동, Supabase 기본 권한 구성. 작업 환경에 PostgreSQL **서버**가 없고(클라이언트만) `b-office-staging` 실행은 Cel CTO 검수 전 금지다. `03` 스크립트로 스테이징에서 확인한다.
+- 실제 `anon` 키 HTTP 응답, 브라우저 로그인·동기화, 실데이터 이관은 범위 밖(미실시).
+
+### Changed (2026-11-29)
+- `private` 스키마 **USAGE를 `authenticated`에 부여**(설계 3.3의 "미부여"에서 변경). RLS 정책이 `private.is_owner()`를 호출하는데 PostgreSQL은 스키마 USAGE 없이 그 스키마 함수를 호출할 수 없다. 테이블·함수 권한은 회수 상태 유지.
+- `complete_approval`을 **재시도 멱등**으로 구현(같은 `execution_key` 재호출 시 기록 1건 유지, `execution_mismatch`는 키가 다를 때만).
+- `claim_approval`은 `execution_key` 전역 unique 충돌을 잡아 `not_claimable`로 반환(다른 결재가 키를 선점한 경우).
+- `private.caller_role()` 추가 — JWT claim 우선, 없으면 세션 `role` GUC(새 `sb_secret_` 키 체계에서도 판별 가능).
+
+### 설계 보완 (2026-11-28, CTO & CSO 지시서 5절 TASK 01~06)
 - 상태값 단일 정의(`public.task_status`)·`done_changed_at`·완료 시각 단일 트리거·patch의 생략/NULL 구분
 - 쓰기 RPC 표준 골격(7.1 단일 `update_task`)·`SECURITY DEFINER` 호출자 검증 표준(6.5)
 - `localStorage` 전 필드 매핑표, 자동 중복 제거 제한, 재실행 멱등·`on conflict` 호환성·롤백 시 수정분 보존
