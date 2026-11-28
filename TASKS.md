@@ -1,83 +1,129 @@
 # TASKS — 개발 작업 현황
 
-상태 범례: ✅ 완료 · 🟡 완료(검토 대기) · 🔄 진행 중 · ⬜ 대기 · ⛔ 보류
+상태 범례: ✅ 완료 · 🟡 완료(검토 대기) · 🔄 진행 중 · ⬜ 대기 · ⛔ 보류 · ⚠️ 미검증
 
 기준 브랜치: `dev` (V1.1) · 기준 태그: `v1.0.0`(`fc4d784`) · 최종 갱신: 2026-11-28
+구성: **CEO**(대표) · **CHIEF & COO** Bella(벨라) · **CTO & CSO** Celeste(셀레스테, Cel)
 
 ---
 
-## V1.1 — 개발 환경 분리 및 보안
+## V1.1 — 1차 작업 (개발 환경 분리 및 보안)
 
 | # | 작업 | 상태 | 담당 | 결과 |
 |---|---|---|---|---|
-| TASK 01 | 개발 환경 분리 | 🟡 | 피클 | `dev` 생성·push, `v1.0.0` 태그 생성·push, 테스트·설정 안내 문서화 |
-| TASK 02 | 협업 문서 생성 | 🟡 | 피클 | 5종 문서 작성 완료 |
-| TASK 03 | 보안 개선 | 🟡 | 피클 | `noindex`·`robots.txt` 적용, PII 0건 재검증, 이력 잔여 위험 문서화 |
-| TASK 04 | Supabase 사전 설계 | 🟡 | 피클 | 7개 테이블 설계·RLS·이관·롤백 문서화(실데이터 이전 없음) |
-| — | 검증 | 🟡 | 피클 | JS 파싱 통과, `main` 불변, PII 0건. 렌더링은 로컬 브라우저 런타임 부재로 대체 검증 |
+| TASK 01 | 개발 환경 분리 | 🟡 | CHIEF & COO | `dev` 생성·push, `v1.0.0` 태그 생성·push, 테스트·설정 안내 문서화 |
+| TASK 02 | 협업 문서 생성 | 🟡 | CHIEF & COO | 5종 문서 작성 |
+| TASK 03 | 보안 개선 | 🟡 | CHIEF & COO | `noindex` 적용, PII 0건 재검증, 이력 잔여 위험 문서화 |
+| TASK 04 | Supabase 사전 설계 | 🟡 | CHIEF & COO | 7개 테이블 설계·RLS·이관·롤백 문서화(실데이터 이전 없음) |
 
-모든 항목은 CTO 리뷰와 대표 승인 전이다. 승인 전 `main` 병합·배포는 하지 않는다.
+## V1.1 — 보완 개발 (CTO & CSO 조건부 승인 반영)
 
-### TASK 01 — 개발 환경 분리
+CTO & CSO 검수 결과(2026-11-28, 조건부 승인)에 따라 8개 보완 항목과 직책 명칭을 반영했다.
 
-- [x] `main`이 `fc4d784`임을 로컬·원격에서 확인
-- [x] 기준 태그 `v1.0.0` 생성(주석 태그) 및 `origin`에 push — 권한 문제 없이 성공
-- [x] `main`(`fc4d784`)에서 `dev` 생성, `origin/dev`로 push, 업스트림 설정
-- [x] `dev`는 운영 Pages에 배포되지 않음(Pages는 `main` 루트 서빙)
-- [x] 로컬 테스트 절차 문서화(`ARCHITECTURE.md` 6절)
-- [x] 대표 수동 설정 항목 정리(`ARCHITECTURE.md` 3절 + 아래 "대표 설정" 절)
+| # | 보완 항목 | 상태 | 담당 | 반영 위치 |
+|---|---|---|---|---|
+| TASK 01 | 검색 노출 방지 및 보안 (`robots.txt` 적용 범위·`noindex` 충돌) | ✅ | CHIEF & COO | `robots.txt` 삭제, `AGENTS.md` 5절, `ARCHITECTURE.md` 3.2절, `CHANGELOG.md` |
+| TASK 02 | 브랜치 보호·승인 절차 정정 (기술적 강제 vs 절차) | ✅ | CHIEF & COO | `AGENTS.md` 3.1·11절, `ARCHITECTURE.md` 3.1·3.4절, 이 문서 |
+| TASK 03 | 기존 데이터 병합 규칙 개선(완료 취소 반영) | ✅ | CHIEF & COO | `docs/SUPABASE_DESIGN.md` 11.3·11.4·11.5절 |
+| TASK 04 | Bella API 인증·권한 관리(토큰 수명·교체·폐기·사고 대응) | ✅ | CHIEF & COO | `docs/SUPABASE_DESIGN.md` 9.2~9.6절 |
+| TASK 05 | 감사 로그 무결성 강화(클라이언트 직접 쓰기 차단) | ✅ | CHIEF & COO | `docs/SUPABASE_DESIGN.md` 5.7·6.1·6.3절 |
+| TASK 06 | DB 권한·동시성 검증(RPC/직접 테이블 경로 우회 방지) | ✅ | CHIEF & COO | `docs/SUPABASE_DESIGN.md` 6.4·7.4절, 12.2절(V1.2 테스트 계획) |
+| TASK 07 | 개발 버전 브라우저 테스트 | ✅ | CHIEF & COO | 실제 Chromium 렌더 테스트 52/52 통과, `ARCHITECTURE.md` 6절 |
+| TASK 08 | 과거 커밋 이메일 노출(GitHub 지원팀 퍼지 절차·문구) | ✅ | CHIEF & COO | `ARCHITECTURE.md` 3.2절 |
+| — | 조직·직책 명칭 반영 | ✅ | CHIEF & COO | 6개 문서 전체 |
 
-### TASK 02 — 협업 문서 생성
+> 모든 항목은 CTO & CSO 최종 검수와 CEO 승인 전이다. 승인 전 `main` 병합·운영 배포는 하지 않는다.
 
-- [x] `AGENTS.md` — 역할·보존 원칙·브랜치 규칙·보안·커밋·검증·보고 양식
-- [x] `ARCHITECTURE.md` — V1.0 구조, V1.1 브랜치·보안, V1.2+ Supabase 개요, 결정 기록
-- [x] `CHANGELOG.md` — V1.0.0(최초 릴리스·커밋 이메일 정리), V1.1.0-dev
-- [x] `ROADMAP.md` — V1.1~V2.0 확정 로드맵
-- [x] `TASKS.md` — 이 문서
+### TASK 01 — 검색 노출 방지 및 보안
 
-### TASK 03 — 보안 개선
+- [x] `robots.txt`를 **삭제**했다. 이유: (a) GitHub Pages 프로젝트 사이트에서 크롤러는 호스트 루트 `/robots.txt`만 읽으므로 `b-office/robots.txt`는 효력이 없다. (b) 효력이 있다면 `Disallow: /`가 `index.html` 수집을 막아 `noindex` 지시를 읽지 못하게 된다. (c) robots.txt를 접근 통제로 오해하게 만든다.
+- [x] `index.html`의 `<meta name="robots" content="noindex, nofollow">`는 유지(검색 노출 감소의 유일한 경로).
+- [x] `noindex`는 보안 통제가 아님을 `AGENTS.md` 5절, `ARCHITECTURE.md` 3.2절에 명시. 실제 보호는 인증+RLS.
+- [x] 근거 확인: `https://tripboram.github.io/robots.txt` 404, `https://tripboram.github.io/b-office/robots.txt` 404(2026-11-28). 사용자 사이트 루트에 robots.txt가 없어 `noindex`를 읽는 데 방해가 없다.
+- [x] `X-Robots-Tag` 헤더는 GitHub Pages에서 설정 불가라 보조 수단도 두지 않음(문서화).
 
-- [x] `index.html` `<head>`에 `<meta name="robots" content="noindex, nofollow" />` 추가(1줄 삽입, 그 외 변경 없음)
-- [x] `robots.txt` 추가(`User-agent: *` / `Disallow: /`)
-- [x] `noindex`는 보안 통제가 아님을 `ARCHITECTURE.md` 3.2절·`AGENTS.md` 5절에 명시
-- [x] 현재 파일·`main` 이력·`dev` 커밋의 개인정보·시크릿 0건 재검증
-- [x] 재작성 전 dangling 커밋(`60a1c84…`) 잔여 위험·처리 선택지 문서화(`ARCHITECTURE.md` 3.2절)
-- [x] 인증·접근 권한 설계, 개인정보와 소스코드 분리 원칙 문서화(`docs/SUPABASE_DESIGN.md` 3·4·10절)
+### TASK 02 — 브랜치 보호 및 승인 절차
 
-### TASK 04 — Supabase 연동 사전 설계
+- [x] `Require approvals = OFF(0명)`이면 PR 생성은 강제되지만 **CTO 검수·CEO 승인은 GitHub가 강제하지 않는 거버넌스 규칙**임을 문서에 정정(`AGENTS.md` 3.1, `ARCHITECTURE.md` 3.1).
+- [x] \"CEO 승인 전 `main` 병합·운영 배포 금지\" 원칙은 그대로 유지하고, PR 본문에 검수·승인 기록을 남기는 방식으로 절차를 증명하도록 명시.
+- [x] CEO 완료 설정 4건을 문서에 반영(`ARCHITECTURE.md` 3.4절 표, 이 문서 아래 절).
+- [x] 세부 설정값은 AI 토큰으로 조회 불가(403) → 확인된 부분(`protected: true`, 상태 체크 off)과 미확인 부분을 구분해 기록.
 
-- [x] `docs/SUPABASE_DESIGN.md` 작성 — 7개 테이블: `tasks`, `projects`, `approvals`, `reports`, `knowledge`, `activity_logs`, `settings`
-- [x] 단일 소유자 Auth + RLS + 공개 가입 차단(매직링크·허용목록)
-- [x] `service_role` 서버 격리, 클라이언트는 `URL`+`anon`만
-- [x] 피클 최소 권한(화이트리스트 RPC, 승인·삭제 불가, 토큰 분리)
-- [x] 아이폰/PC `localStorage` 비교·병합, 사전 백업, 중복 제거, 검증, 롤백 절차
-- [x] 동시성 제어(`version`, `updated_at` 트리거, 충돌 처리)
-- [x] 멱등성(`idempotency_key`, 상태 전이 가드, 원자적 선점) + `activity_logs` 감사 기록
-- [x] 실제 사용자 데이터 이전 없음(설계만)
+### TASK 03 — 기존 데이터 병합 규칙 개선
 
-### 검증 결과 (V1.1)
+- [x] \"완료(true) 우선\" 일괄 규칙 폐기. `done` 차이는 **항목별 상태 변경 시각(`done_changed_at`)** 이 있는 쪽을 최신으로 보고, 없거나 같으면 사용자 선택으로 넘긴다.
+- [x] 완료 → 미완료로 되돌린 경우를 정상 상태 변경으로 취급(이력이 있으면 그 이력을 신뢰).
+- [x] 상태 이력이 불명확·충돌이면 **충돌 해결 UI**(양쪽 값·시각·기기 표시, 항목별 선택, 일괄 선택)로 사용자가 결정.
+- [x] 중복 제거(정규화 키), 이관 전 JSON 백업, 검증, 롤백 절차 유지.
+- [x] 병합 판정 근거가 없는 항목은 자동 결정하지 않고 `needs_user`로 남긴다(누락 방지).
 
-| 항목 | 방법 | 결과 |
-|---|---|---|
-| JS 문법 | `<script>` 1블록(33,402자) 추출 후 esprima 파싱 | ✅ 오류 0 |
-| HTML 구조 | `<head>` 이후 본문 해시 비교(`main` vs `dev`) | ✅ 동일(변경은 meta 1줄) |
-| CSS | `<style>` 해시 비교 | ✅ 동일 |
-| UI 렌더링 | 로컬 Playwright 시도 | ⚠️ 불가 — 실행 환경에 Chromium 런타임 라이브러리(libnspr4 등) 부재 |
-| UI 렌더링 대체 | 운영 페이지 로드 확인(5개 탭·7개 파트·34개 항목·일러스트 표시) + JS/CSS/본문 해시 동일 | ✅ 동일 렌더링 보장(코드 동일) |
-| 개인정보·시크릿 | 저장소 파일·전 이력 patch·커밋 메시지 패턴 검사 | ✅ 0건(오탐: 색상 hex, "시나리오"의 부분 문자열) |
-| 커밋 신원 | `git log` author/committer | ✅ 전부 noreply 주소 |
-| `main` 불변 | 로컬 ref + `git ls-remote` + `gh api branches` | ✅ `fc4d784` 유지 |
+### TASK 04 — Bella API 인증 및 권한 관리
+
+- [x] 토큰 만료(90일)·교체(30일 전 새 토큰 병행 → 구 토큰 폐기)·폐기(즉시)·유출 사고 대응(1시간 내 폐기→로그 대조→재발급) 절차 문서화.
+- [x] 최소 권한 유지: `service_role` 미부여, 화이트리스트 action, owner 고정, 승인·삭제·설정 변경 불가.
+- [x] 관리자 키·인증 시크릿은 Edge Function 시크릿에만, 공개 저장소·로그·대화 기록 금지.
+- [x] 승인되지 않은 업무 실행·권한 범위 초과 방지: action별 허용 필드, 대상 ID 검증, 레이트리밋, `request_id` 중복 차단, scope 변경은 CEO 승인 항목으로 명시.
+
+### TASK 05 — 감사 로그 무결성 강화
+
+- [x] `activity_logs`에 대한 클라이언트 `insert`/`update`/`delete` 권한을 **모두 회수**(`revoke insert`), RLS에도 쓰기 정책을 만들지 않음 → PostgREST 직접 쓰기 불가.
+- [x] 주요 감사 로그는 `security definer` RPC(승인·선점·실행·이관) 내부에서만 생성. RPC는 `auth.uid()`/토큰 주체를 검증한 뒤 기록.
+- [x] 실행·승인·실패·재시도 추적: `request_id`로 한 실행의 기록 묶음, `idempotency_key`로 중복 기록 방지, 상태 전이 전후 값을 `before`/`after`로 기록.
+- [x] 로그 무결성 보조: `activity_logs`는 append-only, 삭제는 CEO 승인 후 운영자 SQL로만. (선택) 해시 체인 컬럼 설계는 V1.2 구현 시 적용 여부 결정.
+
+### TASK 06 — 데이터베이스 권한 및 동시성 검증
+
+- [x] 두 경로를 모두 검토: (1) RPC 경로, (2) PostgREST 테이블 직접 `insert/update/delete` 경로.
+- [x] 직접 수정 경로 차단: 보호 테이블의 `update` 권한 회수 또는 보호 컬럼 컬럼 단위 권한 제한 + `before update` 트리거로 `version` 증가·상태 전이 가드 강제.
+- [x] `version` 낙관적 잠금 우회 방지: 직접 `update`에서도 `version = old.version + 1`을 트리거가 강제하고, 클라이언트가 보낸 `version`이 다르면 예외.
+- [x] 멱등성·상태 전이를 직접 경로에서도 유지(트리거 + 제약 + RLS).
+- [x] V1.2 테스트 계획에 정상 흐름 + 비인가·우회 시도 항목 추가(`docs/SUPABASE_DESIGN.md` 12.2절).
+
+### TASK 07 — 개발 버전 브라우저 테스트
+
+- [x] 브라우저 런타임 확보: Playwright Chromium headless shell(159.0.8154.6) + 필요한 공유 라이브러리를 임시 디렉토리에 준비(시스템 변경·비용 없음).
+- [x] 로컬 HTTP 서버로 `dev`의 `index.html` 서빙 후 실제 렌더: 데스크톱 1440×900, 모바일 390×844(iPhone UA·DPR 3·touch).
+- [x] 5개 탭, 파트 카드·일러스트 핀 7개, 일러스트 렌더(1600×1000), 체크리스트 추가·완료·삭제·기한 파싱, 메모 저장·새로고침 유지, GPT/피클/합동 브리프 클립보드 복사, JSON 내보내기·불러오기·초기화, 콘솔·JS 오류 0, 모바일 가로 스크롤 0 — **52/52 통과**.
+- [x] 스크린샷 13장 보관: `work/b-office-v1.1-shots/`(리포지터리 외부).
+- [x] 운영 버전 확인·소스 해시 비교만으로 렌더링 테스트를 대체하지 않는다는 원칙을 `ARCHITECTURE.md` 6절에 반영.
+
+### TASK 08 — 과거 커밋 이메일 노출
+
+- [x] GitHub 지원팀 캐시·오브젝트 퍼지 요청 절차(`https://support.github.com/request`)와 **전송용 영문 문구**를 `ARCHITECTURE.md` 3.2절에 작성.
+- [x] 대상 SHA 재확인: `60a1c841…`, `1f753c60…` 모두 API·`.patch` 200(옛 주소 포함) → dangling 객체로 잔존.
+- [x] 저장소 삭제·재생성·강제 push·추가 이력 재작성은 하지 않음(CEO 승인 항목으로만 남김).
+- ⚠️ 실제 퍼지 요청 전송은 **CEO 명의 작업**이라 대신 하지 않았다.
 
 ---
 
-## 대표 설정 (GitHub 웹에서 직접)
+## CEO 완료 설정 및 확인 결과
 
-아래는 AI 계정 권한으로는 바꿀 수 없어 대표가 직접 설정해야 한다. 상세 단계는 `documents/b-office-v1.1-report.md` 6절.
+| # | 항목 | CEO 완료 | AI 확인 |
+|---|---|---|---|
+| 1 | `main` 브랜치 보호 규칙 등록 | ✅ | **부분 확인**: `protected: true`, `protection.enabled: true`, `required_status_checks.enforcement_level: "off"`. 세부 7개 값은 API 403으로 미확인 |
+| 2 | GitHub 이메일 비공개 | ✅ | **미확인**(계정 설정 API 권한 없음). 간접 증거: 이후 커밋 전부 noreply |
+| 3 | 개인 이메일 노출 command line push 차단 | ✅ | **미확인**(동일). 로컬 `git config user.email`은 noreply 고정 |
+| 4 | 기존 데이터 JSON 백업 | ✅ | CEO 보고 기준. V1.2 이관 전 기기별 백업 재확인 필요 |
 
-- [ ] `main` 브랜치 보호 규칙: 직접 push 금지, PR 필수(병합은 대표), force push·삭제 금지
-- [ ] 계정 이메일 비공개: `Keep my email addresses private` + `Block command line pushes that expose my email`
-- [ ] (선택) `dev` 프리뷰 호스팅 또는 Pages 미리보기 검토
-- [ ] (선택) dangling 커밋 캐시 퍼지: GitHub 지원팀 요청 여부 결정
+- 세부값 확인 방법: GitHub 웹 → Settings → Branches → `main` 규칙에서 7개 항목 대조(또는 스크린샷 전달).
+- 요청 설정값: PR 필수 ON · 승인 OFF · 상태 체크 OFF · Lock branch OFF · bypass 금지 ON · force push OFF · deletions OFF
+
+---
+
+## 검증 결과 (V1.1 보완)
+
+| 항목 | 방법 | 결과 |
+|---|---|---|
+| JS 문법 | `<script>` 블록 추출 → esprima 파싱 | ✅ 오류 0 |
+| 렌더링(데스크톱) | 로컬 HTTP + Playwright Chromium 1440×900 | ✅ 52개 중 데스크톱 전 항목 통과 |
+| 렌더링(모바일) | 동일, 390×844 iPhone UA·DPR 3·touch | ✅ 탭·카드·모달·가로 스크롤 0 |
+| 기능 | 체크리스트·메모·브리프·JSON 백업 실제 조작 | ✅ 추가/완료/삭제/기한 파싱/저장·복원 |
+| 콘솔·JS 오류 | `console.error`·`pageerror` 수집 | ✅ 0건 |
+| 코드 보존 | `index.html` 변경은 meta 1줄(1차) + `robots.txt` 삭제(보완) | ✅ CSS·JS·일러스트·7파트 데이터 불변 |
+| 개인정보·시크릿 | 추적 파일·전 이력 patch·커밋 메시지 검사 | ✅ 실제 노출 0건 |
+| 커밋 신원 | `git log` author/committer | ✅ 전부 noreply |
+| `main` 불변 | 로컬 ref + `git ls-remote` + `gh api branches` | ✅ `fc4d784` |
+| 브랜치 보호 | `gh api .../protection`, branches API | ⚠️ 부분 확인(403) |
 
 ---
 
@@ -85,24 +131,24 @@
 
 | # | 작업 | 상태 | 선행 조건 |
 |---|---|---|---|
-| 1 | Supabase 프로젝트 생성·요금제 확인 | ⬜ | 대표 승인 |
+| 1 | Supabase 프로젝트 생성·요금제 확인 | ⬜ | CEO 승인 |
 | 2 | 대표 계정 1개 생성, 공개 가입 차단, 리디렉션 URL 제한 | ⬜ | 1 |
 | 3 | `private.app_owners` 허용목록 + `is_owner()` | ⬜ | 2 |
 | 4 | 7개 테이블 스키마 적용(`projects`→`tasks`→…→`activity_logs`) | ⬜ | 2 |
-| 5 | RLS 정책 적용, `anon` 접근 0건 검증 | ⬜ | 4 |
+| 5 | RLS·권한 적용, `anon` 접근 0건·직접 쓰기 차단 검증 | ⬜ | 4 |
 | 6 | 로그인 UI(최소) + 읽기 동기화 | ⬜ | 5 |
-| 7 | 쓰기 동기화 + `version` 낙관적 잠금 RPC | ⬜ | 6 |
-| 8 | 충돌 UI(양쪽 값 비교·선택) | ⬜ | 7 |
+| 7 | 쓰기 동기화 + `version` 낙관적 잠금 RPC + 직접 경로 가드 | ⬜ | 6 |
+| 8 | 충돌 UI(양쪽 값·시각·선택) — 이관 충돌에도 재사용 | ⬜ | 7 |
 | 9 | `localStorage` 비교·병합 도구(로컬 스크립트) | ⬜ | 6 |
-| 10 | 스테이징 드라이런 2회 + 실패 주입 테스트 | ⬜ | 9 |
-| 11 | 본 이관 + 검증 리포트 + 롤백 리허설 | ⬜ | 10, 대표 승인 |
+| 10 | 스테이징 드라이런 2회 + 실패 주입 + **우회 시도 테스트**(`docs/SUPABASE_DESIGN.md` 12.2절) | ⬜ | 9 |
+| 11 | 본 이관 + 검증 리포트 + 롤백 리허설 | ⬜ | 10, CEO 승인 |
 | 12 | 오프라인 캐시 전환, 2주 관찰 | ⬜ | 11 |
 
 ## V1.3 / V1.4 / V2.0 백로그
 
 - V1.3: 결재함 UI, 보고 열람·검색, 지식 검색, 감사 로그 화면
-- V1.4: 피클 API(Edge Function), 승인 작업 선점·실행·기록, 정기 브리핑 적재
-- V2.0: 웹 내 AI 대화(유료 API, 대표 승인 후 필요성 판단)
+- V1.4: Bella 연동 API(Edge Function), 승인 작업 선점·실행·기록, 정기 브리핑 적재
+- V2.0: 웹 내 AI 대화(유료 API, CEO 승인 후 필요성 판단)
 
 ---
 
@@ -112,7 +158,9 @@
 |---|---|---|---|---|
 | R1 | 인증 없음 — URL을 아는 사람은 접근 가능 | 중 | 열림 | V1.2 인증·RLS |
 | R2 | `noindex`는 보안 아님 | 낮 | 문서화 | 오해 방지 문구 유지 |
-| R3 | dangling 커밋(`60a1c84…`)에 옛 이메일 잔존 | 낮 | 열림 | 유지 또는 지원팀 퍼지 |
-| R4 | 기기별 데이터 불일치(아이폰/PC) | 중 | 열림 | V1.2 병합 이관 |
-| R5 | 단일 파일 비대(587KB, 1,646줄) | 낮 | 관찰 | 필요 시 분할 검토(승인) |
-| R6 | 로컬 렌더 검증 환경 부재(브라우저 런타임) | 낮 | 열림 | 해시 동등성으로 대체, 배포 후 확인 |
+| R3 | dangling 커밋(`60a1c84…`, `1f753c6…`)에 옛 이메일 잔존 | 낮 | 열림 | 유지 또는 CEO 명의 지원팀 퍼지 |
+| R4 | 기기별 데이터 불일치(아이폰/PC) | 중 | 열림 | V1.2 병합 이관(충돌 UI 포함) |
+| R5 | 단일 파일 비대(587KB, 1,647줄) | 낮 | 관찰 | 필요 시 분할 검토(승인) |
+| R6 | 브랜치 보호 세부값 AI 미확인 | 낮 | 열림 | CEO 화면 확인/스크린샷, 또는 앱 권한 확대 |
+| R7 | 승인 절차가 기술적으로 강제되지 않음(승인 0명) | 중 | 문서화 | PR 본문 검수·승인 기록 + 절차 준수. 필요 시 검수 계정 도입 |
+| R8 | 이 컨테이너의 Chromium 기본 실행 불가(공유 라이브러리) | 낮 | 해결·기록 | 임시 라이브러리 준비 절차 문서화(`ARCHITECTURE.md` 6절) |
