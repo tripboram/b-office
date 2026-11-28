@@ -33,7 +33,7 @@ V1.2 설계 보완(2026-11-28, CTO & CSO 지시서 5절 TASK 01~06)을 `docs/SUP
 - `https://tripboram.github.io/b-office/` HTTP **200**, 587,551 bytes, 응답 본문 SHA-256 = `main:index.html` SHA-256(`f855f36f…`) 일치.
 - 라이브 HTML에 `noindex, nofollow` 메타 존재.
 - Playwright Chromium(데스크톱 1440×900 / 모바일 390×844 iPhone UA) **58/58 검사 통과**: 5개 탭·7개 파트, 일러스트 렌더(1600×1000), 모션 ON/OFF 실제 동작(`float 5.6s` ↔ `none`), 체크리스트 추가·기한 파싱·완료·삭제, 메모 저장·새로고침 유지, GPT/벨라/합동 브리프, JSON 내보내기·불러오기·초기화, 기존 `b-office-v1` 스키마 유지·옛 데이터 로드, 콘솔·JS 오류 0, 모바일 가로 스크롤 0.
-- 스크린샷 11장: `work/b-office-v1.1-prod-shots/`(저장소 외부).
+- 스크린샷 PNG 13장(데스크톱 10·모바일 3) + 내보내기 JSON 1: `work/b-office-v1.1-prod-shots/`(저장소 외부).
 
 ### Not changed (의도적)
 - 오피스 일러스트·캐릭터·색상·레이아웃·애니메이션, 5개 탭, 7개 파트, 체크리스트·메모·브리프·JSON 백업 기능, `localStorage`(`b-office-v1`, `version: 1`) 구조 — 코드·데이터 구조 변경 없음.
