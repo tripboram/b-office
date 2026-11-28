@@ -850,6 +850,11 @@ revoke insert, update, delete, truncate on public.activity_logs from authenticat
 -- identity 시퀀스도 클라이언트가 직접 쓸 이유가 없다(기록은 definer 함수가 만든다)
 revoke all on sequence public.activity_logs_id_seq from anon, authenticated;
 
+-- private.app_owners 도 같은 원칙: 클라이언트 권한 0 + RLS(정책 없음 = definer 함수만 접근).
+--   Data API 노출 스키마에 private 가 실수로 포함되더라도 읽히지 않게 하는 이중 방어다.
+revoke all on table private.app_owners from anon, authenticated;
+alter table private.app_owners enable row level security;
+
 -- -----------------------------------------------------------------------------
 -- 9. 기본 권한 회수 — 앞으로 만들어지는 함수에 EXECUTE 가 PUBLIC 에 자동으로 붙지 않게 한다
 --    (이 설정이 없으면 새 함수마다 실수로 전체 공개될 수 있다)
