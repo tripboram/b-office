@@ -1,0 +1,401 @@
+# ARCHITECTURE.md — B. Office 시스템 구조
+
+- 문서 기준: **V1.1** (`dev` 브랜치)
+- 최종 갱신: 2026-11-28
+- 관련 문서: `AGENTS.md`, `ROADMAP.md`, `TASKS.md`, `docs/SUPABASE_DESIGN.md`
+- 구성: **CEO**(대표) · **CHIEF & COO** Bella(벨라) · **CTO & CSO** Celeste(셀레스테, 약칭 Cel·셀)
+
+---
+
+## 1. 개요
+
+B. Office는 7개 파트(총괄 비서실·사업·브랜드·콘텐츠·재무·생활·자동화)의 업무 현황을 한 화면에서 보고,
+체크리스트·메모를 관리하며, ChatGPT용 브리프와 실행 담당(피클)용 브리프를 복사해 쓰는 **정적 단일 페이지 도구**다.
+
+| 항목 | 값 |
+|---|---|
+| 형태 | 단일 HTML 파일 (HTML + CSS + Vanilla JS), 프레임워크·빌드 없음 |
+| 호스팅 | GitHub Pages (`main` 브랜치 루트 `/`) |
+| 운영 URL | `https://tripboram.github.io/b-office/` |
+| 데이터 저장 | 브라우저 `localStorage` (`b-office-v1`) — 서버 없음 |
+| 인증 | 없음 (URL을 아는 사람은 접근 가능) |
+| 저장소 | 공개(Public) |
+
+**설계상 중요한 성질**: 지금은 "정적 파일 + 브라우저 로컬 저장" 구조이므로, 서버 측 비밀 보관·사용자 인증·기기 간 동기화가 불가능하다. 이 세 가지는 V1.2 이후 Supabase 도입으로 해결한다(4절).
+
+---
+
+## 2. V1.0 — 현재 구조
+
+### 2.1 파일 구성
+
+| 파일 | 역할 |
+|---|---|
+| `index.html` | 전체 앱. `<style>`(CSS), 마크업, `<script>`(JS) 포함. 오피스 일러스트는 base64 데이터 URI로 내장. `<head>`에 `noindex, nofollow` 메타 포함 |
+| `README.md` | 프로젝트 요약과 운영 URL |
+| `AGENTS.md` 외 문서 | 협업·구조·이력 문서 (V1.1 추가, 앱 동작에 영향 없음) |
+
+> V1.1 초기에는 `robots.txt`(`Disallow: /`)도 두었지만, GitHub Pages 프로젝트 경로에서 효력이 없고 `noindex` 확인을 오히려 막을 수 있어 **제거했다**(3.2절).
+
+앱 로직은 `index.html` 한 파일 안에 있고, 대략 다음 순서로 구성된다.
+
+```
+<head>   메타, 파비콘(SVG data URI), Pretendard CDN 스타일시트
+<style>  디자인 토큰(:root 변수) → 레이아웃 → 컴포넌트 → 반응형
+<body>   상단바 → 탭 → 각 패널(오피스/회의실/작업실/현황/메모) → 파트 모달
+<script> 상수(PARTS, TEMPLATES, STYLE_LINES) → 상태 저장 → 렌더 → 이벤트 → 초기화
+```
+
+### 2.2 화면 구조
+
+| 탭 | 내용 |
+|---|---|
+| 오피스 | 7개 파트 카드(진행률·미완료 수), 일러스트 모션 토글, 전체 진행률 |
+| 회의실 | 복수 파트 선택 → 합동 브리프 생성·복사 |
+| 작업실 | 외부 작업 링크(ChatGPT 등) 저장·열기, 프롬프트 템플릿 |
+| 현황 | 전체 할 일 목록, 필터(미완료/완료/파트), 파트별 행 |
+| 메모 | 파트별 메모 편집, JSON 내보내기·불러오기·초기 데이터 복원 |
+
+파트 상세 모달: 체크리스트 추가/완료/삭제, 파트 메모, `[GPT용 브리프 복사]`, `[피클 실행용 복사]`.
+
+### 2.3 데이터 모델 (`localStorage["b-office-v1"]`)
+
+```json
+{
+  "version": 1,
+  "motion": true,
+  "links": { "chatgpt": "https://chatgpt.com", "hixfield": "" },
+  "parts": {
+    "CHIEF": {
+      "memo": "",
+      "tasks": [
+        { "id": "CHIEF-0", "text": "…", "due": "", "done": false }
+      ]
+    }
+  }
+}
+```
+
+- `parts` 키는 7개 파트 ID(`CHIEF`, `BUSINESS`, `BRAND`, `MEDIA`, `FINANCE`, `LIFE`, `LAB`).
+- `tasks[].id`는 `파트ID-순번` 형식. 사용자가 추가한 항목은 `파트ID-s순번`.
+- 저장 시점: 체크·추가·삭제·메모 입력 등 상태 변경 직후 전체 JSON을 덮어쓴다.
+- 읽기 시점: `load()`가 저장값을 `defaults()` 위에 `merge()`한다. 저장값에 없는 파트·필드는 기본값이 채워진다(부분 손상에 대한 방어).
+- 데이터는 **브라우저·기기마다 독립**이다. 아이폰 Safari와 PC Chrome은 서로의 데이터를 보지 못한다.
+- 이관은 `메모` 탭의 JSON 내보내기/불러오기로만 가능하다(수동).
+
+### 2.4 브리프 생성
+
+- GPT용: 파트별 미완료/완료 항목 + 메모 + 답변 스타일 3줄을 프롬프트로 조립해 클립보드에 복사.
+- 피클 실행용: 실행 지시 형태로 조립.
+- 합동 브리프: 선택한 파트들을 하나로 묶어 GPT용으로 조립.
+
+브리프는 **클립보드로만** 나간다. 앱이 외부 API를 호출하지 않는다.
+
+### 2.5 V1.0의 한계
+
+| 한계 | 영향 | 해결 시점 |
+|---|---|---|
+| 기기 간 동기화 없음 | 아이폰/PC 데이터가 따로 놀고 수동 이관 필요 | V1.2 |
+| 서버 없음 | 비밀 보관, 예약 실행, 외부 API 호출 불가 | V1.2~V1.4 |
+| 인증 없음 | URL을 아는 사람은 누구나 화면 접근 | V1.2 |
+| 데이터가 브라우저에만 있음 | 캐시 삭제·기기 분실 시 유실 | V1.2 |
+| 단일 파일 비대 | 수정 시 충돌·검증 부담 | 필요 시점에 분할 검토(대표 승인) |
+
+---
+
+## 3. V1.1 — 브랜치·보안 구조
+
+### 3.1 브랜치·태그
+
+```
+fc4d784  (v1.0.0 태그)  ── main  ← 운영 배포 (GitHub Pages)
+        └─────────────── dev   ← 개발·검증 (V1.1 작업)
+                          └── feature/*  ← 단위 작업(선택)
+```
+
+| ref | 역할 | 규칙 |
+|---|---|---|
+| `main` | 운영 | 직접 커밋 금지. 승인된 PR 병합만. push = 즉시 배포 |
+| `dev` | 개발·검증 | 모든 개발 작업의 기본 브랜치 |
+| `feature/*` | 단위 작업 | `dev`에서 분기, `dev`로 병합 |
+| `v1.0.0` | 기준 태그 | V1.0.0 운영 커밋(`fc4d784`). 복구 기준점 |
+
+- GitHub Pages는 `main` 루트를 서빙한다. `dev`는 자동 배포되지 않는다(운영에 영향 없음).
+- `dev` 미리보기는 로컬 HTTP 서버 + Playwright/브라우저로 확인한다(6절, 비용 0). 별도 프리뷰 호스팅은 CEO 승인 후 검토한다.
+
+#### 보호 규칙이 실제로 강제하는 것 (V1.1 확정)
+
+CEO가 `main` 보호 규칙을 등록했고, 이 저장소의 보호 상태는 `main` 브랜치 API에서 `protected: true`로 확인된다. 다만 **세부 설정값은 AI 토큰 권한으로 조회할 수 없다**(3.4절). 확정된 설정값과 그 의미는 아래와 같다.
+
+| 설정 | 값 | 기술적 강제 여부 |
+|---|---|---|
+| Require a pull request before merging | ON | 강제됨 — `main` 직접 push 불가 |
+| Require approvals | OFF (0) | **강제 안 됨** — 본인 PR을 본인이 병합할 수 있음 |
+| Require status checks | OFF | 강제 안 됨 |
+| Lock branch | OFF | — |
+| Do not allow bypassing | ON | 강제됨(관리자 포함 PR 필수) |
+| Allow force pushes / Allow deletions | OFF | 강제됨(거부) |
+
+즉 GitHub가 보장하는 것은 **"PR을 거치지 않은 `main` 변경이 불가능하다"** 까지다. **CTO 검수와 CEO 승인은 GitHub가 강제하지 않는 거버넌스 절차**이며, PR 본문에 검수·승인 기록을 남기는 것으로 절차를 증명한다. 기술적으로도 강제하려면 검수용 계정을 하나 더 만들어 승인 1명 이상을 요구하거나 CI 상태 체크를 필수화해야 하는데, 계정·운영 부담이 생기므로 V1.1에서는 절차로 유지하고 필요해지면 CEO 승인 후 도입한다.
+
+### 3.2 보안 계층
+
+| 계층 | V1.1 현재 | 목표(V1.2+) |
+|---|---|---|
+| 접근 통제 | 없음 (공개 URL) | Supabase Auth 단일 소유자 + RLS |
+| 데이터 위치 | 사용자 브라우저 | Supabase Postgres (RLS) |
+| 비밀 보관 | 해당 없음 | Edge Function 시크릿, 클라이언트는 `URL`+`anon`만 |
+| 검색 노출 | `noindex, nofollow` 메타 (robots.txt 없음) | 동일 + 인증 |
+| 저장소 노출 | 개인정보 0건 정책, noreply 커밋 신원 | 동일 |
+
+#### `noindex`의 지위와 `robots.txt`를 두지 않는 이유 (중요)
+
+`<meta name="robots" content="noindex, nofollow">` 는 **보안 통제가 아니다.**
+
+- 검색엔진 색인을 막는 **노출 감소** 장치일 뿐이다.
+- 색인을 막는 것과 접근을 막는 것은 다르다. URL을 아는 사람, 링크를 받은 사람, 브라우저 주소창에 입력한 사람은 그대로 본다. 실제 보호는 **인증 + 행 단위 보안(RLS)** 으로만 달성한다.
+- 따라서 이 페이지는 V1.1에서도 "공개 페이지"로 간주하고, 여기에 개인 업무 데이터를 넣지 않는다.
+
+V1.1 초기에는 `robots.txt`(`User-agent: *` / `Disallow: /`)를 함께 두었으나, 다음 이유로 **제거했다.**
+
+1. **적용 범위가 맞지 않는다.** robots.txt는 호스트 루트에서만 읽힌다. 이 사이트는 `https://tripboram.github.io/b-office/` 라는 프로젝트 경로이고, 크롤러가 읽는 것은 `https://tripboram.github.io/robots.txt` 다. 저장소의 `b-office/robots.txt`는 무시된다(확인: 2026-11-28 두 주소 모두 404 — 사용자 사이트 루트에 robots.txt가 없고, 저장소 robots.txt는 `/b-office/robots.txt`로만 접근됨).
+2. **차단과 색인 제외가 서로를 무효화한다.** 만약 적용된다면 `Disallow: /` 는 크롤러가 `index.html`을 가져오는 것을 막고, 그러면 페이지 안의 `noindex` 지시를 읽을 수 없다(색인은 다른 경로로 남을 수 있다). 노출을 줄이려면 **막지 않고 `noindex`를 읽게 두는 것**이 맞다.
+3. **오해를 부른다.** "robots.txt로 막았으니 안전하다"는 착각이 접근 통제를 빠뜨리는 가장 흔한 원인이다.
+
+결론: 검색 노출 방지는 `index.html`의 `noindex, nofollow` 메타 **한 가지 경로**만 사용한다. `X-Robots-Tag` 응답 헤더는 GitHub Pages에서 설정할 수 없으므로 보조 수단도 두지 않는다. 나중에 사용자 사이트(`tripboram.github.io`)를 만들게 되면, 루트 robots.txt를 두지 않는 현재 상태(404)를 유지해야 이 페이지의 `noindex`가 정상적으로 읽힌다.
+
+#### 개인정보·시크릿 취급
+
+- 저장소는 공개이므로 커밋되는 모든 것은 공개된다고 가정한다.
+- 코드·문서·커밋 메시지에는 개인 메일, 실제 금액, 예약번호, 계좌·카드, API 키, 토큰을 넣지 않는다.
+- 커밋 신원은 `tripboram <362308838+tripboram@users.noreply.github.com>`로 고정한다.
+- 실제 사용자 데이터(체크리스트·메모)는 저장소가 아니라 브라우저, 이후에는 DB에만 둔다.
+
+#### 남은 이력 위험 (dangling commit)
+
+V1.0.0 공개 전에 커밋 이메일 정리를 위해 `main` 이력을 재작성했다. 그 결과:
+
+- 현재 `main`의 커밋 2건은 모두 noreply 주소다. 커밋 목록·검색 API·`.patch`에서 개인 메일이 보이지 않는다.
+- 그러나 재작성 전 커밋 SHA를 **직접 아는 경우** GitHub 캐시가 아직 그 객체를 200으로 응답하며, 그 안에 옛 이메일이 남아 있다. 어떤 ref에서도 도달 불가능한 dangling 객체다.
+  - 대상 SHA: `60a1c841fa0963cb930f6aed884d1b2adbe25427`(Initial commit), `1f753c600da9938663d5844e3879a4a6d67461d7`(7개 파트 데스크)
+  - 2026-11-28 재확인: 두 SHA 모두 `api.github.com/.../commits/<sha>` 200, `github.com/.../commit/<sha>.patch` 200 (옛 주소 포함)
+- 처리 선택지:
+  1. **그대로 두기** — 목록·검색·웹 UI에는 노출되지 않는다. 시간이 지나면 GitHub GC로 사라질 수 있으나 시점은 보장되지 않는다.
+  2. **GitHub 지원팀에 캐시 퍼지 요청** — CEO 명의로 요청. 저장소·커밋은 유지된다(아래 절차).
+  3. **저장소 삭제 후 재생성** — 포크·이슈·스타가 0이라 손실은 없지만, Pages 재활성화와 URL 재확인이 필요하다. **강제 push·추가 이력 재작성은 하지 않는다.**
+- 권장: V1.1 단계에서는 1번(현상 유지) + 필요 시 2번. 3번은 다른 조치가 모두 실패했을 때 CEO 승인 후.
+
+##### GitHub 지원팀 캐시·오브젝트 퍼지 요청 절차 (CEO 직접)
+
+1. `https://support.github.com/request` 접속 → 로그인(본인 계정).
+2. 항목 선택: **Repository** → 주제는 계정/저장소 관련 문의(예: "Repository settings / Other")로 진행. 자유 기술란에 아래 영문 문구를 붙여넣는다.
+3. 답변에 저장소 소유 확인이 필요할 수 있다(로그인 상태에서 요청하면 보통 자동 확인).
+4. 처리 결과(퍼지 완료/불가)를 받으면 `docs/`가 아니라 개인 보관하고, 필요 시 CHIEF & COO에게 공유한다.
+5. 대기 중에도 추가 이력 재작성·저장소 삭제·강제 push는 하지 않는다.
+
+**전송용 영문 문구(그대로 붙여넣기 가능)**
+
+```text
+Subject: Request to purge cached unreachable commits containing a personal email address
+
+Hello GitHub Support,
+
+I own the public repository https://github.com/tripboram/b-office.
+On 2026-11-28 I rewrote the history of the main branch so that commit authorship uses my
+GitHub noreply address. The repository's current commits and all search results now show
+only the noreply address.
+
+However, the pre-rewrite commits are still retrievable directly by SHA and still contain an
+old personal email address in their author/committer fields:
+
+- 60a1c841fa0963cb930f6aed884d1b2adbe25427
+  https://api.github.com/repos/tripboram/b-office/commits/60a1c841fa0963cb930f6aed884d1b2adbe25427
+  https://github.com/tripboram/b-office/commit/60a1c841fa0963cb930f6aed884d1b2adbe25427.patch
+- 1f753c600da9938663d5844e3879a4a6d67461d7
+  https://api.github.com/repos/tripboram/b-office/commits/1f753c600da9938663d5844e3879a4a6d67461d7
+  https://github.com/tripboram/b-office/commit/1f753c600da9938663d5844e3879a4a6d67461d7.patch
+
+Both commits are unreachable from any branch or tag. They are still served from the API and
+the .patch endpoint with the old address.
+
+Could you please purge these unreachable commit objects and any cached copies so that the
+old address is no longer retrievable? I would like to keep the repository and its current
+history as they are; I am not asking to delete or recreate the repository.
+
+If this is not something Support can do, could you tell me what the recommended process is
+(or confirm that the objects will be removed by your normal garbage collection)?
+
+Thank you,
+Boram Kang (@tripboram)
+```
+
+> 주의: 문의 본문에는 옛 이메일 주소를 적지 않는다(그 자체가 다시 기록된다). 위 문구는 SHA와 링크만 담는다.
+
+### 3.3 배포 흐름
+
+```
+dev  ──(CTO 리뷰 + 대표 승인)──▶ main ──▶ GitHub Pages 자동 빌드 ──▶ 운영 URL
+```
+
+- 빌드 반영까지 수십 초~수 분이 걸릴 수 있다. 배포 후 `HTTP 200`, 콘솔 오류 0, 주요 탭 동작을 확인한다.
+- 배포 실패·회귀 시: `v1.0.0` 태그를 기준으로 복구 커밋을 만들거나, 직전 정상 커밋으로 되돌린다(대표 승인 필요).
+
+---
+
+### 3.4 CEO 완료 설정 및 확인 결과
+
+AI 계정 권한으로는 바꿀 수 없는 항목이다. **CEO가 2026-11-28에 직접 완료했고**, 아래는 그 확인 상태다.
+
+| # | 항목 | CEO 완료 | AI 확인 결과 |
+|---|---|---|---|
+| 1 | `main` 브랜치 보호 규칙 등록 (PR 필수, 승인 0명, bypass 금지, force push·삭제 금지) | ✅ | **부분 확인** — `GET /repos/tripboram/b-office/branches/main` → `protected: true`, `protection.enabled: true`, `required_status_checks.enforcement_level: "off"`. 세부값(PR 필수·승인 수·bypass·force push·삭제)은 **미확인**(아래 A) |
+| 2 | GitHub 이메일 비공개 (Keep my email addresses private) | ✅ | **미확인** — 계정 설정 API 권한 없음. 간접 증거: 이후 커밋의 author·committer가 모두 noreply 주소 |
+| 3 | 개인 이메일 노출 command line push 차단 | ✅ | **미확인** — 동일 이유. 로컬 `git config user.email`은 noreply로 고정되어 있음 |
+| 4 | B. Office 기존 데이터 JSON 백업 | ✅ | **CEO 보고 기준** — 실제 이관 전에 기기별 백업 여부를 다시 확인해야 함(11절) |
+
+**A. 브랜치 보호 세부값을 AI가 확인하지 못하는 이유**
+
+```
+$ gh api repos/tripboram/b-office/branches/main/protection
+HTTP 403  {"message":"Resource not accessible by integration"}
+$ gh api graphql -f query='... branchProtectionRules ...'
+FORBIDDEN  Resource not accessible by integration
+```
+
+- 연결된 GitHub App 토큰에는 저장소 설정·브랜치 보호 **상세조회** 권한이 없다. 저장소 파일·커밋·브랜치 목록·태그 push는 정상 동작한다.
+- 대신 브랜치 조회 API의 `protected` 불리언과 `required_status_checks.enforcement_level`은 읽을 수 있어, **"보호가 켜져 있고 상태 체크는 강제가 아니다"** 까지는 확인했다.
+- 남은 세부값은 CEO가 GitHub 웹(**Settings → Branches → `main` 규칙**) 화면에서 7개 항목을 눈으로 대조하거나, 스크린샷을 CHIEF & COO에게 전달하면 확인된다. 앱 권한을 넓히는 방법도 있지만, 설정은 1회성이라 그 편이 간단하다.
+
+**B. 아직 필요한 CEO 작업**
+
+- (선택) `dev` 프리뷰 호스팅이 필요하면 Cloudflare Pages · Vercel 무료 티어 연결 여부를 결정. 기본은 로컬 테스트로 충분하다(6절).
+- (선택) dangling 커밋 캐시 퍼지 요청 여부 결정 — 요청한다면 3.2절 영문 문구를 `https://support.github.com/request`에 붙여넣기.
+- (선택) 복수 기기(iPhone·PC) 백업 파일 보관 확인 — V1.2 이관 전에 필요하다.
+
+> 설정 항목을 추가로 바꿀 필요가 생기면 이 표에 행을 더해 관리한다.
+
+---
+
+## 4. V1.2 이후 — Supabase 구조 개요
+
+상세 스키마·RLS·이관 절차는 `docs/SUPABASE_DESIGN.md`에 있다. 여기서는 전체 그림만 정리한다.
+
+### 4.1 구성 요소
+
+```
+[브라우저 (index.html, GitHub Pages)]
+   │  supabase-js (CDN) · URL + anon 키만 보유
+   ▼
+[Supabase]
+   ├─ Auth        : 대표 1인 계정(매직링크/OAuth), 공개 가입 차단
+   ├─ Postgres    : 7개 테이블 + RLS (행 단위 소유자 격리)
+   ├─ Edge Functions : 관리자 키가 필요한 작업만 (시크릿 보관, 피클 API)
+   └─ Realtime(선택): 기기 간 변경 알림
+   ▲
+   │  제한된 토큰 · 허용된 작업만
+[피클 (실행 담당)]
+```
+
+### 4.2 키 분리 원칙
+
+| 키 | 위치 | 용도 |
+|---|---|---|
+| `SUPABASE_URL` | 클라이언트(공개 가능) | 프로젝트 주소 |
+| `anon` 키 | 클라이언트(공개 가능) | 로그인 사용자 권한으로 RLS 통과 |
+| `service_role` 키 | **Edge Function 시크릿에만** | RLS 우회가 필요한 서버 작업. 절대 클라이언트·저장소·로그에 노출 금지 |
+| 피클 연동 토큰 | 피클 측 시크릿 저장소 | 화이트리스트 RPC 호출 인증 |
+
+- `anon` 키는 공개되어도 되는 키지만, **RLS가 없으면 전체 데이터가 열린다.** 키 공개 여부가 아니라 RLS가 보안 경계다.
+- `service_role`은 RLS를 우회하므로 유출 시 전체 데이터가 노출된다. 서버 측에만 두고, 클라이언트에서 직접 호출하는 경로를 만들지 않는다.
+
+### 4.3 데이터 모델 개요 (7개 테이블)
+
+| 테이블 | 역할 |
+|---|---|
+| `tasks` | 업무·할 일, 담당 파트, 상태 |
+| `projects` | 합동 프로젝트(여러 파트·업무를 묶음) |
+| `approvals` | 대표 결재(요청·승인·실행 상태) |
+| `reports` | 업무 보고(브리핑·주간·실행 결과) |
+| `knowledge` | 장기 기억·업무 지식 |
+| `activity_logs` | 실행·변경 이력(감사 로그, 추가 전용) |
+| `settings` | 사용자 설정·이관 상태 |
+
+공통 원칙: 모든 행에 `owner_id`(대표), `created_at`, `updated_at`, `version`(낙관적 잠금). 소프트 삭제(`deleted_at`)로 복구 여지를 남긴다.
+
+### 4.4 동기화와 이관
+
+- V1.2에서 브라우저 `localStorage`는 **오프라인 캐시**로 격하되고, 원본은 DB가 된다.
+- 아이폰과 PC에 각각 존재하는 기존 데이터는 **비교 → 충돌 목록화 → 병합 → 검증 → 롤백 가능 상태 유지** 순서로 이관한다. 상세 절차는 `docs/SUPABASE_DESIGN.md` 11~13절.
+- 이관 전 반드시 양 기기에서 JSON을 내보내 보관한다. 백업 파일은 저장소에 커밋하지 않는다.
+
+### 4.5 피클 연동 (최소 권한)
+
+- 피클은 `service_role`을 갖지 않는다. 화이트리스트된 Edge Function/RPC만 호출한다.
+- 할 수 있는 일: 승인된 결재 조회·선점(claim)·결과 기록, 보고서 작성, 업무 상태 변경.
+- 할 수 없는 일: 결재 승인, 데이터 삭제, 설정·시크릿 조회, 다른 사용자 데이터 접근.
+- 승인은 언제나 대표 세션에서만 이루어진다(에이전트의 자기 승인 금지).
+
+---
+
+## 5. 데이터 흐름
+
+### 5.1 현재 (V1.0~V1.1)
+
+```
+사용자 입력 → 메모리 상태 갱신 → localStorage 저장 → 화면 렌더
+브리프 복사 → 클립보드 → 사용자가 ChatGPT/피클 대화에 붙여넣기
+```
+
+외부로 나가는 데이터는 사용자가 직접 붙여넣는 것뿐이다.
+
+### 5.2 목표 (V1.2+)
+
+```
+웹 UI ──쓰기(version 포함)──▶ DB ──RLS──▶ 행 단위 저장
+   ▲                            │
+   └──── Realtime/재조회 ◀──────┘
+피클 ──허용된 RPC──▶ DB (보고·상태 갱신·승인된 작업 실행)
+```
+
+- 동시 수정은 `version` 불일치로 감지해 덮어쓰기를 막는다.
+- 승인 작업 실행은 `idempotency_key`와 상태 전이 가드로 중복 실행을 막고 `activity_logs`에 남긴다.
+
+---
+
+## 6. 환경과 테스트
+
+| 환경 | 위치 | 데이터 | 용도 |
+|---|---|---|---|
+| 운영 | `main` → GitHub Pages | 사용자 브라우저 | 실제 사용 |
+| 개발 | `dev` (로컬 클론) | 로컬 브라우저 | 구현·검증 |
+| 스테이징(선택) | 프리뷰 호스팅 | 별도 Supabase 프로젝트 | 이관 리허설 |
+
+로컬 확인:
+
+```bash
+cd b-office-deploy
+python3 -m http.server 8000     # http://localhost:8000
+```
+
+로컬에서는 `file://`이 아니라 `http://`로 열어야 `localStorage` 동작이 운영과 같아진다.
+브라우저 개발자도구 콘솔 오류 0, 5개 탭 전환, 파트 카드 7개, 체크·추가·삭제, JSON 내보내기/불러오기를 확인한다.
+
+**2026-11-28 실행 확인 (V1.1 보완)**
+
+- 로컬 HTTP 서버(`127.0.0.1`)에 `dev`의 `index.html`을 올리고 **Playwright Chromium(headless shell 159.0.8154.6)** 으로 실제 렌더링을 돌렸다. 데스크톱 1440×900 · 모바일 390×844(iPhone UA, DPR 3, touch) 두 환경에서 **52개 검사 전부 통과**.
+- 확인 항목: 5개 탭 전환, 파트 카드·일러스트 핀 7개, 임베드 일러스트 렌더(1600×1000), 체크리스트 추가·완료·삭제·기한 파싱(`12/05`), 메모 저장·새로고침 유지, GPT/피클/합동 브리프 클립보드 복사(내용 검증), JSON 내보내기·불러오기 복원·초기 데이터 복원, 콘솔·JS 오류 0, 모바일 가로 스크롤 0px.
+- 스크린샷: `work/b-office-v1.1-shots/` (리포지터리 외부 작업 폴더).
+- 환경 메모: 이 컨테이너의 Chromium은 기본 상태에서 공유 라이브러리가 빠져 실행되지 않는다(`libnspr4`·`libnss3`·`libatk`·`libasound` 등 15종). Debian 패키지를 임시 디렉토리에 풀고 `LD_LIBRARY_PATH`로 연결하면 동작한다(시스템 변경·비용 없음). 같은 제약이 다시 생기면 이 방법을 쓰고, 실패하면 렌더링을 "통과"로 적지 않는다.
+
+---
+
+## 7. 결정 기록 (요약)
+
+| 결정 | 이유 | 대안 |
+|---|---|---|
+| 단일 HTML 유지 | 배포 단순, 현 사용 규모에 충분, 재개발 비용 회피 | 프레임워크 도입(비용·유지보수 증가) |
+| `main`/`dev` 분리 | 운영 안정성, 승인 전 배포 차단 | `main` 직접 작업(위험) |
+| Supabase | 무료 티어로 Auth·RLS·Postgres·Realtime 제공, 정적 호스팅과 궁합 | Firebase, 자체 서버(운영 부담) |
+| DB 원본 + localStorage 캐시 | 기기 간 동기화와 오프라인 내성 동시 확보 | DB 단독(오프라인 취약) |
+| 피클은 화이트리스트 RPC | 관리자 키 노출 없이 자동화 | `service_role` 공유(유출 시 전체 노출) |
+| `noindex`는 보조 수단 | 검색 노출 감소 목적, 보안 아님 | — |
