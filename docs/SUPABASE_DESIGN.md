@@ -534,11 +534,15 @@ alter table public.settings      enable row level security;
 
 revoke all on public.tasks, public.projects, public.approvals, public.reports,
               public.knowledge, public.activity_logs, public.settings from anon;
-grant select, insert, update, delete on public.tasks, public.projects, public.approvals,
-     public.reports, public.knowledge, public.settings to authenticated;
+grant select on public.tasks, public.projects, public.approvals, public.reports,
+     public.knowledge, public.settings to authenticated;
+revoke insert, update, delete, truncate on public.tasks, public.projects, public.approvals,
+       public.reports, public.knowledge, public.settings from authenticated, anon;
+
 grant select on public.activity_logs to authenticated;
 revoke insert, update, delete, truncate on public.activity_logs from authenticated, anon;
--- 위 grant/revoke는 테이블 단위 기본값이고, 보호 컬럼은 6.4절에서 컬럼 단위로 다시 좁힌다.
+-- 쓰기는 security definer RPC로만. 직접 테이블 경로는 6.4절 A안으로 구조적으로 차단.
+-- 아래 RLS 정책은 그 위의 2차 방어선이다(권한이 나중에 넓아지더라도 행 범위는 유지).
 ```
 
 정책 예시(모든 테이블 동일 패턴):
@@ -557,6 +561,8 @@ create policy tasks_update on public.tasks for update to authenticated
 create policy tasks_delete on public.tasks for delete to authenticated
   using (private.is_owner() and owner_id = (select auth.uid()));
 ```
+
+> 위 insert/update/delete 정책은 클라이언트 직접 쓰기 경로를 없앤 뒤에는 **방어선**이다(RPC는 definer로 동작해 RLS를 거치지 않으므로, RPC 내부에서 `owner_id`를 직접 검증해야 한다). 정책을 지워 버리지 않고 남겨, 나중에 권한이 넓어져도 행 범위가 유지되게 한다.
 
 `activity_logs`는 **쓰기 정책을 만들지 않고 insert 권한도 주지 않는다**. 로그는 RPC가 만든다:
 
@@ -735,7 +741,8 @@ create or replace function public.update_task(
   p_patch jsonb
 ) returns public.tasks
 language plpgsql
-security invoker
+security definer            -- 활동 로그 insert 권한은 함수 소유자에게만 있으므로 definer로 동작한다
+set search_path = public, private, pg_temp
 as $$
 declare
   v_row public.tasks;
@@ -814,7 +821,8 @@ create or replace function public.claim_approval(
   p_idempotency_key text
 ) returns public.approvals
 language plpgsql
-security invoker
+security definer
+set search_path = public, private, pg_temp
 as $$
 declare
   v_row public.approvals;
@@ -906,7 +914,8 @@ create or replace function public.complete_approval(
   p_result jsonb
 ) returns public.approvals
 language plpgsql
-security invoker
+security definer
+set search_path = public, private, pg_temp
 as $$
 declare
   v_row public.approvals;
