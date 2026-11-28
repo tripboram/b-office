@@ -3,7 +3,7 @@
 - 문서 상태: **설계 문서**. 이 단계에서 DB 생성·연결·실제 사용자 데이터 이전은 하지 않는다.
 - 대상: B. Office V1.2(로그인·동기화) ~ V1.4(Bella 연동)
 - 관련 문서: `ARCHITECTURE.md` 4절, `AGENTS.md` 5·8절
-- 최종 갱신: 2026-11-28 (CTO & CSO 조건부 승인 보완 반영)
+- 최종 갱신: 2026-11-28 (CTO & CSO V1.2 설계 보완 지시서 TASK 01~06 반영)
 - 구성: **CEO**(대표) · **CHIEF & COO** Bella(벨라) · **CTO & CSO** Celeste(셀레스테, Cel)
 
 ---
@@ -16,6 +16,19 @@
 | 범위 안 | 7개 테이블 스키마, 인증·RLS, 키 분리, 피클 최소 권한, 이관 설계 |
 | 범위 밖 | 프로젝트 생성, 실제 마이그레이션 실행, 데이터 업로드, 유료 기능 도입 |
 | 전제 | 사용자 1인(대표) 전용. 공개 서비스 아님. 무료 티어로 운영 |
+
+### 1.1 이번 개정 반영 내역 (CTO & CSO V1.2 설계 보완 TASK 01~06)
+
+CTO & CSO 지시서(2026-11-28, 5절)의 6개 보완 항목과 이 문서에서 바꾼 곳이다. 실제 SQL 실행 검증은 아직 없다(프로젝트 미생성).
+
+| TASK | 요구 | 반영 위치 | 무엇을 바꿨나 |
+|---|---|---|---|
+| 01 | 데이터 모델 일관성 | 5.1·5.2·5.2.1·6.4·12.2 | `public.task_status` enum 하나로 통일(`todo`/`doing` 제거), `done_changed_at` 추가, `completed_at` 진입·해제 규칙을 단일 트리거로 강제, 수정 요청의 **키 생략 vs 명시적 `NULL`** 구분 규칙 확정 |
+| 02 | RPC·감사 로그 일원화 | 6.3·7.1 | 6.3과 7.1에 중복 정의된 `update_task`를 **7.1 한 곳**으로 통합. 소유자 검증·입력 검증·낙관적 잠금·`version` 증가·같은 트랜잭션 로그를 모든 쓰기 RPC 공통 골격으로 고정 |
+| 03 | 인증·권한 검증 | 3.3·6.1·6.5·8.3·9.2 | `SECURITY DEFINER` 함수마다 명시적 호출자 검증(`private.assert_human_owner()` / `private.assert_pickle_caller()`), `search_path=''` + 스키마 명시 참조, 기본 `EXECUTE` 회수 후 역할별 부여, 사람용/벨라용 RPC 분리 |
+| 04 | 기존 데이터 완전 보존 | 11.1·11.2·11.3 | `localStorage` **전 필드 매핑표**(7개 메모·링크·모션·업무 상태·기한·편집 항목) 작성, 같은 제목·기한 자동 중복 제거 금지, 한쪽 기기에만 있는 항목은 충돌 검토로 이관 |
+| 05 | 마이그레이션·롤백 | 11.4·11.5·11.6·12.1 | 원본 백업 불변(해시 기록), 가상 데이터만 사용, 건수·내용·해시 검증, 부분 고유 인덱스와 `ON CONFLICT` 추론 호환성 확인 절차, 이관 후 수정분 보존 롤백 |
+| 06 | Bella 실행 시스템(V1.4) | 8.3·8.5·8.6·8.7 | 같은 `idempotency_key` 재요청 시 **신규 선점과 기존 상태 조회를 구분해 반환**, 외부 실행 성공 후 DB 기록 실패 처리, 타임아웃·상태 불명·재시도·외부 대조 절차, DB 선점과 외부 멱등키의 역할 분리 |
 
 ---
 
@@ -92,9 +105,13 @@ grant execute on function private.is_owner() to authenticated;
 | 키 | 공개성 | 권한 | 두는 곳 | 유출 시 |
 |---|---|---|---|---|
 | `SUPABASE_URL` | 공개 가능 | 없음(주소) | 클라이언트 | 위험 낮음 |
-| `anon` | 공개 가능 | RLS가 허용한 범위 | 클라이언트 | RLS가 막으면 데이터 접근 불가 |
-| `service_role` | **절대 비공개** | RLS 우회, 전체 권한 | Edge Function 시크릿 | **전체 데이터 유출** |
+| publishable 키(`sb_publishable_…`, 구 `anon`) | 공개 가능 | RLS가 허용한 범위(`anon` = 비로그인) | 클라이언트 | RLS가 막으면 데이터 접근 불가 |
+| secret 키(`sb_secret_…`, 구 `service_role`) | **절대 비공개** | RLS 우회, 전체 권한 | Edge Function 시크릿 | **전체 데이터 유출** |
 | 피클 연동 토큰 | 비공개 | 화이트리스트 RPC만 | 피클 측 시크릿 저장소 | 제한된 범위 오용 가능 |
+
+- 2026-11-28 확인: Supabase는 새 키 체계(`sb_publishable_…`/`sb_secret_…`)를 쓰고 구 `anon`/`service_role`은 **2027년 초 폐기 예정**이다(둘 다 당분간 동시 사용 가능). 이 문서의 `anon`은 “publishable 키”, `service_role`은 “secret 키”를 뜻한다.
+- secret 키는 브라우저(User-Agent)에서 오면 `401`을 돌려준다. 그래도 **클라이언트에 넣지 않는 것이 원칙**이다(서버·Edge Function 전용).
+- 새 프로젝트는 publishable 키를 쓰는 것을 전제로 한다(4.2의 `anonKey` 자리는 publishable 키 값).
 
 ### 4.2 클라이언트 코드
 
@@ -137,13 +154,23 @@ grant execute on function private.is_owner() to authenticated;
 - 소프트 삭제: `deleted_at timestamptz null`. 물리 삭제는 대표 승인 후 별도 작업.
 - 문자열 길이 제한과 `not null`을 스키마에 둔다(클라이언트 검증만 믿지 않는다).
 - `updated_at`·`version`은 트리거로 서버에서 갱신한다(클라이언트 값을 신뢰하지 않는다).
+- **버전 증가는 트리거 한 곳에서만** 한다. RPC는 `version`을 직접 쓰지 않고 `p_expected_version` 비교만 한다(이중 증가·증가 누락 방지).
+- **상태값은 enum 하나로 정의**한다. 문자열 목록을 함수·트리거마다 다시 쓰지 않고 `enum_range`로 검사한다(5.2.1).
+- **키 생략과 명시적 `NULL`을 구분**한다. JSON patch는 "키가 없음 = 변경 없음", "키가 있고 값이 `null` = `NULL`로 변경"으로 해석한다(7.1의 `private.patch_*`). 기한·상세·프로젝트 연결을 지우는 요청과 건드리지 않는 요청이 섞이지 않게 한다.
+- 모든 `SECURITY DEFINER` 함수는 `set search_path = ''` + 스키마 명시 참조 + 호출자 검증을 갖는다(6.5).
 
 ```sql
 create extension if not exists pgcrypto;
 
+-- 문자열 상태값의 단일 정의. 테이블·함수·트리거·앱이 모두 이 타입을 기준으로 한다.
+-- (이전 초안의 todo/doing 혼용은 폐기. 전이 불가 상태는 archived로만 보낸다.)
+create type public.task_status as enum ('open','in_progress','blocked','done','archived');
+
 create or replace function public.touch_row()
 returns trigger
 language plpgsql
+security invoker
+set search_path = ''
 as $$
 begin
   new.updated_at := now();
@@ -164,11 +191,12 @@ $$;
 | `part_id` | text not null | `CHIEF`/`BUSINESS`/`BRAND`/`MEDIA`/`FINANCE`/`LIFE`/`LAB` |
 | `title` | text not null | 1~500자 |
 | `detail` | text | 상세 |
-| `status` | text not null default `'open'` | `open`/`in_progress`/`blocked`/`done`/`archived` |
+| `status` | `public.task_status` not null default `'open'` | `open` / `in_progress` / `blocked` / `done` / `archived` — **5.2.1 전이표**만 허용 |
 | `priority` | smallint not null default 2 | 1(높음)~3(낮음) |
 | `assignee` | text not null default `'pickle'` | `ceo`/`pickle`/`gpt`/`unassigned` |
 | `due_date` | date null | 기한 |
-| `completed_at` | timestamptz null | 완료 시각 |
+| `completed_at` | timestamptz null | `done` 진입 시 서버가 기록, `done`에서 나가면 `NULL`로 되돌림 |
+| `done_changed_at` | timestamptz null | 완료 상태가 마지막으로 바뀐 시각(완료·취소 모두). 기기 간 병합의 유일한 비교 근거 |
 | `source` | text not null default `'web'` | `web`/`pickle`/`gpt`/`migration` |
 | `idempotency_key` | text null | 중복 생성 방지 |
 | `metadata` | jsonb not null default `'{}'` | 확장 필드(파트별 부가 정보) |
@@ -184,13 +212,13 @@ create table public.tasks (
   part_id         text not null check (part_id in ('CHIEF','BUSINESS','BRAND','MEDIA','FINANCE','LIFE','LAB')),
   title           text not null check (char_length(title) between 1 and 500),
   detail          text,
-  status          text not null default 'open'
-                  check (status in ('open','in_progress','blocked','done','archived')),
+  status          public.task_status not null default 'open',
   priority        smallint not null default 2 check (priority between 1 and 3),
   assignee        text not null default 'pickle'
                   check (assignee in ('ceo','pickle','gpt','unassigned')),
   due_date        date,
   completed_at    timestamptz,
+  done_changed_at timestamptz,
   source          text not null default 'web'
                   check (source in ('web','pickle','gpt','migration')),
   idempotency_key text,
@@ -202,19 +230,106 @@ create table public.tasks (
 );
 
 create unique index tasks_owner_legacy_uidx
-  on public.tasks (owner_id, legacy_id) where legacy_id is not null and deleted_at is null;
+  on public.tasks (owner_id, legacy_id) where legacy_id is not null;
 create unique index tasks_owner_idem_uidx
   on public.tasks (owner_id, idempotency_key) where idempotency_key is not null;
 create index tasks_owner_part_status_idx
   on public.tasks (owner_id, part_id, status) where deleted_at is null;
 create index tasks_project_idx on public.tasks (project_id) where deleted_at is null;
 
-create trigger tasks_touch before update on public.tasks
-  for each row execute function public.touch_row();
+create trigger tasks_guard before update on public.tasks
+  for each row execute function public.task_guard();
+-- tasks는 touch_row를 쓰지 않는다. task_guard가 version 증가·completed_at·done_changed_at +
+-- 상태 전이를 한 곳에서 처리한다(5.2.1). 트리거를 두 개 걸으면 version이 두 번 오른다.
 ```
 
-- `legacy_id`는 이관 시 기존 ID를 그대로 보존해 중복 삽입을 `on conflict`로 흡수한다.
-- 데이터 모델 호환: 기존 `{id, text, due, done}` → `legacy_id`, `title`, `due_date`, `status='done'`.
+- `legacy_id`는 이관 시 기존 ID를 그대로 보존해 중복 삽입을 `on conflict`로 흡수한다. 부분 인덱스에서 `deleted_at is null` 조건을 **빼는 이유**: 소프트 삭제된 행과 같은 `legacy_id`를 재이관할 때 새 행이 생기지 않고 기존 행을 복원할 수 있어야 하기 때문이다(11.4의 `on conflict` 추론과 직결, 12.2 C14에서 실제 SQL 확인).
+- 데이터 모델 호환: 기존 `{id, text, due, done}` → `legacy_id`, `title`, `due_date`, `status='done'|'open'` (전체 매핑은 11.1).
+
+#### 5.2.1 상태값 단일 정의와 완료 시각 관리 (TASK 01)
+
+**단일 정의**
+
+- 상태값은 `public.task_status` enum 하나뿐이다. 테이블 CHECK·RPC 검증·가드 트리거·테스트·클라이언트 상수를 모두 이 타입에서 가져온다.
+- `todo`·`doing`은 **존재하지 않는다**(이전 초안의 6.4절 트리거·12.2절 테스트에 남아 있던 표기를 이번에 모두 제거).
+- 앱(V1.2 클라이언트)의 매핑: 미완료 = `open`, 진행 중 = `in_progress`, 보류 = `blocked`, 완료 = `done`, 숨김 = `archived`.
+
+**허용 전이(단일 표)**
+
+| 현재 | 갈 수 있는 상태 |
+|---|---|
+| `open` | `in_progress` · `blocked` · `done` · `archived` |
+| `in_progress` | `open` · `blocked` · `done` · `archived` |
+| `blocked` | `open` · `in_progress` · `done` · `archived` |
+| `done` | `open` · `in_progress` · `blocked` · `archived` — **완료 취소는 정상 전이** |
+| `archived` | `open` · `in_progress` · `blocked` · `done` — 복원 |
+
+같은 상태로의 변경은 전이가 아니며, 이력도 남기지 않는다.
+
+**완료 시각·이력 규칙**
+
+1. `done`으로 들어오면 `completed_at := coalesce(completed_at, now())`, `done_changed_at := now()`.
+2. `done`에서 다른 상태로 나가면 `completed_at := null`, `done_changed_at := now()`(취소 시각).
+3. 완료 상태가 바뀌지 않은 수정에서는 두 값이 변하지 않는다(클라이언트가 보낸 값은 무시).
+4. 이력은 행에만 의존하지 않는다. 상태가 바뀐 모든 변경은 `activity_logs`에 `task.status_change`로 `before`/`after`(상태·완료 시각 포함)를 남긴다(7.1).
+
+**가드 트리거(모든 수정 경로 공통)**
+
+```sql
+create or replace function public.task_guard()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_allowed boolean;
+begin
+  if new.owner_id is distinct from old.owner_id then
+    raise exception 'owner_immutable' using errcode = '42501';
+  end if;
+  if new.created_at is distinct from old.created_at then
+    raise exception 'created_immutable' using errcode = '42501';
+  end if;
+  if new.legacy_id is distinct from old.legacy_id then
+    raise exception 'legacy_id_immutable' using errcode = '42501';
+  end if;
+
+  -- version·updated_at 증가의 유일한 경로
+  new.version    := old.version + 1;
+  new.updated_at := now();
+
+  if new.status is distinct from old.status then
+    v_allowed := case old.status
+      when 'open'        then new.status in ('in_progress','blocked','done','archived')
+      when 'in_progress' then new.status in ('open','blocked','done','archived')
+      when 'blocked'     then new.status in ('open','in_progress','done','archived')
+      when 'done'        then new.status in ('open','in_progress','blocked','archived')
+      when 'archived'    then new.status in ('open','in_progress','blocked','done')
+    end;
+    if not v_allowed then
+      raise exception 'invalid_transition: % -> %', old.status, new.status using errcode = 'P0001';
+    end if;
+
+    if new.status = 'done' then
+      new.completed_at := coalesce(new.completed_at, now());
+    else
+      new.completed_at := null;
+    end if;
+    new.done_changed_at := now();
+  else
+    -- 상태가 그대로면 완료 관련 시각은 변경할 수 없다(요청값 무시)
+    new.completed_at    := old.completed_at;
+    new.done_changed_at := old.done_changed_at;
+  end if;
+
+  return new;
+end;
+$$;
+```
+
+- 이 트리거는 RPC·직접 테이블 수정·이관 배치·서버 내부 쓰기 등 **모든 경로**에 걸린다. RPC가 실수로 `version`을 빼먹어도 DB가 거부한다.
+- 트리거는 `security invoker`다. 호출자 권한으로 동작하며, 함수 소유자 권한이 필요 없다(권한 상승 통로를 만들지 않는다).
 
 ### 5.3 `projects` — 합동 프로젝트
 
@@ -269,10 +384,11 @@ create trigger projects_touch before update on public.projects
 | `request_body` | jsonb not null default `'{}'` | 실행 파라미터(대상, 금액, 기한 등) |
 | `risk_level` | text not null default `'low'` | `low`/`medium`/`high` |
 | `requested_by` | text not null | `ceo`/`pickle`/`gpt` |
-| `status` | text not null default `'pending'` | `pending`/`approved`/`rejected`/`expired`/`executing`/`executed`/`failed`/`canceled` |
+| `status` | text not null default `'pending'` | `pending`/`approved`/`rejected`/`expired`/`executing`/`reconciling`/`executed`/`failed`/`canceled` |
 | `decided_at`/`decided_note` | | 대표 결정 |
 | `expires_at` | timestamptz null | 승인 유효 기한 |
-| `execution_key` | text null | 실행 1회성 키(선점 시 발급) |
+| `execution_key` | text null | 실행 1회성 키(선점 시 발급). DB 내부 중복 선점 방지 |
+| `execution_started_at` | timestamptz null | 선점 시각. 타임아웃·상태 불명 판정 기준(8.7) |
 | `execution_result` | jsonb null | 실행 결과 요약 |
 | `idempotency_key` | text null | 요청 중복 방지 |
 | `version`/`created_at`/`updated_at` | | |
@@ -290,11 +406,12 @@ create table public.approvals (
   requested_by     text not null check (requested_by in ('ceo','pickle','gpt')),
   status           text not null default 'pending'
                    check (status in ('pending','approved','rejected','expired',
-                                     'executing','executed','failed','canceled')),
+                                     'executing','reconciling','executed','failed','canceled')),
   decided_at       timestamptz,
   decided_note     text,
   expires_at       timestamptz,
   execution_key    text,
+  execution_started_at timestamptz,
   execution_result jsonb,
   idempotency_key  text,
   version          integer not null default 1,
@@ -314,15 +431,18 @@ create trigger approvals_touch before update on public.approvals
 상태 전이 규칙(아래 9.2절 트리거로 강제):
 
 ```
-pending  → approved | rejected | expired | canceled
-approved → executing | canceled | expired
-executing→ executed | failed
-failed   → approved (재시도 승인 시) | canceled
-executed → (종결)
-rejected → (종결)
-expired  → (종결)
-canceled → (종결)
+pending   → approved | rejected | expired | canceled
+approved  → executing | canceled | expired
+executing → executed | failed | reconciling      (reconciling: 타임아웃·상태 불명, 8.7)
+reconciling → executed | failed | approved      (재승인은 CEO 결정)
+failed    → approved (재시도 승인 시) | canceled
+executed  → (종결)
+rejected  → (종결)
+expired   → (종결)
+canceled  → (종결)
 ```
+
+- `executing`은 정상 진행, `reconciling`은 **외부 결과를 아직 확인하지 못한 상태**다. 둘 다 “실행됨”이 아니므로 재실행 근거가 되지 않는다(8.7).
 
 ### 5.5 `reports` — 업무 보고
 
@@ -427,6 +547,7 @@ create trigger knowledge_touch before update on public.knowledge
 | `idempotency_key` | text null | 같은 작업의 중복 기록 방지 |
 | `request_id` | text null | 한 실행의 여러 기록을 묶는 ID |
 | `channel` | text null | `web`/`pickle`/`api` |
+| `token_id` | text null | 기계(벨라) 호출의 토큰 식별자. 원문·해시는 저장하지 않는다(9.5) |
 | `created_at` | timestamptz not null default now() | |
 
 ```sql
@@ -443,6 +564,7 @@ create table public.activity_logs (
   idempotency_key text,
   request_id      text,
   channel         text check (channel in ('web','pickle','api')),
+  token_id        text,
   created_at      timestamptz not null default now()
 );
 create unique index activity_logs_idem_uidx
@@ -605,39 +727,10 @@ revoke insert, update, delete on public.activity_logs from authenticated, anon;
 
 1. **쓰기 경로 단일화**: `activity_logs`에 대한 `insert`/`update`/`delete` 권한을 모두 회수(6.1절). PostgREST로는 읽기만 가능하다.
 2. **서버 측 생성**: 기록은 `security definer` RPC 안에서만 만든다(`claim_approval`, `complete_approval`, `update_task`, `migrate_*` 등).
-   ```sql
-   create or replace function public.update_task(
-     p_id uuid, p_expected_version integer, p_patch jsonb
-   ) returns public.tasks
-   language plpgsql
-   security definer            -- 로그 insert 권한은 함수 소유자에게만 있다
-   set search_path = public, private, pg_temp
-   as $$ declare v_row public.tasks; v_old public.tasks;
-   begin
-     select * into v_old from public.tasks
-      where id = p_id and owner_id = (select auth.uid()) and deleted_at is null;
-     if not found then raise exception 'not_found' using errcode = 'P0002'; end if;
-
-     update public.tasks t
-        set title = coalesce(p_patch->>'title', t.title),
-            status = coalesce(p_patch->>'status', t.status),
-            version = t.version + 1
-      where t.id = p_id and t.owner_id = (select auth.uid())
-        and t.version = p_expected_version and t.deleted_at is null
-      returning * into v_row;
-     if v_row.id is null then raise exception 'version_conflict' using errcode = '40001'; end if;
-
-     insert into public.activity_logs (owner_id, actor, action, entity_type, entity_id,
-                                       before, after, channel)
-     values ((select auth.uid()), 'ceo', 'task.update', 'task', p_id::text,
-             to_jsonb(v_old) - 'owner_id', to_jsonb(v_row) - 'owner_id', 'web');
-     return v_row;
-   end $$;
-   revoke all on function public.update_task(uuid, integer, jsonb) from public, anon;
-   grant execute on function public.update_task(uuid, integer, jsonb) to authenticated;
-   ```
-   - `security definer` 함수는 `search_path`를 반드시 고정한다(검색 경로 하이재킹 방지).
-   - `actor`는 함수 내부에서 결정한다(본문 값 신뢰 금지).
+   - **표준 구현은 7.1 한 곳에만 둔다.** 이 절의 이전 초안에 있던 `update_task` 중복 정의는 삭제했다(같은 함수를 두 곳에서 다르게 정의하면 소유자 검증·`version` 증가·로그 시점이 갈라진다). 모든 쓰기 RPC는 7.1의 골격을 따른다: `private.assert_human_owner()`(또는 `assert_pickle_caller()`) → 입력 검증 → `select ... for update` + `version` 비교 → 단일 `update`(버전은 트리거가 증가) → 같은 트랜잭션에서 `activity_logs`.
+   - RPC는 `set search_path = ''`를 쓰고 모든 객체를 `public.`·`private.`로 명시한다(검색 경로 하이재킹 방지). 6.5절 표준을 따른다.
+   - `actor`는 함수 내부에서 결정한다(본문 값 신뢰 금지). 사람 호출은 `'ceo'`, 벨라 토큰 호출은 `'pickle'`이며 요청 파라미터로 받지 않는다.
+   - 로그는 **상태 변경과 같은 트랜잭션**에서 생성한다. 로그 insert가 실패하면 업무 변경도 함께 롤백된다.
 3. **같은 트랜잭션**: 상태 변경과 로그는 하나의 함수·트랜잭션에서 처리한다. 로그 insert가 실패하면 상태 변경도 같이 롤백된다("기록 없이는 실행 없다").
 4. **보완 트리거(선택)**: `approvals`·`tasks` 변경을 `before/after`로 자동 기록하는 트리거를 두면, 누가 어떤 경로로 바꿨든 기록이 남는다. RPC 외 경로를 완전히 막은 뒤에는 중복 기록을 피하기 위해 RPC 로그와 트리거 로그 중 **한 곳만** 남기도록 설계한다.
 5. **재시도 기록**: 실패·재시도는 새 행으로 남긴다(덮어쓰기 금지). 같은 실행 묶음은 `request_id`로 연결한다.
@@ -690,30 +783,12 @@ revoke insert, update, delete on public.tasks, public.projects, public.approvals
 ```sql
 -- 보호 컬럼은 직접 update 불가
 revoke update (owner_id, version, created_at, updated_at, deleted_at,
-               status, completed_at, approved_at, decided_at, execution_key)
+               status, completed_at, done_changed_at, decided_at, execution_key)
   on public.tasks from authenticated;
-
--- 어떤 경로로 수정해도 version 증가·보호 컬럼 변경 금지·상태 전이를 강제
-create or replace function public.task_guard() returns trigger
-language plpgsql as $$
-begin
-  if new.owner_id <> old.owner_id then raise exception 'owner_immutable' using errcode='42501'; end if;
-  if new.created_at <> old.created_at then raise exception 'created_immutable' using errcode='42501'; end if;
-  if new.version <> old.version + 1 then raise exception 'version_required' using errcode='40001'; end if;
-  if new.status is distinct from old.status then
-    if not ( (old.status='todo' and new.status in('doing','done'))
-          or (old.status='doing' and new.status in('todo','done'))
-          or (old.status='done' and new.status in('todo','doing')) ) then
-      raise exception 'invalid_transition' using errcode='P0001';
-    end if;
-    new.completed_at := case when new.status='done' then coalesce(new.completed_at, now()) else null end;
-  end if;
-  return new;
-end $$;
-create trigger tasks_guard before update on public.tasks
-  for each row execute function public.task_guard();
 ```
 
+- 가드 트리거는 **5.2.1의 `public.task_guard()` 하나**를 그대로 쓴다(여기에 다시 정의하지 않는다). 어떤 경로로 수정해도 소유자·`created_at`·`legacy_id` 불변, `version` 단일 증가, 상태 전이표 준수, `completed_at`·`done_changed_at` 관리가 강제된다.
+- `todo`/`doing`을 쓰던 이전 초안 트리거는 **상태값 단일 정의(TASK 01)에 따라 삭제**했다. 직접 수정 경로에서도 갈 수 있는 상태는 5.2.1 전이표뿐이다.
 - 단, 이 방식은 클라이언트가 `version`을 정확히 보내야 하므로 앱 코드가 우회 없이 동작해야 한다. **권장은 A안**이다.
 
 **C. 공통 주의**
@@ -723,16 +798,185 @@ create trigger tasks_guard before update on public.tasks
 - Realtime 구독은 select만 사용하므로 A안에도 지장 없다.
 - 모든 RPC는 `auth.uid()`(사람) 또는 피클 토큰(기계) 중 **하나를 검증**하고, 검증되지 않은 호출을 거부한다.
 
+### 6.5 `SECURITY DEFINER` 표준과 호출자 검증 (TASK 03)
+
+`SECURITY DEFINER` 함수는 함수 소유자(대개 `postgres`) 권한으로 동작해 RLS도, 테이블 권한도 우회한다. 따라서 "함수를 만들었으니 안전하다"가 성립하지 않는다. 다음 다섯 가지를 **모든** definer 함수에 빠짐없이 적용한다.
+
+**1) 호출자 검증 — 두 갈래로 분리**
+
+```sql
+-- 단일 소유자 ID(허용목록이 정확히 1명일 때만 통과)
+create or replace function private.owner_id()
+returns uuid
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_n  integer;
+  v_id uuid;
+begin
+  select count(*), min(o.user_id) into v_n, v_id from private.app_owners o;
+  if v_n <> 1 then
+    raise exception 'owner_not_unique: %', v_n using errcode = 'P0001';
+  end if;
+  return v_id;
+end;
+$$;
+revoke all on function private.owner_id() from public, anon, authenticated;
+
+-- 사람(대표) 세션 전용 RPC의 첫 줄
+create or replace function private.assert_human_owner()
+returns void
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_role text;
+begin
+  if (select auth.uid()) is null then
+    raise exception 'not_authenticated' using errcode = '42501';
+  end if;
+  v_role := coalesce((select current_setting('request.jwt.claims', true))::jsonb->>'role', '');
+  if v_role <> 'authenticated' then
+    raise exception 'human_session_required' using errcode = '42501';
+  end if;
+  if not private.is_owner() then
+    raise exception 'not_owner' using errcode = '42501';
+  end if;
+end;
+$$;
+revoke all on function private.assert_human_owner() from public, anon, authenticated;
+
+-- 기계(벨라) 전용 RPC의 첫 줄
+create or replace function private.assert_pickle_caller()
+returns void
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_role text;
+begin
+  v_role := coalesce((select current_setting('request.jwt.claims', true))::jsonb->>'role', '');
+  if v_role <> 'service_role' then
+    raise exception 'service_role_required' using errcode = '42501';
+  end if;
+end;
+$$;
+revoke all on function private.assert_pickle_caller() from public, anon, authenticated;
+grant execute on function private.assert_pickle_caller() to service_role;
+```
+
+- `private.is_owner()`만으로는 부족하다. `is_owner()`는 "대표인가"만 보고, **어느 세션으로 들어왔는가**는 보지 않는다. 사람용/기계용을 나누고 두 경로를 섞지 않는다.
+- `is_owner()`는 모든 사람용 RPC와 RLS 정책에서 빠짐없이 호출한다(한 곳이라도 빠지면 그 함수만 권한 상승 통로가 된다).
+
+**2) 고정 `search_path` + 스키마 명시 참조**
+
+- 모든 definer 함수: `set search_path = ''` (초안의 `= public, private, pg_temp`는 폐기 — 임시 스키마를 통한 객체 바꿔치기를 막기 위해 빈 값으로 고정).
+- 함수 본문의 테이블·함수·`auth.uid()`·`now()`까지 모두 `public.`·`private.`·`auth.`·`pg_catalog.`로 명시한다. 예: `pg_catalog.now()`, `auth.uid()`.
+
+**3) 기본 `EXECUTE` 회수, 역할별 부여**
+
+```sql
+-- 새로 만드는 함수에 대해 PUBLIC 기본 실행권을 주지 않는다(프로젝트 1회 설정)
+alter default privileges for role postgres in schema public
+  revoke execute on functions from public;
+alter default privileges for role postgres in schema private
+  revoke execute on functions from public;
+
+-- 예: 사람용 RPC
+revoke all on function public.update_task(uuid, integer, jsonb) from public, anon, authenticated;
+grant execute on function public.update_task(uuid, integer, jsonb) to authenticated;
+
+-- 예: 기계(벨라)용 RPC
+revoke all on function public.claim_approval(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.claim_approval(uuid, text, text) to service_role;
+```
+
+- "허용하지 않은 RPC 호출 차단"은 두 겹이다: (a) **없는 함수·권한 없는 함수는 호출 자체가 거부**되고, (b) 새 함수를 만들 때도 기본 `EXECUTE`가 `public`에 붙지 않는다.
+- `anon`에는 어떤 도메인 RPC의 `execute`도 주지 않는다(비로그인 0).
+
+**4) 사람용과 벨라용 경로 분리**
+
+| 구분 | 인증 근거 | DB 역할 | RPC 예 | 허용 작업 |
+|---|---|---|---|---|
+| 사람(대표) | Supabase Auth 세션(`auth.uid()` + `private.app_owners`) | `authenticated` | `update_task`, `create_task`, `set_setting`, `decide_approval` | 업무·메모·설정 수정, 결재 승인/반려 |
+| 기계(벨라) | Edge Function이 검증한 피클 토큰(`p_token_id`로 식별자만 전달) | `service_role`(함수 내부만) | `claim_approval`, `complete_approval`, `pickle_update_task` | 승인된 결재 선점·실행 기록, 허용 필드 업무 변경 |
+| 시스템 | 스케줄러 | `service_role` | `reconcile_stale_executions` | 정합성 점검·로그 기록 |
+
+- 결재 **승인**은 사람용 RPC(`decide_approval`, `authenticated` 전용)다. 벨라는 승인할 수 없다(9.3 매트릭스).
+- 벨라용 RPC는 `p_token_id`를 받지만 토큰 원문·해시는 받지 않는다. 검증은 Edge Function이 하고, DB는 ":이 토큰 id로 왔다"는 사실만 로그에 남긴다.
+
+**5) `service_role` 노출 금지**
+
+- `service_role` 키는 Edge Function 시크릿에만 둔다. 클라이언트(`index.html`)·저장소·로그·대화·스크린샷·이슈 어디에도 넣지 않는다.
+- 저장소가 공개이므로 `index.html`에 들어간 모든 문자열은 공개된다: 클라이언트는 `SUPABASE_URL` + `anon`만 쓴다(4.2).
+- 벨라에게는 `service_role`을 주지 않는다. 벨라는 자기 토큰으로 `pickle-api`를 호출하고, 함수가 그 토큰을 검증한 뒤에만 `service_role` RPC를 호출한다(9.2).
+- `service_role`은 RLS를 우회하므로, 그 키로 테이블을 직접 쓰는 코드는 **코드리뷰에서 금지**한다(12.2 C15).
+
+**모든 쓰기 RPC 공통 체크리스트** (함수 하나 만들 때마다 확인)
+
+- [ ] 첫 줄에 `private.assert_human_owner()` 또는 `private.assert_pickle_caller()`
+- [ ] `set search_path = ''` + 모든 객체 스키마 명시
+- [ ] `owner_id`를 요청에서 받지 않고 `auth.uid()` 또는 `private.owner_id()`로 고정
+- [ ] 입력 검증(필드 화이트리스트·길이·enum·날짜 형식)
+- [ ] `select ... for update` + `version` 비교(낙관적 잠금)
+- [ ] `version` 직접 쓰기 금지(트리거 단일 경로)
+- [ ] 같은 트랜잭션에서 `activity_logs` insert, `actor`·`token_id`는 서버 결정
+- [ ] `revoke all ... from public, anon, authenticated` 후 필요한 역할에만 `grant execute`
+- [ ] 테스트: 비인가 역할로 호출 → `42501`(12.2 B·C)
+
 ---
 
 ## 7. 동시성 제어 (낙관적 잠금)
 
-### 7.1 규칙
+### 7.1 규칙과 표준 `update_task` (TASK 02 단일 정의)
 
 - 모든 수정 요청은 클라이언트가 읽은 `version`을 함께 보낸다.
-- 서버는 `where id = $1 and owner_id = auth.uid() and version = $expected` 로 갱신한다.
-- 영향 행이 0이면 **충돌**로 간주하고, 최신 행을 돌려줘 클라이언트가 병합·재시도를 결정한다.
-- `updated_at`은 트리거가 서버 시각으로 갱신한다.
+- 서버는 `where id = $1 and owner_id = <고정 소유자> and version = $expected` 로 갱신하고, 영향 행이 0이면 **충돌**로 간주한다(`40001`).
+- `version`·`updated_at`은 **가드 트리거(5.2.1)만** 증가시킨다. RPC는 `version`을 `set`하지 않는다.
+- 잠금은 `select ... for update`로 먼저 잡고 비교한다(두 요청이 동시에 통과하는 창을 없엔다).
+- **키 생략 = 변경 없음, 명시적 `null` = `NULL`로 변경**. 기한·상세·프로젝트 연결을 지우는 요청이 "변경 없음"으로 무시되지 않게 한다.
+- 허용 필드 외 키가 오면 **오류**다(오타로 조용히 무시되는 필드가 없게).
+- 업무 변경과 `activity_logs` 기록은 **같은 트랜잭션**이다.
+
+**patch 해석 도우미** (키 존재 여부를 구분)
+
+```sql
+create or replace function private.patch_text(p_patch jsonb, p_key text, p_current text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select case when p_patch ? p_key then nullif(p_patch->>p_key, '') else p_current end;
+$$;
+
+create or replace function private.patch_date(p_patch jsonb, p_key text, p_current date)
+returns date
+language sql
+immutable
+set search_path = ''
+as $$
+  select case when p_patch ? p_key then nullif(p_patch->>p_key, '')::date else p_current end;
+$$;
+
+revoke all on function private.patch_text(jsonb, text, text) from public, anon, authenticated;
+revoke all on function private.patch_date(jsonb, text, date) from public, anon, authenticated;
+-- 두 함수는 아래 definer RPC 본문에서만 쓰인다(호출자에게 실행권을 주지 않음).
+```
+
+- `{"due_date": null}` → `due_date = NULL`(기한 삭제)
+- `{}` 또는 `due_date` 키 없음 → 기존 값 유지
+- `{"due_date": "2026-12-05"}` → 변경
+- 빈 문자열은 `NULL`로 정규화한다(앱의 `due: ""` 호환).
+
+**표준 함수** (이 정의 하나만 존재한다. 6.3절의 중복 정의는 삭제됨)
 
 ```sql
 create or replace function public.update_task(
@@ -741,33 +985,108 @@ create or replace function public.update_task(
   p_patch jsonb
 ) returns public.tasks
 language plpgsql
-security definer            -- 활동 로그 insert 권한은 함수 소유자에게만 있으므로 definer로 동작한다
-set search_path = public, private, pg_temp
+security definer
+set search_path = ''
 as $$
 declare
-  v_row public.tasks;
+  v_old public.tasks;
+  v_new public.tasks;
 begin
-  update public.tasks t
-     set title       = coalesce(p_patch->>'title', t.title),
-         detail      = coalesce(p_patch->>'detail', t.detail),
-         status      = coalesce(p_patch->>'status', t.status),
-         due_date    = coalesce((p_patch->>'due_date')::date, t.due_date),
-         completed_at= case when coalesce(p_patch->>'status','') = 'done'
-                            then coalesce(t.completed_at, now()) else t.completed_at end,
-         metadata    = coalesce(p_patch->'metadata', t.metadata)
+  -- 1) 호출자 검증 (사람 세션 전용, 모든 사람용 RPC와 동일한 첫 줄)
+  perform private.assert_human_owner();
+
+  -- 2) 입력 검증
+  if p_patch is null or jsonb_typeof(p_patch) <> 'object' then
+    raise exception 'invalid_patch' using errcode = '22023';
+  end if;
+  if exists (
+    select 1 from jsonb_object_keys(p_patch) as t(k)
+     where k not in ('title','detail','status','priority','assignee','due_date','metadata')
+  ) then
+    raise exception 'unknown_field' using errcode = '22023';
+  end if;
+  if p_patch ? 'status' and p_patch->>'status' is not null
+     and not exists (
+       select 1 from unnest(enum_range(null::public.task_status)) as st(v)
+        where v::text = p_patch->>'status'
+     ) then
+    raise exception 'invalid_status: %', p_patch->>'status' using errcode = '22023';
+  end if;
+  if p_patch ? 'title' and (
+       p_patch->>'title' is null
+       or char_length(p_patch->>'title') not between 1 and 500
+     ) then
+    raise exception 'invalid_title' using errcode = '22023';
+  end if;
+
+  -- 3) 행 잠금 + 낙관적 잠금 비교
+  select * into v_old from public.tasks t
+   where t.id = p_id
+     and t.owner_id = (select auth.uid())
+     and t.deleted_at is null
+   for update;
+  if not found then
+    raise exception 'not_found' using errcode = 'P0002';
+  end if;
+  if v_old.version <> p_expected_version then
+    raise exception 'version_conflict: expected %, current %', p_expected_version, v_old.version
+      using errcode = '40001';
+  end if;
+
+  -- 4) 갱신 (version은 트리거가 증가, 상태·완료 시각도 트리거가 관리)
+  update public.tasks t set
+    title    = private.patch_text(p_patch, 'title',    t.title),
+    detail   = private.patch_text(p_patch, 'detail',   t.detail),
+    status   = case when p_patch ? 'status' and p_patch->>'status' is not null
+                    then (p_patch->>'status')::public.task_status
+                    else t.status end,
+    priority = case when p_patch ? 'priority' and p_patch->>'priority' is not null
+                    then (p_patch->>'priority')::smallint
+                    else t.priority end,
+    assignee = private.patch_text(p_patch, 'assignee', t.assignee),
+    due_date = private.patch_date(p_patch, 'due_date', t.due_date),
+    metadata = case when p_patch ? 'metadata'
+                    then coalesce(p_patch->'metadata', '{}'::jsonb)
+                    else t.metadata end
    where t.id = p_id
      and t.owner_id = (select auth.uid())
      and t.version = p_expected_version
      and t.deleted_at is null
-  returning * into v_row;
+  returning * into v_new;
 
-  if v_row.id is null then
+  if v_new.id is null then
     raise exception 'version_conflict' using errcode = '40001';
   end if;
-  return v_row;
+
+  -- 5) 같은 트랜잭션에서 감사 로그 (actor은 서버 결정)
+  insert into public.activity_logs (
+    owner_id, actor, action, entity_type, entity_id, before, after, channel
+  ) values (
+    (select auth.uid()),
+    'ceo',
+    case when v_old.status is distinct from v_new.status
+         then 'task.status_change' else 'task.update' end,
+    'task',
+    v_new.id::text,
+    to_jsonb(v_old) - 'owner_id',
+    to_jsonb(v_new) - 'owner_id',
+    'web'
+  );
+
+  return v_new;
 end;
 $$;
+
+revoke all on function public.update_task(uuid, integer, jsonb) from public, anon, authenticated;
+grant execute on function public.update_task(uuid, integer, jsonb) to authenticated;
 ```
+
+- `actor`를 파라미터로 받지 않는다. 받으면 호출자가 "내가 대표였다"고 쓰는 것과 같다.
+- `completed_at`·`done_changed_at`은 RPC가 `set`하지 않는다. 상태를 바꾸면 트리거가 처리한다(단일 경로).
+- 같은 요청을 두 번 보내면 두 번째는 `version_conflict`로 끝난다(부수효과 없음). 수정의 멱등성은 `version`이 담당하며, 별도 `idempotency_key`를 두지 않는다(중복 행을 만드는 **생성**에만 쓴다).
+- 직접 테이블 수정은 6.4 A안으로 막는다. 허용하지 않은 RPC는 `execute` 권한이 없어 호출 단계에서 거부된다.
+- 업무 생성은 `public.create_task(p_part_id, p_title, p_detail, p_due_date, p_idempotency_key)`로 두고, `insert ... on conflict (owner_id, idempotency_key) do nothing returning *`로 같은 키 재요청에 같은 행을 돌려준다.
+- `part_id`는 수정 patch 허용 필드가 아니다(파트 이동은 `legacy_id`·집계 의미가 바뀌므로, 필요해지면 별도 RPC `move_task`로 설계하고 `activity_logs`에 이전/이후 파트를 남긴다).
 
 ### 7.2 충돌 처리(클라이언트)
 
@@ -813,57 +1132,104 @@ $$;
 | 2 | 상태 전이 가드 + 원자적 선점(claim) | 같은 결재의 동시 실행 |
 | 3 | 실행 기록 unique + 외부 호출 재확인 | 재시도로 인한 2차 실행 |
 
-### 8.3 원자적 선점(claim)
+### 8.3 원자적 선점(claim) — 신규 선점과 기존 상태를 구분해 반환 (TASK 06)
+
+이전 초안의 문제: 같은 `idempotency_key` 재요청에 기존 행을 그대로 돌려주기만 해서, 호출자가 "내가 지금 선점한 것인가, 이미 실행 중인 것을 조회한 것인가"를 구분할 수 없었다. 구분하지 못하면 **조회 응답을 받고 외부 실행을 또 하는 사고**가 난다. 그래서 반환값에 `claim_result`를 명시한다.
+
+| `claim_result` | 의미 | 호출자(벨라)가 할 일 |
+|---|---|---|
+| `claimed` | 이번 호출이 **새로 선점**했다 | 이때만 외부 실행을 시작한다 |
+| `already_claimed` | 같은 키로 이미 선점됐고, 실행 중(`executing`/`reconciling`)이다 | **외부 실행 금지.** 상태를 조회하고 기다린다 |
+| `already_completed` | 같은 키로 이미 실행이 끝났다(`executed`/`failed`) | **외부 실행 금지.** 저장된 결과를 그대로 쓴다 |
+| `not_claimable` | 다른 키가 선점했거나, 승인 상태·기한 때문에 선점 불가 | 실행 금지. 대표에게 보고 |
 
 ```sql
 create or replace function public.claim_approval(
   p_approval_id uuid,
-  p_idempotency_key text
-) returns public.approvals
+  p_idempotency_key text,
+  p_token_id text
+) returns table (claim_result text, approval public.approvals)
 language plpgsql
 security definer
-set search_path = public, private, pg_temp
+set search_path = ''
 as $$
 declare
-  v_row public.approvals;
+  v_owner uuid;
+  v_row   public.approvals;
 begin
-  if not private.is_owner() then
-    raise exception 'not_owner' using errcode = '42501';
+  -- 1) 호출자 검증: 기계(벨라) 경로만. 사람 세션으로는 호출 불가(승인과 실행의 분리)
+  perform private.assert_pickle_caller();
+  if p_idempotency_key is null or char_length(p_idempotency_key) < 8 then
+    raise exception 'idempotency_key_required' using errcode = '22023';
   end if;
 
-  -- 이미 같은 키로 선점된 경우: 그 결과를 그대로 반환(멱등)
-  select * into v_row from public.approvals
-   where owner_id = (select auth.uid())
-     and id = p_approval_id
-     and execution_key = p_idempotency_key;
-  if found then
-    return v_row;
+  v_owner := private.owner_id();
+
+  select * into v_row from public.approvals a
+   where a.id = p_approval_id and a.owner_id = v_owner;
+  if not found then
+    raise exception 'not_found' using errcode = 'P0002';
   end if;
 
+  -- 2) 같은 키로 이미 선점된 경우: 상태만 알려 주고 절대 재실행을 유도하지 않는다
+  if v_row.execution_key = p_idempotency_key then
+    return query select case
+      when v_row.status in ('executed','failed') then 'already_completed'
+      else 'already_claimed'
+    end::text, v_row;
+    return;
+  end if;
+
+  -- 3) 다른 키가 이미 선점한 경우
+  if v_row.execution_key is not null then
+    return query select 'not_claimable'::text, v_row;
+    return;
+  end if;
+
+  -- 4) 새 선점 (동시 호출 중 하나만 성공)
   update public.approvals a
      set status = 'executing',
-         execution_key = p_idempotency_key
+         execution_key = p_idempotency_key,
+         execution_started_at = pg_catalog.now()
    where a.id = p_approval_id
-     and a.owner_id = (select auth.uid())
+     and a.owner_id = v_owner
      and a.status = 'approved'
-     and (a.expires_at is null or a.expires_at > now())
+     and a.execution_key is null
+     and (a.expires_at is null or a.expires_at > pg_catalog.now())
   returning * into v_row;
 
   if v_row.id is null then
-    raise exception 'not_claimable' using errcode = 'P0001';
+    select * into v_row from public.approvals a
+     where a.id = p_approval_id and a.owner_id = v_owner;
+    return query select 'not_claimable'::text, v_row;
+    return;
   end if;
 
-  insert into public.activity_logs (owner_id, actor, action, entity_type, entity_id,
-                                    idempotency_key, channel, after)
-  values ((select auth.uid()), 'pickle', 'approval.claim', 'approval', p_approval_id::text,
-          p_idempotency_key, 'pickle', jsonb_build_object('status','executing'));
-  return v_row;
+  insert into public.activity_logs (
+    owner_id, actor, action, entity_type, entity_id,
+    idempotency_key, request_id, channel, token_id, after
+  ) values (
+    v_owner, 'pickle', 'approval.claim', 'approval', p_approval_id::text,
+    p_idempotency_key, pg_catalog.gen_random_uuid()::text, 'pickle', p_token_id,
+    jsonb_build_object('status','executing','claim_result','claimed')
+  );
+
+  return query select 'claimed'::text, v_row;
+
+  exception when unique_violation then
+    -- 같은 execution_key가 다른 결재에 이미 쓰인 경우(전역 unique)
+    select * into v_row from public.approvals a where a.execution_key = p_idempotency_key;
+    return query select 'not_claimable'::text, v_row;
 end;
 $$;
+
+revoke all on function public.claim_approval(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.claim_approval(uuid, text, text) to service_role;
 ```
 
-- `update ... where status='approved'` 는 원자적이므로 동시에 두 호출이 와도 하나만 성공하고 나머지는 0행 → `not_claimable`.
-- 재시도가 같은 키로 오면 첫 분기에서 기존 행을 반환하므로 두 번 실행되지 않는다.
+- `update ... where status='approved' and execution_key is null` 는 원자적이므로 동시에 두 호출이 와도 하나만 `claimed`를 받고 나머지는 `not_claimable`이 된다.
+- **`claimed`가 아닌 응답에서는 외부 실행을 하지 않는다.** 이 규칙을 함수 반환값으로 강제한다(벨라 쪽 구현 규칙, 8.7).
+- `p_token_id`는 로그 식별자다. 토큰 원문·해시는 받지 않는다(9.5).
 
 ### 8.4 상태 전이 가드
 
@@ -880,10 +1246,11 @@ begin
   end if;
 
   allowed := case old.status
-    when 'pending'   then new.status in ('approved','rejected','expired','canceled')
-    when 'approved'  then new.status in ('executing','canceled','expired')
-    when 'executing' then new.status in ('executed','failed')
-    when 'failed'    then new.status in ('approved','canceled')
+    when 'pending'     then new.status in ('approved','rejected','expired','canceled')
+    when 'approved'    then new.status in ('executing','canceled','expired')
+    when 'executing'   then new.status in ('executed','failed','reconciling')
+    when 'reconciling' then new.status in ('executed','failed','approved')
+    when 'failed'      then new.status in ('approved','canceled')
     else false
   end;
 
@@ -911,43 +1278,127 @@ create or replace function public.complete_approval(
   p_approval_id uuid,
   p_execution_key text,
   p_ok boolean,
-  p_result jsonb
+  p_result jsonb,
+  p_token_id text
 ) returns public.approvals
 language plpgsql
 security definer
-set search_path = public, private, pg_temp
+set search_path = ''
 as $$
 declare
   v_row public.approvals;
 begin
+  perform private.assert_pickle_caller();
+
   update public.approvals a
      set status = case when p_ok then 'executed' else 'failed' end,
-         execution_result = p_result
+         execution_result = coalesce(p_result, '{}'::jsonb)
    where a.id = p_approval_id
-     and a.owner_id = (select auth.uid())
-     and a.status = 'executing'
+     and a.owner_id = private.owner_id()
+     and a.status in ('executing','reconciling')
      and a.execution_key = p_execution_key
   returning * into v_row;
 
   if v_row.id is null then
+    -- 이미 완료됐거나 키·상태가 맞지 않음. 재실행이 아니라 “상태 조회”로 처리한다.
     raise exception 'execution_mismatch' using errcode = 'P0001';
   end if;
 
-  insert into public.activity_logs (owner_id, actor, action, entity_type, entity_id,
-                                    idempotency_key, channel, after)
-  values ((select auth.uid()), 'pickle',
-          case when p_ok then 'approval.execute' else 'approval.execute_failed' end,
-          'approval', p_approval_id::text, p_execution_key, 'pickle', p_result);
+  insert into public.activity_logs (
+    owner_id, actor, action, entity_type, entity_id,
+    idempotency_key, request_id, channel, token_id, after
+  ) values (
+    private.owner_id(), 'pickle',
+    case when p_ok then 'approval.execute' else 'approval.execute_failed' end,
+    'approval', p_approval_id::text,
+    p_execution_key, pg_catalog.gen_random_uuid()::text, 'pickle', p_token_id,
+    coalesce(p_result, '{}'::jsonb)
+  );
   return v_row;
 end;
 $$;
+
+revoke all on function public.complete_approval(uuid, text, boolean, jsonb, text) from public, anon, authenticated;
+grant execute on function public.complete_approval(uuid, text, boolean, jsonb, text) to service_role;
 ```
 
-### 8.6 실패 재시도 규칙
+- 다시 말해 `complete_approval`은 **결과를 기록하는 함수**이지 "실행해 주는 함수"가 아니다. 실행은 벨라가 외부에서 하고, DB는 결과만 받는다.
+- `execution_mismatch`를 받은 벨라는 재실행하지 않고 `claim_approval`을 같은 키로 다시 불러 `already_completed`/`already_claimed`를 확인한다.
 
+### 8.6 실패·중단·모호 상태 처리 (TASK 06)
+
+| 상황 | 판정 기준 | 처리 |
+|---|---|---|
+| 외부 호출이 명확히 실패(거부·오류 코드) | 벨라가 오류 수신 | `complete_approval(ok=false)`로 `failed` + 오류 코드 기록. **자동 재실행 금지** |
+| 외부 호출 성공 + DB 기록 실패 | 벨라가 성공 응답을 받았는데 `complete_approval`이 실패/타임아웃 | 행은 `executing`으로 남는다. 벨라는 성공 응답(외부 영수증 ID·결과)을 로컬 보관 후 `complete_approval`을 **같은 `execution_key`로 재시도**한다. DB 기록은 재시도해도 결과가 하나만 남는다(같은 키·같은 상태 전이) |
+| 타임아웃·응답 없음(상태 불명) | `execution_started_at` + 15분 경과 & 외부 결과 미확인 | `reconciling`으로 전환(외부 재조회 전). **`failed`로 단정하지 않는다** |
+| 프로세스 중단(워커 사망) | `executing` 15분 초과 | 정합성 점검(`reconcile_stale_executions`)이 외부 상태를 먼저 조회한 뒤 `executed`/`failed`로 정리 |
+| 외부 상태 조회 불가 | 제공자가 조회 API 없음 | `reconciling` 유지 + CEO 보고. 재실행 여부는 **CEO 결정**(자동 없음) |
+| 재시도 필요 | 외부 결과 “미실행”이 확인된 경우만 | 같은 `execution_key` + 외부 멱등키로 재실행. 새 키 발급 금지(8.7) |
+
+- 모든 재시도는 같은 `idempotency_key`(= `execution_key`)를 재사용한다. 새 키를 발급하면 같은 일을 두 번 할 수 있다.
 - `failed`는 자동 재실행하지 않는다. 외부 상태를 먼저 확인하고, 필요하면 대표가 재승인(`failed → approved`)한다.
-- `executing`이 비정상 종료로 남으면(예: 30분 초과) 정합성 점검 작업이 외부 상태를 조회한 뒤 `executed`/`failed`로 정리한다. **확인 없이 재실행 금지.**
-- 모든 재시도는 같은 `idempotency_key`를 재사용한다(새 키 발급 금지).
+
+### 8.7 외부 실행 정합성 — DB 선점과 외부 멱등키의 분리 (V1.4 준비, TASK 06)
+
+**두 가지 다른 것을 섮지 않는다**
+
+| 층 | 수단 | 막는 것 | 막지 못하는 것 |
+|---|---|---|---|
+| DB 선점 | `approvals.execution_key`(전역 unique) + 상태 전이 | **우리 시스템 안의 두 워커**가 같은 결재를 동시에 실행 | 이미 나간 외부 요청의 중복 |
+| 외부 멱등키 | 제공자(메일·주문·신청 API)에 전달하는 idempotency key = `execution_key` | 재시도·재접속으로 같은 부수효과가 두 번 생기는 것 | 우리 쪽 두 워커의 경쟁(제공자가 받기 전에 둘 다 보냄) |
+
+- 둘 중 하나만으로는 부족하다. **DB에서 한 번만 집어가고(claim), 외부에도 같은 키를 전달해 한 번만 실행되게 한다.**
+- 제공자가 멱등키를 지원하지 않으면: 재시도 전에 **조회(결과 대조)** 를 강제하고, 조회가 불가능하면 자동 재시도를 금지한다(8.6).
+- 외부 키 유도: `external_key = 'boffice:' + execution_key` — 우리 쪽 키를 그대로 노출하지 않으면서 1:1 대응을 유지한다.
+
+**실행 순서(벨라)**
+
+```
+1. claim_approval(id, execution_key, token_id)
+   → claimed가 아니면 여기서 중단(외부 호출 없음)
+2. (선택) 실행 직전 메모를 로컬 영수증 파일에 기록(approval_id, execution_key, 시도 시각)
+3. 외부 API 호출 (external_key 전달)
+4. 성공/실패 응답을 complete_approval(...)로 기록
+   - 기록 실패 → 같은 execution_key로 재시도(성공 응답 보관분 사용)
+5. 결과 요약을 activity_logs에 남기고 종료
+```
+
+**정합성 점검 함수(설계)**
+
+```sql
+-- 15분 넘게 executing에 머문 결재를 reconciling으로 옮기고, 외부 조회 대상으로 넘긴다.
+-- 실제 외부 조회는 Edge Function이 하고, 결과만 complete_approval로 되돌린다.
+create or replace function public.reconcile_stale_executions(p_timeout_minutes integer default 15)
+returns setof public.approvals
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform private.assert_pickle_caller();
+  return query
+  with moved as (
+    update public.approvals a
+       set status = 'reconciling',
+           execution_result = coalesce(a.execution_result, '{}'::jsonb)
+                            || jsonb_build_object('reconcile','timeout',
+                                                  'since', a.execution_started_at)
+     where a.owner_id = private.owner_id()
+       and a.status = 'executing'
+       and a.execution_started_at < pg_catalog.now() - pg_catalog.make_interval(mins => p_timeout_minutes)
+    returning a.*
+  )
+  select * from moved;
+end;
+$$;
+
+revoke all on function public.reconcile_stale_executions(integer) from public, anon, authenticated;
+grant execute on function public.reconcile_stale_executions(integer) to service_role;
+```
+
+- 정합성 점검은 `system` 액터로 `activity_logs`에 `approval.reconcile`을 남긴다(구현 시 같은 트랜잭션에 추가).
+- 이 단계는 **V1.4 구현 범위**다. 이번 단계에서는 실제 외부 실행 기능을 만들지 않는다(설계만).
 
 ---
 
@@ -973,6 +1424,8 @@ $$;
 ```
 
 - `pickle-api`는 요청 본문의 `action`만 허용 목록과 대조한다.
+- 함수가 `service_role`로 호출하는 RPC는 **벨라용으로만 `grant execute`된 것**이다(`claim_approval`, `complete_approval`, `pickle_update_task`, `reconcile_stale_executions`). 사람용 RPC(`update_task`, `decide_approval`, `set_setting`)는 `service_role`로 호출해도 `assert_human_owner()`에서 거부된다(6.5).
+- RPC에는 `p_token_id`만 넘긴다(토큰 원문·해시 아님). DB는 "어느 토큰으로 왔는가"를 `activity_logs.token_id`에 남긴다.
 - 토큰은 `PICKLE_TOKEN_SHA256` 시크릿과 비교한다(원문 저장 금지).
 - 요청 크기 상한, 분당 호출 상한, `request_id` 중복 차단.
 - 함수 로그에는 `request_id`, `action`, 결과 코드만 남긴다(본문·개인정보 제외).
@@ -1094,11 +1547,43 @@ $$;
 
 ## 11. 기존 `localStorage` 이관 설계 (아이폰 vs PC)
 
-### 11.1 현재 상태
+### 11.1 현재 상태 — 저장되는 전 필드와 목적지 매핑표 (TASK 04)
 
-- `b-office-v1` 키 하나에 전체 상태가 들어 있다.
-- 아이폰 Safari와 PC Chrome은 **서로 다른 저장소**를 가지며, 어느 쪽이 최신인지 알 수 없다.
-- 사용자는 기기에 따라 다른 체크 상태·메모를 가지고 있을 수 있다.
+- `b-office-v1` 키 하나에 전체 상태가 들어 있다(V1.1 `index.html` 855행~ 확인). 아이폰 Safari와 PC Chrome은 **서로 다른 저장소**를 가지며, 어느 쪽이 최신인지 알 수 없다.
+- 저장 구조는 정확히 다음과 같다(`version`, `motion`, `links{chatgpt,hixfield}`, `parts{7개}×{memo, tasks[{id,text,due,done}]}`).
+
+```json
+{
+  "version": 1,
+  "motion": true,
+  "links": { "chatgpt": "https://chatgpt.com", "hixfield": "" },
+  "parts": {
+    "chief": { "memo": "...", "tasks": [ { "id": "chief-0", "text": "...", "due": "12/05", "done": false } ] },
+    "...": { "memo": "", "tasks": [] }
+  }
+}
+```
+
+**전 필드 → 목적지** (하나라도 빠지면 데이터 손실로 본다)
+
+| # | localStorage 경로 | 앱에서의 의미 | 목적지 | 변환 규칙 |
+|---|---|---|---|---|
+| 1 | `version` | 저장 스키마 버전(현재 1) | 이관 결과 `metadata.source_schema_version` + `settings 'migration.state'` | 이관 근거로만 기록(업무 데이터 아님) |
+| 2 | `motion` | 모션 ON/OFF | `settings` key `ui.motion` = `{"enabled": bool}` | 그대로 |
+| 3 | `links.chatgpt` | 작업실 GPT 링크 | `settings` key `links.chatgpt` = `{"url": "..."}` | 문자열 그대로(빈 문자열도 보존) |
+| 4 | `links.hixfield` | 작업실 힉스필드 링크 | `settings` key `links.hixfield` = `{"url": "..."}` | 그대로 |
+| 5 | `parts.<P>.memo` — **7개 파트 모두** (`chief`,`business`,`brand`,`media`,`finance`,`life`,`lab`) | 파트별 메모(메모 탭·파트 창 공유) | `settings` key `memo.<P>` = `{"text": "..."}` | 빈 문자열도 행 생성( "메모 없음"과 "아직 안 열었음" 구분) |
+| 6 | `parts.<P>.tasks[].id` | 항목 고유 ID(`chief-0`, 탭에서 만든 `chief-s3` 등) | `tasks.legacy_id` | 그대로. 이관 멱등키 |
+| 7 | `parts.<P>.tasks[].text` | 체크리스트 항목 텍스트 | `tasks.title` (+ `metadata.original_title`) | 500자 초과 시 앞 500자만 `title`, 원문은 `metadata.original_title`에 보존(손실 없음) |
+| 8 | `parts.<P>.tasks[].due` | 기한 `MM/DD` 문자열(없으면 `""`) | `tasks.due_date` + `metadata.due_raw` | 빈 문자열 → `NULL`. `MM/DD` → 내보낸 연도 기준 날짜, 결과가 내보낸 날보다 6개월 이상 과거면 다음 해로 보정. 해석 불가는 `NULL` + `metadata.due_raw` 보존 |
+| 9 | `parts.<P>.tasks[].done` | 완료 여부 | `tasks.status`(`done`/`open`) + `metadata.done_source` | `true` → `done`, `false` → `open`. 원본에 시각이 없으므로 `completed_at`은 `NULL`, `done_changed_at`도 `NULL`(병합 규칙 11.3) |
+| 10 | `parts.<P>`(파트 키 자체) | 7개 파트 | `tasks.part_id` = `CHIEF`/`BUSINESS`/`BRAND`/`MEDIA`/`FINANCE`/`LIFE`/`LAB` | 대문자 매핑. 모르는 키·빈 파트도 7개 모두 확인 |
+| 11 | (파생) 파트별 완료/전체 수, 전체 진행률 | 화면 표시 | 저장하지 않음 | DB에서 재계산 |
+| 12 | 합동 프로젝트 탭 선택(`jointSelected`) | 회의실에서 고른 파트 | **이관 대상 없음** | V1.1은 세션 메모리에만 둔다(저장 안 됨). `projects` 테이블은 V1.3 보드용으로 비워 둔다 |
+
+- **보존 확인 기준**: 매핑표 #2~#10의 모든 키가 이관 후 DB에서 다시 꺼내져 원본과 같아야 한다(건수만 보는 것으로 부족). 특히 **7개 메모가 7행**으로, **모든 항목의 `due`·`done`**이 존재해야 한다.
+- 이 표에 없는 필드는 이관하지 않는다(추측 생성 금지). 앱 버전이 올라가 저장 키가 늘면 이 표를 먼저 갱신한 뒤 이관한다.
+- 사용자가 편집할 수 있는 것은 위 전부다. 별도의 “설정 화면”은 없고 모션 토글·링크 입력·메모가 곧 설정이다.
 
 ### 11.2 이관 전 비교
 
@@ -1119,6 +1604,8 @@ $$;
 ```
 
 3. `content_hash`는 정규화 JSON(키 정렬, 공백 제거)의 SHA-256이다. 두 기기가 같은 해시면 병합이 필요 없다.
+4. 매니페스트에 **필드 단위 건수**도 넣는다: `memos_with_text`(0~7), `links_filled`(0~2), `tasks`, `tasks_with_due`, `tasks_done`, `parts`(7 고정). 병합 후 같은 항목을 대조해 "빠진 필드"를 잡는다.
+5. **백업 파일은 읽기 전용으로 다롄다.** 원본 백업을 도구가 다시 쓰거나 정규화해 저장하지 않는다(11.4 0단계).
 
 ### 11.3 병합 규칙
 
@@ -1128,14 +1615,19 @@ V1.0~V1.1의 저장 데이터에는 항목별 변경 시각이 없다. 따라서
 
 | 상황 | 판정 | 처리 |
 |---|---|---|
-| 항목 ID가 한쪽에만 있음 | 고유 항목 | 그대로 이관 |
+| 항목 ID가 **한쪽 기기에만** 있음 | 신규 생성인지 다른 기기에서 삭제된 것인지 **구분 불가** | **자동 삭제 금지.** 충돌 검토 목록에 올리고 기본은 이관. 사용자가 “그 기기에서 지운 항목”을 명시적으로 고를 때만 제외(선택 기록) |
 | 같은 ID, 내용·상태 동일 | 동일 | 1건만 |
 | 같은 ID, 텍스트·기한 동일, `done`만 다름 — **양쪽에 `done_changed_at`이 있고 다름** | 상태 차이(이력 있음) | **`done_changed_at`이 늦은 쪽 채택** + `migration.done_resolved` 기록 |
 | 같은 ID, 텍스트·기한 동일, `done`만 다름 — **시각 정보 없음/같음** | 상태 불명 | **자동 결정 금지**. `needs_user` 목록으로 보내 사용자가 선택(11.3.1) |
 | 같은 ID, 텍스트·기한 다름 | 편집 충돌 | 자동 병합 금지. 사용자 선택(양쪽 보존 옵션 포함) |
-| 텍스트 동일·ID 다름(중복 생성) | 중복 | 1건으로 합침(`legacy_id`는 먼저 것 유지, 나머지는 매핑표에 기록) |
+| **제목·기한이 같고 ID가 다름** | 같은 일을 두 번 적은 것일 수도, **다른 업무일 수도 있다** | **자동 병합 금지.** 중복 후보 목록에만 올리고 **기본은 둘 다 이관**. 사용자가 “같은 항목”을 명시적으로 고를 때만 합침(그 선택도 기록) |
 | 메모: 한쪽 비어 있음 | — | 있는 쪽 채택 |
 | 메모: 양쪽 다름 | 내용 충돌 | 둘 다 보존하고 구분선으로 합친 뒤 `[확인 필요]` 표시, 사용자 검토 |
+
+- **증거 없는 자동 삭제·병합 금지**. 자동으로 정하는 것은 “ID가 같고 내용이 완전히 같은 항목”과 “이력(`done_changed_at`)으로 결판나는 상태 차이” 두 가지뿐이다.
+- 같은 제목·기한이라도 다른 업무일 수 있다(예: 같은 파트에서 같은 날 기한인 서로 다른 두 건). 텍스트 정규화 키만으로 합치면 항목이 사라진다.
+- 제외·병합은 **사용자가 고른 항목만** 한다. 합침·제외 결과는 매핑표(`legacy_id` → 유지/제외/합침 대상)와 `activity_logs`에 남겨 나중에 되돌릴 수 있게 한다.
+- 건수 보존: `양 기기 고유 ID 합집합 = DB 행수 + 제외한 항목 수`를 검증식으로 쓴다(11.4 V3).
 
 - **완료 취소도 정상 상태다.** `done=true → false`는 오조작이 아니라 “했는데 다시 해야 함” 또는 “잘못 체크함”을 바로잡은 것일 수 있으므로, 이력이 있으면 이력을 믿고, 없으면 사용자에게 묻는다.
 - 텍스트 정규화: 앞뒤 공백 제거, 연속 공백 1칸, 유니코드 NFC.
@@ -1172,45 +1664,86 @@ V1.0~V1.1의 저장 데이터에는 항목별 변경 시각이 없다. 따라서
 - 그러면 이후 기기 간 병합은 대부분 자동으로 정리되고, 충돌은 진짜 동시 편집으로 줄어든다.
 - 기존 데이터는 시각이 없으므로 **이번 이관에서만** 11.3.1을 거친다.
 
-### 11.4 이관 순서
+### 11.4 이관 순서 (TASK 05)
 
-| 단계 | 내용 | 산출물 |
+| 단계 | 내용 | 산출물·확인 |
 |---|---|---|
-| 0 | 사전 공지·동결: 이관 중 양 기기에서 앱을 쓰지 않도록 안내 | — |
-| 1 | 양 기기 JSON 내보내기 | 백업 파일 2개 + 매니페스트 |
+| 0 | 사전 동결: 이관 중 양 기기에서 앱을 쓰지 않도록 안내 | 사용 중 변경이 이관 뒤에 섮이지 않게 함 |
+| 0-1 | **원본 백업 불변 확인**: 백업 파일의 `sha256`을 먼저 계산해 기록하고, 이후 단계는 **읽기 전용**으로만 읽는다(도구가 원본을 재작성·정규화 저장하지 않음) | 백업 해시 로그(시작 시·종료 시 같은 값) |
+| 1 | 양 기기 JSON 내보내기 | 기기별 파일 2개 + 매니페스트(11.2) |
+| 2 | 병합 스크립트 실행(로컬·오프라인) | 병합 결과 JSON + 충돌·중복 후보 목록 |
+| 3 | 충돌·상태 불명·중복 후보를 **사용자 선택 UI**로 확정(보류 가능) | 확정 JSON + 항목별 결정 기록 |
+| 4 | **가상 데이터만**으로 만든 익명화 세트로 스테이징 드라이런 | 건수·내용·해시 대조표(실데이터 아님) |
+| 5 | 스테이징에서 같은 배치를 **2회** import(재실행 멱등성 확인) | 2회차 행수·해시가 1회차와 동일 |
+| 6 | 운영 import (`migration_batch` 태그) | 배치 ID |
+| 7 | 검증(11.5절) | 검증 리포트 |
+| 8 | 앱을 DB 원본 모드로 전환(`settings.migration.state='live'`) | — |
+| 9 | 2주간 원본 `localStorage` 보존 후 정리 | — |
 
-> 1단계 전 확인: **각 기기마다** 백업 파일이 있는지 확인한다(한 기기만 백업된 상태로 이관 시작 금지). CEO가 확보한 기존 백업 외에, 이관 시점의 최신 내보내기를 새로 만든다.
-| 2 | 병합 스크립트 실행(로컬, 오프라인) | 병합 결과 JSON + 충돌 목록 |
-| 3 | 충돌·상태 불명 항목을 **사용자 선택 UI**로 확정(보류 가능) | 확정 JSON + 결정 기록 |
-| 4 | 스테이징 Supabase에서 드라이런 import | 건수·해시 대조표 |
-| 5 | 운영 import (`migration_batch` 태그 부여) | 배치 ID |
-| 6 | 검증(11.5절) | 검증 리포트 |
-| 7 | 앱을 DB 원본 모드로 전환(`settings.migration.state='live'`) | — |
-| 8 | 2주간 원본 `localStorage` 보존 후 정리 | — |
+**재실행 멱등성과 `ON CONFLICT` 호환성**
 
-- import는 `on conflict (owner_id, legacy_id) do update`로 재실행 가능하게 만든다(멱등).
+- import는 `on conflict (owner_id, legacy_id) do update`로 재실행 가능하게 만든다.
+- `tasks_owner_legacy_uidx`는 **부분 고유 인덱스**다. Postgres는 추론 조건이 인덱스 조건과 맞을 때만 이 인덱스를 conflict 대상으로 인정한다. 따라서 조건을 **똑같이** 쓴다.
+
+```sql
+insert into public.tasks (
+  owner_id, legacy_id, part_id, title, detail, status, due_date, source, metadata
+) values (
+  (select auth.uid()), p_legacy_id, p_part_id, p_title, p_detail,
+  p_status::public.task_status, p_due_date, 'migration',
+  jsonb_build_object('migration_batch', p_batch_id, 'due_raw', p_due_raw,
+                     'done_source', p_done_source)
+)
+on conflict (owner_id, legacy_id) where legacy_id is not null
+-- ↑ 인덱스 조건(where legacy_id is not null)과 같은 조건을 반드시 붙인다(42P10 방지)
+do update set
+  title    = excluded.title,
+  detail   = excluded.detail,
+  status   = excluded.status,
+  due_date = excluded.due_date,
+  metadata = public.tasks.metadata || excluded.metadata,
+  deleted_at = null        -- 소프트 삭제된 같은 legacy_id는 복원
+where public.tasks.deleted_at is not null or public.tasks.source = 'migration';
+```
+
+- **인덱스 정의와 조건이 어긋나는 흔한 사례**: 초안처럼 인덱스에 `and deleted_at is null`를 넣으면, 소프트 삭제된 행과 같은 `legacy_id`를 재이관할 때 새 행이 생겨 재실행할 때마다 중복이 늘어난다. 그래서 인덱스에서 `deleted_at` 조건을 뺐다(5.2).
+- `do update ... where` 조건으로 **이관하지 않은 사용자 편집 행**(`source <> 'migration'`)은 덮어쓰지 않는다. 수동으로 만든 항목이 배치에 밀려 사라지지 않게 한다.
 - 모든 import 행은 `source='migration'`, `metadata.migration_batch='<batch-id>'`를 갖는다.
+- **실제 SQL 확인 필요(미검증)**: 이 환경에 Postgres 인스턴스가 없어 위 구문을 실행해 보지 못했다. 프로젝트 생성 후 스테이징에서 아래 둘을 먼저 돌려 확인하고, 실패하면 배치를 시작하지 않는다.
+  1. 같은 배치를 연속 2회 import → `select count(*)`가 같아야 한다.
+  2. 인덱스 추론 불일치(42P10)가 나지 않는지 — `\d public.tasks`의 인덱스 정의와 `on conflict`의 `where`를 글자 단위로 대조.
 
 ### 11.5 검증
 
-| 항목 | 방법 | 통과 기준 |
-|---|---|---|
-| 건수 | 파트별·전체 업무 수, 완료 수 비교 | 확정 JSON과 일치 |
-| 내용 | 표본 20건 이상 육안 대조 + 전체 정규화 해시 비교 | 해시 일치 |
-| 중복 | `legacy_id` 중복 0, 중복 판정 키 중복 0(의도한 병합 제외) | 0건 |
-| 소유권 | 모든 행 `owner_id` = 대표 | 100% |
-| 완료 상태 | 파트별 `done` 수 = 확정 JSON의 결정값(자동 결정 + 사용자 선택) | 일치 |
-| 결정 추적 | `needs_user`로 남긴 항목이 있으면 “보류”로만 존재하고 DB에 임의 상태로 들어가지 않았는지 | 0건 위반 |
-| 누락 | 확정 JSON − DB 차집합 | 0건 |
-| 메모 | 글자 수·해시 비교 | 일치 또는 `[확인 필요]` 표시된 항목만 차이 |
+**기기별 + 병합 결과 + DB 3단 대조**. 건수만 보지 않고 내용·해시까지 본다.
 
-### 11.6 롤백
+| # | 항목 | 방법 | 통과 기준 |
+|---|---|---|---|
+| V1 | 기기별 백업 무결성 | 내보낸 파일의 `sha256` 재계산 | 시작·종료 해시 동일(원본 불변) |
+| V2 | 병합 결과 건수 | 고유 ID 합집합 = DB 행수 + 제외 항목 수 | 정확히 일치 |
+| V3 | 병합 결과 내용 | 확정 JSON 정규화 해시 vs DB 재추출 해시 | 일치 |
+| V4 | 필드 누락 | 매핑표 #2~#10별 건수 대조(`memos_with_text`, `links_filled`, `tasks_with_due`, `tasks_done`) | 전부 일치 |
+| V5 | 7개 메모 | `settings`의 `memo.*` 7행 존재, 글자수·해시 비교 | 일치(빈 메모 포함) |
+| V6 | 중복 | `legacy_id` 중복 0, 사용자가 합침 고른 경우만 예외 | 0건 |
+| V7 | 소유권 | 모든 행 `owner_id` = 대표 | 100% |
+| V8 | 완료 상태 | 파트별 `done` 수 = 확정 JSON의 결정값 | 일치 |
+| V9 | 보류 항목 | `needs_user`가 DB에 임의 상태로 들어가지 않았는지 | 0건 위반 |
+| V10 | 재실행 멱등 | 같은 배치 2회 import 후 행수·해시 | 1회차와 동일 |
+| V11 | 누락 | 확정 JSON − DB 차집합 | 0건 |
+| V12 | 시각 보존 | `due_raw`가 모든 기한 있는 항목에 존재 | 100% |
+
+### 11.6 롤백 (이관 후 수정분 보존)
 
 1. 트리거 조건: 건수·해시 불일치, 화면 이상, 이관 후 사용 불가.
-2. 즉시 조치: 앱을 로컬 모드로 되돌린다(`settings.migration.state='rolled_back'`, 클라이언트는 `localStorage` 원본 사용). 원본은 손대지 않았으므로 즉시 복구된다.
-3. DB 정리: `metadata->>'migration_batch' = '<batch-id>'` 행을 소프트 삭제(`deleted_at`)로 표시. 물리 삭제는 검증 후 별도.
-4. 이력: `activity_logs`에 `migration.rollback` 기록(배치 ID, 사유, 건수).
-5. 재시도: 원인 수정 후 0단계부터 다시. 같은 배치 ID를 재사용하지 않는다.
+2. **먼저 현재 DB를 내보낸다**(`b-office-db-YYYYMMDD-HHMM.json`). 이관 시점 이후에 대표가 DB에서 새로 만든·수정한 업무가 여기에 있다. 이 단계를 건너뛰면 그 변경이 사라진다.
+3. 앱을 로컬 모드로 되돌린다(`settings.migration.state='rolled_back'`, 클라이언트는 `localStorage` 원본 사용).
+4. 2의 내보내기에서 **이관 이후 변경분만** `localStorage` 상태로 병합한다(기준: `created_at`·`updated_at` > 배치 시각, 또는 `source <> 'migration'`). 충돌은 11.3.1 UI로 결정.
+5. DB 정리: `metadata->>'migration_batch' = '<batch-id>'` 행을 소프트 삭제(`deleted_at`). 그 외 행은 건드리지 않는다.
+6. 이력: `activity_logs`에 `migration.rollback`(배치 ID, 사유, 건수, 보존한 수정분 건수).
+7. 재시도: 원인 수정 후 0단계부터 다시. 같은 배치 ID를 재사용하지 않는다.
+
+- **롤백도 원본 백업을 건드리지 않는다.** 복구는 “백업을 다시 쓰는” 것이 아니라 “읽어서 새 상태를 만드는” 것이다.
+- 롤백 리허설에서 확인할 것: (a) 로컬 모드 복귀 후 화면이 이관 전과 같은가, (b) 이관 후에 만든 업무 1건이 롤백 후에도 남는가, (c) 2회 롤백해도 같은 결과인가.
 
 ### 11.7 이번 단계에서 하지 않는 것
 
@@ -1220,12 +1753,25 @@ V1.0~V1.1의 저장 데이터에는 항목별 변경 시각이 없다. 따라서
 
 ## 12. 테스트 계획 (V1.2)
 
-### 12.1 마이그레이션 리허설
+### 12.1 마이그레이션 리허설 (TASK 05)
 
-- 스테이징 프로젝트에 **익명화된 사본**(텍스트 치환)으로 2회 이상 리허설한다.
-- 리허설마다 건수·해시 대조표와 소요 시간을, 그리고 **상태 불명 항목 수와 사용자 선택 결과**를 기록한다.
-- 실패 주입 테스트: 네트워크 중단, 중복 import, 버전 충돌 1건, 잘못된 JSON 1건, **완료 취소가 있는 두 기기 데이터 1세트**.
-- 리허설 결과 없이 운영 이관을 시작하지 않는다.
+- **가상 데이터만** 쓴다. 실데이터는 리허설에 넣지 않는다(이름·금액·메모를 바꾼 합성 세트 3종: 기본형, 완료 취소 포함, 한쪽 기기 삭제 의심 포함).
+- 원본 백업 파일은 리허설에서도 **읽기 전용**이다. 시작·종료 `sha256`을 기록해 바뀌지 않았음을 증명한다.
+- 리허설 2회 이상: 건수·내용·해시 대조표, 소요 시간, **상태 불명 항목 수와 사용자 선택 결과**를 기록한다. 2회차는 **재실행 멱등성**(행수 동일) 증명이 목적이다.
+
+**실패 주입 테스트(−는 기대 결과)**
+
+| # | 주입 | 기대 |
+|---|---|---|
+| F1 | import 중 네트워크 중단 | 부분 반영 없음(배치 트랜잭션) 또는 재실행 시 같은 결과 |
+| F2 | 같은 배치 2회 import | 행수·해시 동일, `legacy_id` 중복 0 |
+| F3 | 소프트 삭제된 `legacy_id` 재이관 | 기존 행 복원, 새 행 생성 0 |
+| F4 | 잘못된 JSON 1건(필수 필드 누락) | 해당 배치 전체 거부 또는 해당 건만 격리, 나머지 건수 일치 |
+| F5 | 버전 충돌 1건(이관 중 사용자가 같은 업무 수정) | 덮어쓰기 없음, 충돌 UI 노출 |
+| F6 | 이관 후 업무 1건 생성 → 롤백 | 그 1건이 로컬 상태로 보존됨(11.6-4) |
+| F7 | `on conflict` 추론 불일치(조건 없이 작성) | 42P10 오류로 즉시 중단(조용한 중복 생성 없음) |
+
+- 리허설 결과 없이 운영 이관을 시작하지 않는다. F1~F7 중 하나라도 기대와 다르면 이관을 중단한다.
 
 ### 12.2 권한·동시성·우회 테스트 (TASK 06)
 
@@ -1260,7 +1806,7 @@ V1.0~V1.1의 저장 데이터에는 항목별 변경 시각이 없다. 따라서
 |---|---|---|
 | C1 | PostgREST로 `tasks` 직접 insert/update/delete | 403(권한 없음). A안이면 구조적으로 불가 |
 | C2 | 직접 update로 `version` 생략/조작 | 거부(`version_required`) 또는 권한 없음 |
-| C3 | 직접 update로 `status`를 `todo → executed`로 건너뛰기 | 거부(`invalid_transition`) 또는 권한 없음 |
+| C3 | 직접 update로 `status`를 `open → executed`(enum에 없는 값)로 바꾸기 | 거부(`invalid input value for enum`) 또는 권한 없음. `todo`/`doing`도 동일하게 거부 |
 | C4 | 직접 update로 `owner_id`·`created_at` 변경 | 거부 |
 | C5 | `approvals` 직접 update로 `pending → approved` | 거부(승인은 RPC·CEO 세션만) |
 | C6 | 승인 없이 `claim_approval` | `not_claimable` |
@@ -1273,6 +1819,11 @@ V1.0~V1.1의 저장 데이터에는 항목별 변경 시각이 없다. 따라서
 | C13 | 레이트리밋 초과·과대 본문 | 429 / 413 |
 | C14 | `version` 없이 대량 이관 upsert | 배치 경로만 허용, 배치 ID·검증 없으면 거부 |
 | C15 | `service_role`로 테이블 직접 쓰기(내부 점검) | 설계상 금지 — 코드리뷰로 확인, 발견 시 RPC로 교체 |
+| C16 | 사람 세션으로 벨라용 RPC(`claim_approval`) 호출 | `42501 service_role_required` |
+| C17 | 서비스 롤로 사람용 RPC(`update_task`) 호출 | `42501 human_session_required` (`auth.uid()` 없음) |
+| C18 | 수정 patch에 `owner_id`·`version`·`completed_at` 등 허용 밖 키 전달 | `22023 unknown_field` (조용히 무시되지 않음) |
+| C19 | `{"due_date": null}`과 `{}` 를 각각 전송 | 전자는 `NULL`로 삭제, 후자는 유지(구분됨) |
+| C20 | 같은 `execution_key`로 `claim_approval` 재호출 | `already_claimed`/`already_completed` 반환, 외부 호출 유도 없음 |
 
 **D. 동시성·일관성**
 
@@ -1281,12 +1832,14 @@ V1.0~V1.1의 저장 데이터에는 항목별 변경 시각이 없다. 따라서
 | D1 | 두 기기가 같은 업무를 동시에 수정 | 먼저 저장 성공, 나중은 `40001` → 충돌 UI |
 | D2 | 충돌 후 자동 병합(비겹침 필드) | 두 변경 모두 보존 + `task.merge_conflict` 기록 |
 | D3 | 겹치는 필드 수정 | 사용자 선택 전까지 덮어쓰기 없음 |
-| D4 | 실행 중 프로세스 중단(`executing` 잔류) | 30분 후 정합성 점검에서 외부 상태 확인 후 정리, 확인 없이 재실행 없음 |
+| D4 | 실행 중 프로세스 중단(`executing` 잔류) | 15분 후 `reconciling`으로 전환(8.7), 외부 조회 전 재실행 없음 |
 | D5 | 상태 변경과 로그 insert 중 로그 실패 주입 | 둘 다 롤백(상태만 바뀌는 경우 0) |
+| D6 | 같은 `execution_key`로 두 워커 동시 claim | 하나만 `claimed`, 다른 쪽은 `not_claimable` |
+| D7 | 외부 실행 성공 후 `complete_approval` 실패 → 재시도 | 같은 키로 기록 1건만, 중복 실행 0 |
 
 **E. UI 회귀(V1.2 적용 후)**
 
-- V1.1에서 통과한 52개 항목을 같은 방식(로컬 HTTP + Playwright, 데스크톱·모바일)으로 다시 돌린다.
+- V1.1에서 통과한 브라우저 검사 58개(개발 52개 + 운영 배포 검증에서 추가된 noindex·모션·기존 데이터·스키마 항목)를 같은 방식(로컬 HTTP + Playwright, 데스크톱·모바일)으로 다시 돌린다.
 - 로그인 후에도 5개 탭·7개 파트·체크리스트·메모·브리프·JSON 백업이 그대로 동작해야 한다.
 
 ---
@@ -1295,8 +1848,8 @@ V1.0~V1.1의 저장 데이터에는 항목별 변경 시각이 없다. 따라서
 
 | 대상 | 주기 | 보관 | 확인 |
 |---|---|---|---|
-| DB 자동 백업 | Supabase 정책에 따름(무료 티어 범위 확인 필요) | 정책에 따름 | 월 1회 복구 리허설 |
-| 수동 스냅샷(`pg_dump` 또는 테이블 CSV) | 주요 변경·이관 전 | 개인 보관(저장소 아님) | 분기 1회 |
+| DB 자동 백업 | **무료 플랜 없음**(2026-11-28 확인) | — | 수동 백업으로 대체 |
+| 수동 스냅샷(`pg_dump` 또는 테이블 CSV) | 주요 변경·이관 전 + **주 1회** | 개인 보관(저장소 아님) | 분기 1회 복구 리허설 |
 | 클라이언트 JSON | 이관 전·큰 변경 전 | 개인 보관 | — |
 | 설정·시크릿 목록(값 제외) | 변경 시 | 개인 보관 | — |
 
@@ -1307,14 +1860,15 @@ V1.0~V1.1의 저장 데이터에는 항목별 변경 시각이 없다. 따라서
 ## 14. 구현 순서 (V1.2 착수 시)
 
 1. Supabase 프로젝트 생성, CEO 계정 1개, 가입 차단, `private.app_owners` 시드.
-2. 스키마 적용(`projects` → `tasks` → `approvals` → `reports` → `knowledge` → `settings` → `activity_logs`).
-3. RLS 활성화 + 정책 적용 + **도메인 테이블 쓰기 권한 회수(A안)**, `anon` 접근 0건·직접 쓰기 403 확인.
-4. 쓰기 RPC 작성(업무 추가·수정·완료·삭제, 승인 요청/승인/선점/완료) + 감사 로그를 같은 트랜잭션에서 생성.
-5. 클라이언트에 로그인 UI(최소) + 읽기 동기화 → 쓰기 동기화(RPC) 순으로 단계 적용.
-6. 낙관적 잠금(`update_*` RPC) 적용, 충돌 UI.
-7. 이관 드라이런 → 충돌·상태 불명 사용자 선택 → 본 이관 → 검증 → 롤백 리허설.
-8. 12.2 테스트(A~E) 전 항목 통과 확인.
-9. `settings.migration.state` 전환, 2주 관찰.
+2. 공통 객체: `public.task_status` enum, `public.touch_row()`, `public.task_guard()`, `private.is_owner()`·`private.owner_id()`·`private.assert_human_owner()`·`private.assert_pickle_caller()`·`private.patch_text()`·`private.patch_date()`, 기본 `EXECUTE` 회수(6.5-3).
+3. 스키마 적용(`tasks`는 `projects`보다 참조 순서 주의 → `projects` → `tasks` → `approvals` → `reports` → `knowledge` → `settings` → `activity_logs`).
+4. RLS 활성화 + 정책 적용 + **도메인 테이블 쓰기 권한 회수(A안)**, `anon` 접근 0건·직접 쓰기 403 확인.
+5. 쓰기 RPC 작성 — **7.1의 표준 골격 하나를 복사해 확장**한다(업무 추가·수정·완료·삭제, 승인 요청/승인/선점/완료). 감사 로그는 같은 트랜잭션.
+6. 클라이언트에 로그인 UI(최소) + 읽기 동기화 → 쓰기 동기화(RPC) 순으로 단계 적용.
+7. 낙관적 잠금(`update_task`) 적용, 충돌 UI.
+8. 이관 드라이런(가상 데이터) → `on conflict` 추론·2회 재실행 확인 → 충돌·상태 불명 사용자 선택 → 본 이관 → 검증 → 롤백 리허설.
+9. 12.2 테스트(A~E) 전 항목 통과 확인.
+10. `settings.migration.state` 전환, 2주 관찰.
 
 각 단계는 `dev`에서 하고, 리뷰·승인 후 `main`에 병합한다.
 
@@ -1334,6 +1888,58 @@ V1.0~V1.1의 저장 데이터에는 항목별 변경 시각이 없다. 따라서
 | 8 | 쓰기 경로 모델 | A안(테이블 읽기 전용) vs B안(컬럼 권한+트리거) | **A안**으로 시작, 필요한 테이블만 B안 보조 |
 | 9 | 감사 로그 해시 체인 | 도입 여부 | V1.2 구현 시 쓰기 비용 보고 결정(기본은 미도입) |
 | 10 | 토큰 교체 자동화 | 수동 vs 스케줄 | 수동으로 시작, 교체일 알림만 자동 |
+| 11 | `on conflict` 추론 조건 | 인덱스 정의 확정 | 인덱스에서 `deleted_at` 제거(5.2), 12.1 F7로 실제 SQL 확인 |
+| 12 | 상태 불명 실행(`reconciling`) 처리 주체 | 시스템 점검 vs 벨라 | 시스템 점검 + 벨라 대조, 재실행은 CEO 결정 |
+| 13 | 7개 메모 저장 위치 | `settings` key vs 별도 테이블 | `settings` key `memo.<P>`(7행)로 시작 — 테이블 추가 없이 보존 |
+| 14 | 기한 연도 해석 | 내보낸 해 기준 vs 사용자 확인 | 내보낸 해 기준 + 6개월 규칙, 불가하면 `NULL`+`due_raw` 보존(11.1) |
+
+---
+
+## 16. 무료 플랜 조건과 CEO 1회 설정 목록 (2026-11-28 확인)
+
+출처: `supabase.com/pricing`, `supabase.com/docs/guides/platform/free-project-pausing`, `supabase.com/docs/guides/auth/rate-limits`, `supabase.com/docs/guides/functions/limits`, `supabase.com/docs/guides/getting-started/api-keys`, `supabase.com/docs/guides/platform/billing-on-supabase`(직접 열람). 모든 항목 **무료(0원)**.
+
+### 16.1 무료 플랜 조건과 설계 영향
+
+| 항목 | 무료 플랜 값 | 우리 설계에 미치는 영향 | 대응 |
+|---|---|---|---|
+| 프로젝트 수 | 활성 **2개** (조직 합산, 일시정지 프로젝트는 미포함) | 스테이징+운영 2개면 한도 꽉 참 | V1.2는 스테이징 1개 → 검증 후 운영 전환, 또는 같은 프로젝트의 스키마 분리 |
+| DB 크기 | **500 MB**/프로젝트 | 업무·메모는 수 MB 수준이라 충분 | `activity_logs` 보존 12개월(15절 #4), 필요 시 아카이브 |
+| 이그레스 | 5 GB/월 | 앱 폴링·동기화 수준은 미미 | Realtime 남용 금지(필요할 때만 구독) |
+| 파일 저장 | 1 GB | V1.2에는 파일 기능 없음 | 사용 안 함 |
+| MAU | 50,000 | 사용자 1명 | 무관 |
+| 자동 백업 | **없음** | 무료에는 7일 백업·PITR 없음 | 클라이언트 JSON 백업 + 주 1회 `pg_dump`/CSV 수동 백업(13절) |
+| 유휴 일시정지 | **1주 저활동 시 일시정지**, 복원은 1년 내 대시보드에서 가능 | 며칠 안 쓰면 앱 동기화가 실패한다 | 하루 몇 회 요청으로 유지, 실패 시 대시보드에서 Resume → 앱은 로컬 모드로 동작(오프라인 캐시) |
+| Edge Functions | 무료 실행 횟수 한도 내(초당 CPU 2초, 워커 150초, 함수 100개) | V1.4 벨라 API 1개로 충분 | 함수 1개(`pickle-api`) |
+| Auth 이메일(내장 발송) | **시간당 2통** | 매직링크 반복 요청 시 금방 한도 | 매직링크 기본 + 필요 시 커스텀 SMTP, 또는 비밀번호 로그인 보조 |
+| Realtime | 무료 한도 내(동시 연결·메시지 제한) | V1.2는 읽기/쓰기 동기화로 충분 | Realtime은 선택(7.3) |
+| 지원 | 커뮤니티 | 장애 시 응답 없음 | 백업·로컬 모드로 자기 복구 가능하게 설계 |
+
+- **비용 0원 유지 조건**: 위 한도 안에서만 사용. 초과·유료 전환은 CEO 승인 항목(AGENTS.md).
+
+### 16.2 CEO가 **한 번만** 하면 되는 설정 (순서대로, 약 15분)
+
+| # | 단계 | 어디서 | 무엇을 | 비고 |
+|---|---|---|---|---|
+| 1 | 계정·조직 | supabase.com 가입 | 무료 조직 1개 | 카드 등록 없음 |
+| 2 | 프로젝트 생성 | New project | 이름 `b-office`, 리전 **Northeast Asia (Seoul)**, DB 비밀번호 생성 | DB 비밀번호는 비밀번호 관리자에 보관(저장소·대화 금지) |
+| 3 | 공개 가입 차단 | Authentication → Providers → Email | **Allow new users to sign up = OFF**, Email provider = ON | API로도 `disable_signup=true` |
+| 4 | 주소 등록 | Authentication → URL Configuration | Site URL = `https://tripboram.github.io/b-office/`, Redirect URLs에 같은 주소 + 로컬 테스트 주소 1개 | 오픈 리디렉트 방지 |
+| 5 | 소유자 계정 1개 | Authentication → Users → Add user | 이메일 + 비밀번호로 1명 생성(초대 메일 불필요) | 이 계정이 유일한 사용자 |
+| 6 | 스키마 적용 | SQL Editor | 벨라가 전달하는 `schema.sql` 1개를 붙여넣고 Run | 실행 전 파일 내용 확인은 CEO 판단 |
+| 7 | 키 전달 | Project Settings → API Keys | **URL + publishable 키만** 벨라에게 전달 | secret 키는 전달하지 않는다(4.1) |
+| 8 | 소유자 등록 확인 | SQL Editor | `select private.owner_id();` → 본인 UUID 1행 | 실패 시 5번 계정 UUID로 `private.app_owners` 시드 |
+
+- 8단계까지 끝나면 벨라가 이어서 할 수 있는 것: RLS·권한 검증, `anon` 접근 0건 확인, 로그인 UI 연결, 읽기 동기화.
+- **반복 요청 금지**: 3·4·5번은 한 번만 하면 이후 바뀌지 않는다. 7번은 키 교체 시에만 다시 한다.
+- 유료 결제·카드 등록은 어느 단계에도 없다.
+
+### 16.3 하지 말아야 할 것(무료 플랜에서 흔한 실수)
+
+- secret 키를 `index.html`에 넣기 → 전체 데이터 공개. (브라우저에서는 401이지만, 유출 자체가 사고)
+- 무료 프로젝트를 방치해 일시정지 → 주 1회 이상 앱을 열거나 대시보드에서 Resume.
+- 자동 백업이 있다고 가정 → 무료에는 없다. 이관 전·큰 변경 전 수동 백업(13절).
+- 매직링크 테스트를 반복 → 시간당 2통 한도. 테스트는 대시보드의 테스트 사용자·비밀번호 로그인으로.
 
 ---
 
@@ -1341,9 +1947,9 @@ V1.0~V1.1의 저장 데이터에는 항목별 변경 시각이 없다. 따라서
 
 | 테이블 | 핵심 역할 | 주요 상태/키 | 특이점 |
 |---|---|---|---|
-| `tasks` | 업무·할 일 | `status`, `legacy_id`, `idempotency_key` | 파트 ID check 제약 |
-| `projects` | 합동 프로젝트 | `status`, `owner+code` unique | `tasks.project_id` 연결 |
-| `approvals` | 대표 결재 | `status` 8단계, `execution_key` | 상태 전이 트리거 |
+| `tasks` | 업무·할 일 | `status public.task_status` 5단계, `legacy_id`, `done_changed_at` | `task_guard`가 version·완료 시각·전이를 단일 관리 |
+| `projects` | 합동 프로젝트 | `status`, `owner+code` unique | `tasks.project_id` 연결(V1.3 보드) |
+| `approvals` | 대표 결재 | `status` 9단계(+, `reconciling`), `execution_key`, `execution_started_at` | 상태 전이 트리거, 선점 반환값 `claim_result` |
 | `reports` | 보고 | `kind`, `published_at` | Markdown 본문 |
 | `knowledge` | 장기 지식 | `topic`, `confidence`, `search` | tsvector 인덱스 |
 | `activity_logs` | 감사 이력 | `action`, `entity_type+id` | 추가 전용, FK 없음 |
@@ -1361,3 +1967,16 @@ V1.0~V1.1의 저장 데이터에는 항목별 변경 시각이 없다. 따라서
 - [x] 감사 로그 직접 쓰기 차단(권한 회수) + `security definer` RPC 생성
 - [x] V1.2 정상/비인가·우회 테스트 계획(12.2절)
 - [x] 실제 데이터 이전 없음
+
+**V1.2 설계 보완(2026-11-28) 추가 확인**
+
+- [x] `tasks` 상태값이 enum 하나로 통일되고 `todo`/`doing`이 남아 있지 않음(TASK 01)
+- [x] `completed_at`·`done_changed_at`이 진입/해제 시 갱신되고 이력이 남는 규칙 명시(TASK 01)
+- [x] 기한·선택 필드의 "키 생략 vs 명시적 NULL" 구분 규칙과 구현(TASK 01)
+- [x] `update_task`가 문서에 한 번만 정의되고 모든 쓰기 RPC가 같은 골격을 씀(TASK 02)
+- [x] `version` 증가가 트리거 단일 경로이고 수정·로그가 같은 트랜잭션(TASK 02)
+- [x] 모든 `SECURITY DEFINER` 함수에 호출자 검증·고정 `search_path`·스키마 명시 참조·기본 EXECUTE 회수(TASK 03)
+- [x] 사람용/벨라용 RPC 경로 분리, `service_role` 비노출(TASK 03)
+- [x] `localStorage` 전 필드 매핑표(7개 메모·링크·모션·상태·기한)와 자동 중복제거 제한(TASK 04)
+- [x] 원본 백업 불변·가상 데이터·건수/내용/해시 검증·재실행 멱등·`on conflict` 호환성·롤백 시 수정분 보존(TASK 05)
+- [x] `claim_result` 구분, DB 기록 실패·타임아웃·상태 불명·외부 대조, DB 선점과 외부 멱등키 분리(TASK 06)
