@@ -170,6 +170,40 @@ dev  ──(CTO 리뷰 + 대표 승인)──▶ main ──▶ GitHub Pages 자
 
 ---
 
+### 3.4 대표(GitHub 웹) 수동 설정
+
+AI 계정 권한으로는 바꿀 수 없는 항목이다. 아래는 1회 설정이다.
+
+**A. `main` 브랜치 보호**
+
+1. 저장소 → **Settings** → **Branches**(또는 **Rules → Rulesets**)
+2. **Add branch protection rule** → Branch name pattern: `main`
+3. **Require a pull request before merging** 켜기 — **Required approvals: 0** (1인 저장소라 본인 PR 병합 가능)
+4. **Do not allow bypassing the above settings** 켜기
+5. **Allow force pushes** 끄기, **Allow deletions** 끄기
+6. **Create** / **Save changes**
+
+효과: `main` 직접 push 차단, PR을 통해서만 병합 → 승인 절차가 기술적으로도 강제된다.
+
+**B. 커밋 이메일 비공개**
+
+1. 프로필 → **Settings** → **Emails**
+2. **Keep my email addresses private** 체크
+3. **Block command line pushes that expose my email** 체크
+
+효과: 어떤 기기에서 커밋해도 개인 메일이 이력에 남지 않는다.
+
+**C. 미리보기(선택)**
+
+- 기본은 `dev` 미배포. 필요하면 Cloudflare Pages/Vercel 무료 티어에 저장소를 연결해 프로덕션 `main`, 프리뷰 `dev`로 사용한다(빌드 없음, 출력 `/`).
+- 가장 간단한 방법은 로컬 서버(6절)다. Pages 설정은 바꾸지 않는다.
+
+**D. dangling 커밋 처리(선택)**
+
+- 유지(권장) / GitHub 지원팀 캐시 퍼지 요청 / 저장소 재생성. 3.2절 참고.
+
+---
+
 ## 4. V1.2 이후 — Supabase 구조 개요
 
 상세 스키마·RLS·이관 절차는 `docs/SUPABASE_DESIGN.md`에 있다. 여기서는 전체 그림만 정리한다.
