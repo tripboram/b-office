@@ -2335,21 +2335,23 @@ select s.ord,
                '전체'::text as area,
                case when rep.outcome = 'ABORTED' then 'ABORTED — 검증 중단(변경은 모두 롤백됨)'
                     when rep.outcome = 'NOT_RUN' then 'NOT_RUN — 검증 본문이 실행되지 않음'
-                    else c.n_fail || ' FAIL / ' || c.n_skip || ' SKIP / ' || c.n_pass || ' PASS'
+                    else (c.n_fail + case when z.status = 'FAIL' then 1 else 0 end) || ' FAIL / '
+                         || c.n_skip || ' SKIP / '
+                         || (c.n_pass + case when z.status = 'PASS' then 1 else 0 end) || ' PASS'
                end as expected,
                case when rep.outcome = 'ABORTED'
                     then '원인: ' || coalesce(rep.error_detail, '알 수 없음')
                          || ' — 이 실행이 만든 변경은 모두 롤백되었습니다(아래 Z01). 원인을 고친 뒤 다시 실행하세요.'
                     when rep.outcome = 'NOT_RUN'
                     then coalesce(rep.error_detail, '검증 본문이 실행되지 않았습니다.')
-                    when c.n_fail > 0
+                    when c.n_fail + case when z.status = 'FAIL' then 1 else 0 end > 0
                     then 'FAIL 항목을 먼저 조치하고 이 스크립트를 다시 실행한다. (데이터 변경은 남지 않았다 — Z01)'
                     when c.n_skip > 0
                     then 'FAIL 은 없지만 SKIP 이 남아 있다 — SKIP 은 통과가 아니다. '
                          || 'docs/SUPABASE_DESIGN.md 12.2 의 수동·HTTP 테스트로 그 항목을 확인한다.'
                     else '자동 검증 통과(FAIL 0, SKIP 0). HTTP·브라우저 확인은 12.2 를 따른다.'
                end as detail
-          from rep, c
+          from rep, c, z
 
         union all
 
