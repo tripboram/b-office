@@ -1842,12 +1842,14 @@ end $$;
 do $$
 declare
   v_owner    uuid;
+  v_run      text;
   v_status   text := 'SKIP';
   v_detail   text := 'SET ROLE 불가';
   v_switched boolean := false;
   v_n        integer;
 begin
   select o.user_id into v_owner from private.app_owners o limit 1;
+  select prefix into v_run from verify_run;
 
   begin
     execute 'set local role authenticated';
@@ -1860,7 +1862,7 @@ begin
     begin
       perform set_config('request.jwt.claims',
                          pg_catalog.json_build_object('sub', v_owner::text, 'role', 'authenticated')::text, true);
-      select pg_catalog.count(*) into v_n from public.tasks t where t.title like 'verify-%';
+      select pg_catalog.count(*) into v_n from public.tasks t where t.title like v_run || '%';
       v_status := case when v_n >= 1 then 'PASS' else 'FAIL' end;
       v_detail := '소유자 세션에서 보이는 verify 행 ' || v_n || '개';
     exception when others then
@@ -1882,11 +1884,14 @@ end $$;
 do $$
 declare
   v_other    uuid := '00000000-0000-4000-8000-0000000000ff';
+  v_run      text;
   v_status   text := 'SKIP';
   v_detail   text := 'SET ROLE 불가';
   v_switched boolean := false;
   v_n        integer;
 begin
+  select prefix into v_run from verify_run;
+
   begin
     execute 'set local role authenticated';
     v_switched := true;
@@ -1898,7 +1903,7 @@ begin
     begin
       perform set_config('request.jwt.claims',
                          pg_catalog.json_build_object('sub', v_other::text, 'role', 'authenticated')::text, true);
-      select pg_catalog.count(*) into v_n from public.tasks t where t.title like 'verify-%';
+      select pg_catalog.count(*) into v_n from public.tasks t where t.title like v_run || '%';
       v_status := case when v_n = 0 then 'PASS' else 'FAIL' end;
       v_detail := '허용목록 밖 계정이 본 verify 행 ' || v_n || '개 (0이어야 함 — 실제로는 RLS 로 0행)';
     exception when others then
