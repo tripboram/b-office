@@ -235,6 +235,7 @@ CEO가 `b-office-staging`(`https://adqnpldmoqmzrvjcwxl.supabase.co`, Northeast A
 ## V1.3 / V1.4 / V2.0 백로그
 
 - V1.3: 결재함 UI, 보고 열람·검색, 지식 검색, 감사 로그 화면
+  - 클라우드 조회·데이터 보존 규칙(TASK E, 설계 11.8): Data API 1,000행 한도 → 페이지네이션/keyset, 부분 응답으로 "전체 동기화 완료" 금지, 네트워크 실패 시 로컬 보존, 오프라인 충돌 `version` 판정, 새 객체 권한 명시 — 동기화 코드를 쓸 때 이 5개를 먼저 만족시킨다
 - V1.4: Bella 연동 API(Edge Function), 승인 작업 선점·실행·기록, 정기 브리핑 적재
 - V2.0: 웹 내 AI 대화(유료 API, CEO 승인 후 필요성 판단)
 
