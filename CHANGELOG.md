@@ -7,6 +7,35 @@
 
 ## [Unreleased]
 
+### Changed (2026-11-29, V1.2 Pre-SQL 3차 — Cel CTO 2차 리뷰 TASK A~E 반영, `dev` 전용, 스테이징 미실행)
+
+**TASK A — 동시 이관 시 배치 선점**
+- `import_local_backup` 이 **도메인 데이터를 만지기 전에** 배치를 원자적으로 선점한다: `pg_advisory_xact_lock(hashtextextended(owner||':'||batch_id,0))` + `insert into private.migration_batches … on conflict (owner_id, batch_id) do nothing`. 삽입 1행 = 이 호출이 적용 책임을 진다, 0행 = 이미 커밋된 배치(경쟁 세션은 첫 세션 커밋까지 대기 후 판정).
+- `payload_hash` 비교를 `tasks`·`settings` 쓰기 **전**으로 이동 — 같은 `batch_id` + 다른 내용은 `P0001 batch_payload_mismatch` 로 거부되고 부분 쓰기가 0 이다.
+- 재실행은 `replay_count` 만 +1 하고 `tasks`·`settings` 에 아무것도 쓰지 않은 채 `replayed=true` 로 1회차 건수를 돌려준다. `replay_count`·`payload_hash`·`skipped` 컬럼 정의를 주석으로 명시(`01_schema.sql`).
+- 별도 세션 동시성 시험 `supabase/tools/verify_import_concurrency.sh` 추가(같은 배치 2세션 · 커밋 전 대기 · 중복 행 0 검증, 스테이징 전용 가드).
+
+**TASK B — 무변경 이관·metadata 분리**
+- "내용이 같은가" 판정에서 `migration_batch`·`first_migration_batch` 를 **제외**한다. 새 `batch_id` 로 같은 내용을 다시 이관해도 UPDATE·`version`·`updated_at` 증가가 없다(이전 판은 이 경우 `version` 이 올랐다 — `03` B15 가 잡는다).
+- 최초 출처는 `tasks.metadata.first_migration_batch` + `source='migration'` 로, 이력의 정본은 `private.migration_batches`·`public.activity_logs` 로 유지한다. 실제 내용이 바뀔 때만 metadata 추적 키를 지우고 다시 붙인다(다른 앱 metadata 는 보존).
+
+**TASK C — 검증 스크립트 실행 안전성**
+- `03_verify_security_and_concurrency.sql` 을 재구성: 검증 본문 전체가 **하나의 plpgsql 블록(단일 트랜잭션)** 이고 끝에서 **항상 롤백**된다(sentinel 예외). FAIL 이든 예상 밖 예외든 합성 업무·설정·결재·로그·배치가 남지 않는다 — cleanup 단계를 없앴다.
+- 롤백 **뒤에** 실행 전 스냅샷과 비교하는 Z01 추가: tasks·settings·approvals·activity_logs **네 테이블**의 행 수 + 내용·`version` 해시가 동일해야 PASS. (기존 Z02 병합)
+- Supabase SQL Editor 가 마지막 결과 집합만 표시한다는 제약 때문에 최상위 `ROLLBACK;` 대신 예외 롤백 + 세션 임시 표 출력 방식을 쓰고, 그 이유와 동작을 파일 머리말에 문서화했다.
+- `S20` 추가 — 선점이 업무 INSERT 보다 앞인지, `replay_count`·`first_migration_batch`·batch 키를 뺀 비교가 함수 정의에 있는지 실행 시점에 검사.
+
+**TASK D — 소유자 UUID·실행 SQL 관리**
+- `01_schema.sql` 10절 자리표시자를 `@@CEO_OWNER_UUID@@` → **`<CEO_TEST_USER_UUID>`** 로 통일(dev 에 실제 UUID 커밋 금지). 미교체·형식오류·`auth.users` 부재 시 전체 롤백은 그대로.
+- `email_confirmed_at` 이 NULL 이면 **경고 NOTICE** — "Confirm email" 이 ON 일 때 로그인 실패 원인을 바로 알 수 있게 했다.
+- `docs/CEO_STAGING_SQL_GUIDE.md` 신설: 실행 순서(01→02→03), 자리표시자를 SQL Editor 안에서만 바꾸는 방법, 성공 기준(notice·`0 FAIL / 0 SKIP / 53 PASS`·`Z01 PASS`), 실패 복구(부분 적용 없음·재실행 안전), 동시성 시험, 하지 말 것.
+
+**TASK E — 향후 클라우드 조회·데이터 보존**
+- `docs/SUPABASE_DESIGN.md` 11.8 신설: Data API 1,000행 한도 → 페이지네이션/keyset, 부분 응답으로 "전체 동기화 완료" 금지, 네트워크 실패 시 로컬 데이터 보존, 오프라인 충돌 `version` 판정, 새 테이블/RPC 권한 명시 부여. 12.2 F8(1,000행 한도 확인) 추가.
+
+- 테스트 수: `03` 검사 53개 유지(S20 추가 · Z02→Z01 병합). B11·B12·B15 를 TASK A·B 기준으로 강화(replay_count·settings 해시·장부 불변·metadata 출처 보존).
+- 정적 검사: `python3 supabase/tools/sql_static_check.py … --json static-check.json` → **ERROR 0 / WARN 1**(의도된 `todo` 거부 테스트).
+
 ### Fixed (2026-11-29, V1.2 Pre-SQL 2차 — CTO 재검수 TASK 01~05 반영, `dev` 전용, 스테이징 미실행)
 
 **TASK 01 — PostgreSQL 실제 실행 호환성**

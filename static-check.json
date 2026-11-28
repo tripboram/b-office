@@ -1,0 +1,582 @@
+{
+  "postgresql_grammar": [
+    18,
+    6
+  ],
+  "files": [
+    {
+      "path": "supabase/01_schema.sql",
+      "statements": 173,
+      "plpgsql_bodies": 11,
+      "plpgsql_namespace_shim": 0,
+      "plpgsql_sql_statements": 21,
+      "sql_function_bodies": 5,
+      "sql_function_statements": 5,
+      "statement_kinds": {
+        "DoStmt": 5,
+        "CreateSchemaStmt": 1,
+        "GrantStmt": 24,
+        "CommentStmt": 28,
+        "CreateStmt": 9,
+        "AlterTableStmt": 9,
+        "CreateFunctionStmt": 11,
+        "IndexStmt": 16,
+        "DropStmt": 32,
+        "CreateTrigStmt": 7,
+        "CreatePolicyStmt": 25,
+        "AlterDefaultPrivilegesStmt": 6
+      },
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "path": "supabase/02_rpc.sql",
+      "statements": 46,
+      "plpgsql_bodies": 14,
+      "plpgsql_namespace_shim": 1,
+      "plpgsql_sql_statements": 62,
+      "sql_function_bodies": 0,
+      "sql_function_statements": 0,
+      "statement_kinds": {
+        "DoStmt": 2,
+        "CreateFunctionStmt": 12,
+        "CommentStmt": 12,
+        "GrantStmt": 20
+      },
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "path": "supabase/03_verify_security_and_concurrency.sql",
+      "statements": 22,
+      "plpgsql_bodies": 1,
+      "plpgsql_namespace_shim": 0,
+      "plpgsql_sql_statements": 280,
+      "sql_function_bodies": 0,
+      "sql_function_statements": 0,
+      "statement_kinds": {
+        "DropStmt": 9,
+        "ViewStmt": 1,
+        "CreateTableAsStmt": 1,
+        "CreateStmt": 7,
+        "InsertStmt": 2,
+        "DoStmt": 1,
+        "SelectStmt": 1
+      },
+      "errors": [],
+      "warnings": [
+        {
+          "check": "enum_todo",
+          "line": 897,
+          "message": "'todo' 문자열 — task_status enum 에는 없는 값이다(테스트에서 거부 확인용이면 정상)"
+        }
+      ]
+    }
+  ],
+  "on_conflict_targets_checked": 6,
+  "total_errors": 0,
+  "total_warnings": 1,
+  "catalog": {
+    "tables": {
+      "app_owners": [
+        "created_at",
+        "note",
+        "user_id"
+      ],
+      "migration_batches": [
+        "batch_id",
+        "first_applied_at",
+        "inserted",
+        "last_seen_at",
+        "owner_id",
+        "payload_hash",
+        "protected",
+        "replay_count",
+        "restored",
+        "schema_version",
+        "skipped",
+        "tasks_in",
+        "updated"
+      ],
+      "projects": [
+        "code",
+        "created_at",
+        "deleted_at",
+        "description",
+        "id",
+        "lead_part",
+        "metadata",
+        "name",
+        "owner_id",
+        "start_date",
+        "status",
+        "target_date",
+        "updated_at",
+        "version"
+      ],
+      "tasks": [
+        "assignee",
+        "completed_at",
+        "created_at",
+        "deleted_at",
+        "detail",
+        "done_changed_at",
+        "due_date",
+        "id",
+        "idempotency_key",
+        "legacy_id",
+        "metadata",
+        "owner_id",
+        "part_id",
+        "priority",
+        "project_id",
+        "source",
+        "status",
+        "title",
+        "updated_at",
+        "user_edited",
+        "user_modified_at",
+        "version"
+      ],
+      "approvals": [
+        "created_at",
+        "decided_at",
+        "decided_note",
+        "execution_key",
+        "execution_result",
+        "execution_started_at",
+        "expires_at",
+        "id",
+        "idempotency_key",
+        "owner_id",
+        "project_id",
+        "request_body",
+        "requested_by",
+        "risk_level",
+        "status",
+        "summary",
+        "task_id",
+        "title",
+        "updated_at",
+        "version"
+      ],
+      "reports": [
+        "body_md",
+        "created_at",
+        "deleted_at",
+        "id",
+        "kind",
+        "metadata",
+        "owner_id",
+        "period_end",
+        "period_start",
+        "project_id",
+        "published_at",
+        "source",
+        "task_id",
+        "title",
+        "updated_at",
+        "version"
+      ],
+      "knowledge": [
+        "body_md",
+        "confidence",
+        "created_at",
+        "deleted_at",
+        "id",
+        "last_verified_at",
+        "owner_id",
+        "pinned",
+        "search",
+        "source",
+        "tags",
+        "title",
+        "topic",
+        "updated_at",
+        "version"
+      ],
+      "activity_logs": [
+        "action",
+        "actor",
+        "after",
+        "before",
+        "channel",
+        "created_at",
+        "entity_id",
+        "entity_type",
+        "id",
+        "idempotency_key",
+        "owner_id",
+        "request_id",
+        "token_id"
+      ],
+      "settings": [
+        "created_at",
+        "id",
+        "key",
+        "owner_id",
+        "updated_at",
+        "user_edited",
+        "user_modified_at",
+        "value",
+        "version"
+      ],
+      "b_office_verify_report": [
+        "error_detail",
+        "executed_at",
+        "id",
+        "outcome",
+        "report",
+        "run_id"
+      ],
+      "verify_run": [
+        "prefix",
+        "run_id"
+      ],
+      "verify_results": [
+        "area",
+        "checked_at",
+        "detail",
+        "expected",
+        "status",
+        "test_id"
+      ],
+      "verify_tasks": [
+        "id"
+      ],
+      "verify_approvals": [
+        "id"
+      ],
+      "verify_settings_keys": [
+        "key"
+      ],
+      "verify_batches": [
+        "batch_id"
+      ]
+    },
+    "unique_indexes": [
+      {
+        "index": "app_owners_user_id_key",
+        "table": "app_owners",
+        "columns": [
+          "user_id"
+        ],
+        "where": null,
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "migration_batches_pkey",
+        "table": "migration_batches",
+        "columns": [
+          "owner_id",
+          "batch_id"
+        ],
+        "where": null,
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "projects_id_key",
+        "table": "projects",
+        "columns": [
+          "id"
+        ],
+        "where": null,
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "projects_owner_code_uidx",
+        "table": "projects",
+        "columns": [
+          "owner_id",
+          "code"
+        ],
+        "where": {
+          "NullTest": {
+            "arg": {
+              "ColumnRef": {
+                "fields": [
+                  {
+                    "String": {
+                      "sval": "deleted_at"
+                    }
+                  }
+                ]
+              }
+            },
+            "nulltesttype": "IS_NULL"
+          }
+        },
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "tasks_id_key",
+        "table": "tasks",
+        "columns": [
+          "id"
+        ],
+        "where": null,
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "tasks_owner_legacy_uidx",
+        "table": "tasks",
+        "columns": [
+          "owner_id",
+          "legacy_id"
+        ],
+        "where": {
+          "NullTest": {
+            "arg": {
+              "ColumnRef": {
+                "fields": [
+                  {
+                    "String": {
+                      "sval": "legacy_id"
+                    }
+                  }
+                ]
+              }
+            },
+            "nulltesttype": "IS_NOT_NULL"
+          }
+        },
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "tasks_owner_idem_uidx",
+        "table": "tasks",
+        "columns": [
+          "owner_id",
+          "idempotency_key"
+        ],
+        "where": {
+          "NullTest": {
+            "arg": {
+              "ColumnRef": {
+                "fields": [
+                  {
+                    "String": {
+                      "sval": "idempotency_key"
+                    }
+                  }
+                ]
+              }
+            },
+            "nulltesttype": "IS_NOT_NULL"
+          }
+        },
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "approvals_id_key",
+        "table": "approvals",
+        "columns": [
+          "id"
+        ],
+        "where": null,
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "approvals_owner_idem_uidx",
+        "table": "approvals",
+        "columns": [
+          "owner_id",
+          "idempotency_key"
+        ],
+        "where": {
+          "NullTest": {
+            "arg": {
+              "ColumnRef": {
+                "fields": [
+                  {
+                    "String": {
+                      "sval": "idempotency_key"
+                    }
+                  }
+                ]
+              }
+            },
+            "nulltesttype": "IS_NOT_NULL"
+          }
+        },
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "approvals_execution_key_uidx",
+        "table": "approvals",
+        "columns": [
+          "execution_key"
+        ],
+        "where": {
+          "NullTest": {
+            "arg": {
+              "ColumnRef": {
+                "fields": [
+                  {
+                    "String": {
+                      "sval": "execution_key"
+                    }
+                  }
+                ]
+              }
+            },
+            "nulltesttype": "IS_NOT_NULL"
+          }
+        },
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "reports_id_key",
+        "table": "reports",
+        "columns": [
+          "id"
+        ],
+        "where": null,
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "knowledge_id_key",
+        "table": "knowledge",
+        "columns": [
+          "id"
+        ],
+        "where": null,
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "activity_logs_id_key",
+        "table": "activity_logs",
+        "columns": [
+          "id"
+        ],
+        "where": null,
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "activity_logs_idem_uidx",
+        "table": "activity_logs",
+        "columns": [
+          "owner_id",
+          "idempotency_key",
+          "action"
+        ],
+        "where": {
+          "NullTest": {
+            "arg": {
+              "ColumnRef": {
+                "fields": [
+                  {
+                    "String": {
+                      "sval": "idempotency_key"
+                    }
+                  }
+                ]
+              }
+            },
+            "nulltesttype": "IS_NOT_NULL"
+          }
+        },
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "settings_owner_key_uniq",
+        "table": "settings",
+        "columns": [
+          "owner_id",
+          "key"
+        ],
+        "where": null,
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "settings_id_key",
+        "table": "settings",
+        "columns": [
+          "id"
+        ],
+        "where": null,
+        "file": "supabase/01_schema.sql"
+      },
+      {
+        "index": "b_office_verify_report_id_key",
+        "table": "b_office_verify_report",
+        "columns": [
+          "id"
+        ],
+        "where": null,
+        "file": "supabase/03_verify_security_and_concurrency.sql"
+      },
+      {
+        "index": "verify_results_test_id_key",
+        "table": "verify_results",
+        "columns": [
+          "test_id"
+        ],
+        "where": null,
+        "file": "supabase/03_verify_security_and_concurrency.sql"
+      },
+      {
+        "index": "verify_tasks_id_key",
+        "table": "verify_tasks",
+        "columns": [
+          "id"
+        ],
+        "where": null,
+        "file": "supabase/03_verify_security_and_concurrency.sql"
+      },
+      {
+        "index": "verify_approvals_id_key",
+        "table": "verify_approvals",
+        "columns": [
+          "id"
+        ],
+        "where": null,
+        "file": "supabase/03_verify_security_and_concurrency.sql"
+      },
+      {
+        "index": "verify_settings_keys_key_key",
+        "table": "verify_settings_keys",
+        "columns": [
+          "key"
+        ],
+        "where": null,
+        "file": "supabase/03_verify_security_and_concurrency.sql"
+      },
+      {
+        "index": "verify_batches_batch_id_key",
+        "table": "verify_batches",
+        "columns": [
+          "batch_id"
+        ],
+        "where": null,
+        "file": "supabase/03_verify_security_and_concurrency.sql"
+      }
+    ],
+    "functions": [
+      "private.assert_human_owner()",
+      "private.assert_pickle_caller()",
+      "private.caller_role()",
+      "private.import_setting(?,?,?)",
+      "private.is_owner()",
+      "private.log_event(?,?,?,?,?,?,?,?,?,?,?)",
+      "private.owner_id()",
+      "private.patch_date(?,?,?)",
+      "private.patch_text(?,?,?)",
+      "public.approval_transition_guard()",
+      "public.claim_approval(?,?,?,?,?)",
+      "public.complete_approval(?,?,?,?,?)",
+      "public.create_approval(?,?,?,?,?,?,?,?)",
+      "public.create_task(?,?,?,?,?)",
+      "public.decide_approval(?,?,?)",
+      "public.delete_task(?,?)",
+      "public.import_local_backup(?,?)",
+      "public.reconcile_stale_executions(?)",
+      "public.restore_task(?,?)",
+      "public.task_guard()",
+      "public.touch_row()",
+      "public.update_task(?,?,?)",
+      "public.upsert_setting(?,?,?)"
+    ],
+    "enums": {}
+  }
+}

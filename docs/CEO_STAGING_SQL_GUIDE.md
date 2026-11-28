@@ -1,0 +1,136 @@
+# CEO 스테이징 SQL 실행 안내 (V1.2 · TASK D)
+
+이 문서는 대표가 **b-office-staging** 에 `01_schema.sql → 02_rpc.sql → 03_verify_security_and_concurrency.sql` 을 직접 실행하는 순서와, 실패했을 때 되돌리는 방법을 다룬다.
+**운영(production) DB 에서는 실행하지 않는다.** 이 단계는 스테이징에서 스키마·권한·동시성만 확인하는 준비 단계다.
+
+- 관련 파일
+  - `supabase/01_schema.sql` — 스키마·RLS·트리거·헬퍼 함수·소유자 등록 (약 1분)
+  - `supabase/02_rpc.sql` — 쓰기 RPC 8개(사람용) + V1.4용 3개(비활성) (약 1분)
+  - `supabase/03_verify_security_and_concurrency.sql` — 자동 검증 53항목 (약 10초)
+  - `supabase/tools/sql_static_check.py` — 실행 전 문법·구조 검사(선택, DB 불필요)
+
+---
+
+## 1. 실행 전 확인 (5분)
+
+| # | 할 일 | 확인 방법 | 통과 기준 |
+|---|---|---|---|
+| 1-1 | 스테이징 프로젝트가 맞는지 확인 | Supabase 대시보드 상단 프로젝트 이름이 **b-office-staging** 인지 | 운영 프로젝트가 아님 |
+| 1-2 | 무료 플랜 유지 | Organization > Billing | 유료 기능·결제 0원 |
+| 1-3 | 공개 가입 차단 | Authentication > Providers > Email | **Allow new users to sign up = OFF** |
+| 1-4 | 대표 계정 1개 | Authentication > Users | 계정 1개, 다른 계정 없음 |
+
+> 무료 플랜은 1주 저활동이면 프로젝트가 일시정지된다. 그때는 대시보드에서 **Resume** 후 이어서 실행한다(데이터는 남아 있다).
+
+---
+
+## 2. 실행 직전 준비 (대표 계정 UUID 넣기)
+
+`01_schema.sql` 10절에는 자리표시자가 들어 있다. **dev 브랜치(GitHub)에는 이 자리표시자만 둔다.** 실제 UUID 는 실행하는 순간에만 채운다.
+
+```sql
+c_owner text := '<CEO_TEST_USER_UUID>';   -- ← 실행할 때만 대표 계정 UUID 로 바꾼다
+```
+
+### 2-1) 대표 계정 UUID 확인
+1. Supabase > **Authentication > Users** 에서 대표 계정을 연다.
+2. **User UID** 를 복사한다(예: `8f3c1a52-....-....`). 이메일 주소가 아니다.
+
+### 2-2) 이메일 확인 상태 확인 (로그인 실패의 가장 흔한 원인)
+1. Authentication > **Providers > Email** 의 **Confirm email** 값을 본다.
+2. **ON** 이면 대표 계정의 `Email Confirmed` 가 `true` 여야 로그인할 수 있다.
+   - `false` 면 Users 에서 그 계정 → **Confirm email** (또는 메일의 확인 링크)로 먼저 확인 처리한다.
+3. `01_schema.sql` 은 확인되지 않은 계정이면 **경고 NOTICE** 를 남긴다(스키마 적용은 그대로 진행된다).
+
+### 2-3) 자리표시자 바꾸는 방법 (커밋하지 않는다)
+- **권장**: `01_schema.sql` 전체를 SQL Editor 에 붙여 넣은 뒤, 편집기 안에서 `<CEO_TEST_USER_UUID>` 한 곳만 UUID 로 바꾸고 실행한다. 파일은 저장하지 않는다.
+- 로컬 편집기에서 바꿨다면 `git status` 로 확인하고 **커밋하지 않는다**(`git checkout -- supabase/01_schema.sql` 로 되돌린다).
+- 자리표시자가 남아 있으면 01 은 아래 메시지로 **멈추고 전체를 롤백**한다. 절반만 적용된 상태가 남지 않는다.
+  ```
+  owner_uuid_required: 이 파일 10절의 c_owner 에 대표 계정 UUID 를 넣으세요. 자동 등록하지 않습니다.
+  ```
+- UUID 형식이 틀리면 `owner_uuid_invalid`, `auth.users` 에 없으면 `owner_uuid_not_found` 로 멈춘다.
+
+---
+
+## 3. 실행 순서 (반드시 01 → 02 → 03)
+
+각 파일은 **SQL Editor 에 전체를 붙여 넣고 한 번에 실행**한다. 중간에 문장을 나눠 실행하지 않는다(파일이 서로를 전제로 하고, 03 은 전체가 한 트랜잭션이다).
+
+### 3-1) `01_schema.sql`
+- 기대 결과: 마지막에 아래 NOTICE 3줄 이상
+  ```
+  app_owners: ok — owner=<UUID>, auth.users 전체 1행
+  settings seed: ok (3 rows)
+  self_check: ok — tables=7, columns(user_edited·user_modified_at)=ok, policies=25(...), triggers=7, definer=6(search_path 고정), grants=read-only
+  ```
+- 실패 시: 화면의 메시지 첫 줄(`missing_role:`, `owner_uuid_required:`, `self_check: ...`)을 그대로 보관한다. 파일 전체가 롤백되므로 고친 뒤 **다시 01 부터** 실행하면 된다.
+
+### 3-2) `02_rpc.sql`
+- 기대 결과: 마지막에
+  ```
+  self_check: ok — RPC 11개(definer·search_path 고정). 사람용 8 = authenticated 전용, 벨라용 3 = V1.2 비활성(실행 권한 0), private 헬퍼 = is_owner 만 노출
+  ```
+- 실패 시: `missing_object: ...` 면 01 이 먼저 적용됐는지 확인한다.
+
+### 3-3) `03_verify_security_and_concurrency.sql`
+- 기대 결과: **마지막 SELECT 결과 표**
+  - 첫 줄: `0 FAIL / 0 SKIP / 53 PASS` (권장) — SKIP 이 있으면 그 줄이 "SKIP 은 통과가 아니다"라고 표시한다.
+  - 마지막 줄: `Z01 PASS — ROLLBACK 후 기존 데이터 불변(...)`
+- **이 파일은 데이터를 남기지 않는다.** 검증 본문이 단일 트랜잭션으로 돌고 끝에서 항상 롤백된다. 그래서 FAIL 이 나도, 중간에 오류가 나도(`ABORTED`), DB 에는 아무것도 남지 않는다. 원인을 고친 뒤 그대로 다시 실행하면 된다.
+- SKIP 이 나오는 경우: SQL Editor 에서 `SET ROLE` 이 막혀 C 시리즈(RLS 실제 세션 검사)가 건너뛰어진 경우다. 통과로 세지 않는다 — `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` 12.2 의 HTTP 테스트로 보완한다.
+
+---
+
+## 4. 결과 읽는 법 (`03`)
+
+| 표시 | 뜻 | 다음 행동 |
+|---|---|---|
+| `N FAIL / M SKIP / K PASS` | 자동 검사 결과 | FAIL 이 있으면 해당 항목(12.2)을 고치고 다시 실행 |
+| `ABORTED — 검증 중단` | 검사 도중 예외(전제 조건·권한 등) | 첫 줄의 `원인:` 메시지를 고치고 다시 실행. 변경은 이미 롤백됨 |
+| `Z01 PASS` | 롤백 후에도 tasks·settings·approvals·activity_logs 의 행 수·내용·version 해시가 실행 전과 같다 | 정상 |
+| `Z01 FAIL` | 기존 데이터가 달라졌다 | **즉시 중단하고 조사**(정상 실행에서는 나오지 않는다) |
+
+---
+
+## 5. 동시 이관 시험 (선택 · 별도 세션 2개)
+
+`03` 은 한 세션에서 돌기 때문에 "동시에 두 번 이관"을 만들 수 없다. 그 항목만 psql 로 확인한다.
+
+```bash
+# psql 설치 필요. 스테이징 연결 문자열 + 대표 UUID
+B_OFFICE_STAGING_OK=1 supabase/tools/verify_import_concurrency.sh \
+  "postgresql://postgres:<비밀번호>@<staging-host>:5432/postgres" <CEO_OWNER_UUID> --cleanup
+```
+
+- 확인하는 것: 같은 `batch_id` 동시 2세션 → 한 번만 적용(합계 `inserted`=1), 다른 쪽은 첫 세션 커밋을 기다렸다가 `replayed=true`, `replay_count=1`.
+- 이 스크립트만 **실제 행을 커밋**한다(합성 값 1건 + 장부 1행). `--cleanup` 을 주면 그 실행이 만든 행만 지운다.
+- 연결 문자열이 `b-office-staging` 으로 보이지 않으면 스크립트가 스스로 거부한다.
+
+---
+
+## 6. 실패 복구
+
+| 상황 | 상태 | 복구 |
+|---|---|---|
+| 01/02 실행 중 오류 | SQL Editor 는 스크립트 전체를 한 트랜잭션으로 보내므로 **부분 적용이 남지 않는다** | 메시지 확인 → 고침 → 01 부터 다시 |
+| 01 재실행 | `if not exists` / `create or replace` 로 안전하게 다시 지나간다 | 그대로 재실행 |
+| `owner_mismatch` | 이미 다른 UUID 가 소유자로 등록됨 | 자동으로 바꾸지 않는다. 누가 등록했는지 확인 후 필요하면 `delete from private.app_owners;` 를 **스테이징에서만** 실행하고 01 재실행 |
+| 03 `ABORTED` | 변경 없음(롤백 완료) | 원인만 고쳐 다시 실행 |
+| 03 `FAIL` | 변경 없음 | 해당 항목 조치 후 다시 실행 |
+| 검증을 중간에 멈추고 싶다 | SQL Editor 에서 Stop | 이미 롤백 또는 트랜잭션 종료 — 남는 행 없음 |
+
+**하지 말 것**
+- 운영(production) DB 에 실행, 실제 사용자 데이터 이관, 유료 기능·애드온 켜기, V1.4 외부 실행 RPC 권한 열기(`grant execute ... to service_role`).
+- 대표 UUID·비밀번호·DB 비밀번호·키를 GitHub 에 커밋. `.env`·SQL Editor 안에서만 쓴다.
+
+---
+
+## 7. 이 단계가 끝났다는 뜻
+
+1. `01`·`02` 가 NOTICE `self_check: ok` 로 끝났다.
+2. `03` 이 `0 FAIL / 0 SKIP / 53 PASS` + `Z01 PASS` 를 보여 준다(SKIP 이면 12.2 로 보완).
+3. (선택) 동시 이관 시험이 `RESULT: PASS`.
+4. `private.app_owners` 에 대표 1행, 앱 로그인 후 본인 업무만 보인다.
+
+여기까지가 V1.2 **스테이징 준비**다. 실제 데이터 이관(`migration.state='live'`)은 별도 단계(설계 11.4)이며, 그 전에 이 문서의 실행을 마쳐야 한다.

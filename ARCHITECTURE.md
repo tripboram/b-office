@@ -343,14 +343,18 @@ FORBIDDEN  Resource not accessible by integration
 |---|---|---|
 | `supabase/01_schema.sql` | 스키마·enum·인덱스·트리거·RLS·권한·`private` 헬퍼·시드 + 적용 자기점검 | 1회(재실행 안전) |
 | `supabase/02_rpc.sql` | RPC 11개(사람용 8 · V1.4용 3은 **정의만, 실행 권한 0**) + 권한 + 자기점검 | 1회(재실행 안전) |
-| `supabase/03_verify_security_and_concurrency.sql` | 스테이징 전용 검증 **53개 검사**(S19·B26·C06·Z02, 실행별 `run_id` 합성 데이터, 실행 범위 정리) | 검증할 때마다 |
+| `supabase/03_verify_security_and_concurrency.sql` | 스테이징 전용 검증 **53개 검사**(S20·B26·C06·Z01). 검증 본문 전체가 **단일 트랜잭션이고 항상 롤백**된다(sentinel 예외) — 실행 흔적 0, 롤백 뒤 Z01 이 네 테이블의 행 수·내용·version 해시 불변을 증명한다 | 검증할 때마다 |
 | `supabase/tools/sql_static_check.py` | 재현 가능한 정적 검사(구문·plpgsql·생성 순서·`ON CONFLICT`·컬럼) | SQL 변경 시마다 |
+| `supabase/tools/verify_import_concurrency.sh` | 별도 세션 2개의 동시 이관 시험(같은 `batch_id` → 한 번만 적용·다른 쪽 `replayed=true`) | 스테이징에서 1회 |
 
 - **스테이징 프로젝트**: `b-office-staging` — Supabase 조직 `B.Office`(Free), 리전 Northeast Asia (Seoul), `https://adqnpldmoqmzrvjcwxl.supabase.co`. 운영 프로젝트는 아직 없다.
 - **권한 모델**: 도메인 7개 테이블은 `authenticated`에게 **select만** 준다(6.4 A안). 쓰기는 전부 `security definer` RPC. `activity_logs`는 select 외 전면 차단.
 - **`private` 스키마**: 테이블·함수 권한은 회수하되 **USAGE만 `authenticated`에 부여**한다. RLS 정책이 `private.is_owner()`를 호출할 때 스키마 USAGE가 없으면 조회 자체가 권한 오류가 되기 때문이다(설계 3.3의 "미부여"에서 변경).
 - **검증 한계**: 이 단계에서는 파서(libpg_query PG18.6)·plpgsql 본문·생성 순서·컬럼 대조·`ON CONFLICT` 추론 대조까지만 했다. RLS 실제 차단·트리거·`SET ROLE`·`auth.uid()`는 스테이징에서 `03` 스크립트로 확인한다. 이 작업 환경에는 **실행 가능한 PostgreSQL 서버가 없다** — 번들 16.2 바이너리는 있으나 컨테이너에 `/etc/passwd` 가 없어 `getpwuid(1000)` 이 실패하고 비특권 user namespace 도 막혀 `initdb`/`postgres` 를 띄울 수 없다. 상세는 `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` 11·15절.
 - **이관 보호의 기준은 `user_edited`** 다(`source` 아님). 이관 배치는 사용자가 고친 행·삭제한 행을 덮어쓰거나 되살리지 않고, 같은 `batch_id` 에 다른 내용이 오면 `private.migration_batches` 의 `payload_hash` 로 거부한다(설계 11.4).
+- **배치 선점은 도메인 쓰기보다 앞**이다. `import_local_backup` 은 advisory lock + `insert … on conflict do nothing` 으로 장부 행을 먼저 만들고(1행=선점), 그 다음 hash 를 확인한다. 재실행은 `replay_count` 만 올리고 `tasks`·`settings` 에 쓰지 않는다. 내용 비교에서 `migration_batch` 는 제외하므로 새 `batch_id` + 같은 내용은 `version` 을 올리지 않는다(TASK A·B).
+- **검증 스크립트는 데이터를 바꾸지 않는다.** `03` 은 본문 전체를 한 트랜잭션으로 돌리고 항상 롤백하며, 롤백 **뒤에** 기존 데이터 불변(Z01)을 계산해 보여 준다. Supabase SQL Editor 는 마지막 결과 집합만 표시하므로 최상위 `ROLLBACK;` 대신 sentinel 예외를 쓴다(TASK C).
+- **실행 안내**: `docs/CEO_STAGING_SQL_GUIDE.md` — 순서(01→02→03), `<CEO_TEST_USER_UUID>` 교체 방법, 성공 기준, 실패 복구(TASK D).
 
 ---
 

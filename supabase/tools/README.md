@@ -3,6 +3,20 @@
 DB 서버 없이 SQL 파일의 **문법·구조·의존성**을 검사한다. 실행 의미(트리거·RLS 동작)는 이 도구로 알 수 없고,
 스테이징에서 `03_verify_security_and_concurrency.sql` 로 확인한다.
 
+## `verify_import_concurrency.sh` — 동시 이관 시험 (TASK A)
+
+`03` 은 한 세션에서 돌기 때문에 "같은 batch_id 동시 실행"을 만들 수 없다. 이 스크립트는 psql 두 세션을 띄워
+**한쪽이 커밋 전에 머무는 동안 다른 쪽이 기다렸다가 `replayed=true` 로 돌아오는지**, `inserted` 합계가 1인지 확인한다.
+
+```bash
+B_OFFICE_STAGING_OK=1 supabase/tools/verify_import_concurrency.sh \
+  "postgresql://postgres:<비밀번호>@<staging-host>:5432/postgres" <CEO_OWNER_UUID> [--cleanup]
+```
+
+- 스테이징 전용: `B_OFFICE_STAGING_OK=1` 과 연결 문자열의 `b-office-staging` 표기가 없으면 **거부**한다.
+- 이 스크립트만 **실제 행을 커밋**한다(합성 업무 1 + 장부 1). `--cleanup` 으로 그 실행이 만든 행만 지운다.
+- 종료 코드 0 = PASS, 1 = FAIL, 2 = 사용법·환경 오류.
+
 ## 실행
 
 ```bash
@@ -41,7 +55,6 @@ python3 supabase/tools/sql_static_check.py \
 - 정규식 보조 검사는 주석·문자열 리터럴을 공백으로 가린 사본에 적용한다(설명문 속 예시를 위반으로 오인하지 않게).
 
 ## 음성 시험(검사기가 실제로 잡는지)
-
 | 주입 | 결과 |
 |---|---|
 | `private.log_event` 를 `activity_logs` 앞으로 이동 | `dependency_order: public.activity_logs(…)` ERROR |

@@ -131,7 +131,16 @@ create table if not exists private.migration_batches (
 );
 
 comment on table private.migration_batches is
-  '이관 배치 장부. batch_id 마다 payload_hash 를 남겨, 같은 배치 ID 로 다른 내용이 오면 적용하지 않고 거부한다(11.4).';
+  '이관 배치 장부(이력의 정본). batch_id 마다 payload_hash 를 남겨 같은 배치 ID 로 다른 내용이 오면 적용하지 않고 거부한다(11.4). 행은 import_local_backup 이 도메인 데이터를 만지기 **전에** insert ... on conflict do nothing 으로 선점하며, 1행을 얻은 호출만 적용 책임을 진다.';
+
+comment on column private.migration_batches.replay_count is
+  '같은 batch_id + 같은 payload_hash 로 다시 호출된 횟수(재실행 횟수). 최초 적용은 0 이고, 재실행 1회마다 1씩 증가한다. 재실행은 tasks·settings 에 아무것도 쓰지 않는다(멱등).';
+
+comment on column private.migration_batches.payload_hash is
+  'payload 전체의 md5(text). 같은 batch_id 인데 이 값이 다르면 import_local_backup 이 P0001 로 거부하고 아무것도 쓰지 않는다.';
+
+comment on column private.migration_batches.skipped is
+  '이 배치에서 대표가 삭제해 둔 항목이라 되살리지 않고 건너뛴 수(deleted_at 보호).';
 
 revoke all on table private.migration_batches from public, anon, authenticated, service_role;
 alter table private.migration_batches enable row level security;
@@ -965,7 +974,8 @@ alter default privileges for role postgres in schema public revoke all on sequen
 --              ③ 나중에 두 번째 계정이 생기면 아무도 모르게 권한이 넓어진다.
 --
 --   그래서 **사람이 UUID 를 직접 적어 넣는 방식**으로 바꿨다.
---     - 아래 c_owner 가 자리표시자(@@CEO_OWNER_UUID@@)면 아무것도 하지 않고 멈춘다.
+--     - 아래 c_owner 가 자리표시자(<CEO_TEST_USER_UUID>)면 아무것도 하지 않고 멈춘다.
+--       (dev 브랜치에는 자리표시자만 둔다 — 실제 UUID 는 실행 직전에 SQL Editor 안에서만 채운다)
 --     - 형식이 UUID 가 아니거나 auth.users 에 없으면 멈춘다.
 --     - 허용목록에 다른 사람이 이미 있으면 멈춘다(조용히 바꾸지 않는다).
 --   멈추면 이 파일 전체가 롤백되므로 "절반만 적용된 상태"가 남지 않는다.
@@ -975,12 +985,17 @@ alter default privileges for role postgres in schema public revoke all on sequen
 -- -----------------------------------------------------------------------------
 do $$
 declare
-  c_owner text := '@@CEO_OWNER_UUID@@';   -- ← 여기에 대표 계정 UUID 를 넣는다(예: '3f2b8c1e-....')
+  -- ★ dev 브랜치에서는 자리표시자 그대로 둔다(실제 UUID 를 GitHub 에 커밋하지 않는다).
+  --   실행 직전에 SQL Editor 안에서만 이 값을 바꾼다 — docs/CEO_STAGING_SQL_GUIDE.md 2절.
+  c_owner text := '<CEO_TEST_USER_UUID>';   -- ← 실행할 때만 대표 계정 UUID 로 바꾼다
   v_owner uuid;
   v_registered uuid;
   v_users integer;
+  v_confirmed timestamptz;
 begin
-  if c_owner = '@@CEO_OWNER_UUID@@' or c_owner is null or c_owner = '' then
+  if c_owner is null or c_owner = ''
+     or c_owner = '<CEO_TEST_USER_UUID>'          -- 아직 안 바꿈(이 파일의 배포 기본값)
+     or c_owner = '@@CEO_OWNER_UUID@@' then       -- 이전 표기 자리표시자
     raise exception 'owner_uuid_required: 이 파일 10절의 c_owner 에 대표 계정 UUID 를 넣으세요. 자동 등록하지 않습니다.'
       using errcode = 'P0001';
   end if;
@@ -1008,6 +1023,14 @@ begin
   insert into private.app_owners (user_id, note)
   values (v_owner, 'explicit CEO uuid (01_schema.sql 10절)')
   on conflict (user_id) do nothing;
+
+  -- 이메일 확인 상태 — "Confirm email" 이 켜져 있으면 미확인 계정은 로그인할 수 없다.
+  --   여기서는 막지 않고 알린다(스키마 적용 자체는 유효하다). 로그인 실패의 원인을 바로 알 수 있게 한다.
+  select u.email_confirmed_at into v_confirmed from auth.users u where u.id = v_owner;
+  if v_confirmed is null then
+    raise notice 'app_owners 주의: % 의 email_confirmed_at 이 NULL 입니다. Authentication > Providers > Email 의 "Confirm email" 이 ON 이면 이 계정은 로그인할 수 없습니다. CEO_STAGING_SQL_GUIDE 2절 3) 을 확인하세요.',
+      v_owner;
+  end if;
 
   raise notice 'app_owners: ok — owner=%, auth.users 전체 %행', v_owner, v_users;
 

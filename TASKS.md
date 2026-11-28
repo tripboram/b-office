@@ -142,7 +142,7 @@ CEO가 `b-office-staging`(`https://adqnpldmoqmzrvjcwxl.supabase.co`, Northeast A
 |---|---|---|---|
 | 1 | `supabase/01_schema.sql` | 🟡 | 7개 테이블·`task_status` enum·부분 고유 인덱스·`task_guard` 단일 트리거·RLS 25정책·권한 회수(A안)·기본 EXECUTE 회수·소유자/설정 시드·적용 자기점검 |
 | 2 | `supabase/02_rpc.sql` | 🟡 | 사람용 8(`restore_task` 포함) + V1.4용 3(**EXECUTE 권한 0, 비활성**). 전부 `security definer` + `search_path=''` + 호출자 검증 + 같은 트랜잭션 감사 로그 |
-| 3 | `supabase/03_verify_security_and_concurrency.sql` | 🟡 | S(구조·권한 19) + B(동작·이관·멱등 26) + C(RLS 실제 6) + Z(정리 자기검증 2) = **53개 검사**. 실행별 `run_id` 합성 데이터만, 실행 범위 정리 |
+| 3 | `supabase/03_verify_security_and_concurrency.sql` | 🟡 | S(구조·권한 20) + B(동작·이관·멱등 26) + C(RLS 실제 6) + Z(롤백 후 불변 증명 1) = **53개 검사**. 검증 본문 전체가 **단일 트랜잭션이고 항상 롤백**된다(TASK C) — 정리 단계 없음 |
 | 4 | `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` | 🟡 | 12행 매핑표, 이관 계약, 합성 세트 3종, 드라이런·검증(V1~V15)·롤백·실패 주입(F1~F9), 12.2 대응표, **파일별 실행·복구(11절)**, **스테이징 인증 분리(12절)**, **HTTP(13절)·동시성(14절) 계획** |
 | 5 | 검수 번들 | 🟡 | `documents/b-office-v1.2-pre-sql-review-bundle.zip` + 보고서 `documents/b-office-v1.2-pre-sql-report.md` |
 
@@ -156,11 +156,21 @@ CEO가 `b-office-staging`(`https://adqnpldmoqmzrvjcwxl.supabase.co`, Northeast A
 | TASK 04 | 인증·소유자 등록 | `auth.users` 1행 자동 등록 **제거** → 10절 `c_owner` UUID **명시 입력**(형식·존재·불일치 시 전체 롤백), private 접근을 `is_owner()` 하나로 제한하고 S16·S17·C06 으로 검사 |
 | TASK 05 | 자기점검·테스트 정확성 | 자기점검을 **B. Office 객체 이름 기준**으로 한정(정책 25개를 이름·명령·역할·정책식까지), `SKIP` 을 PASS 로 쓰지 않음(요약 문구), **V1.4 RPC 3개 `REVOKE ALL`**(service_role 포함) + S10 검사, HTTP·동시성·이관 후 수정/삭제/재실행 테스트 계획 추가 |
 
+**개정 3차 (2026-11-29, Cel CTO 2차 리뷰 `dev @ 5814368` — TASK A~E + Section 9)**
+
+| # | 지적 | 수정 |
+|---|---|---|
+| TASK A | 동시 이관 시 배치 선점 | `import_local_backup` 이 **도메인 쓰기 전에** ① `pg_advisory_xact_lock(owner:batch)` ② `insert into private.migration_batches … on conflict do nothing` 으로 장부를 선점한다(1행=선점, 0행=이미 끝난 배치). hash 비교를 쓰기 전에 끝내고(`P0001 batch_payload_mismatch`, 부분 쓰기 0), 재실행은 `replay_count`+1·tasks/settings 쓰기 0·`replayed=true`. 동시성은 `supabase/tools/verify_import_concurrency.sh`(psql 2세션)로 확인 |
+| TASK B | 무변경 이관·metadata 처리 | 내용 비교에서 `migration_batch`·`first_migration_batch` **제외**(업무 필드 + payload metadata + `due_raw`·`original_title`·`done_source`·`schema_version` 만). 새 `batch_id` + 같은 내용 = UPDATE 0·`version` 증가 0. 최초 출처는 `first_migration_batch`·`source` 로 보존, 이력 정본은 `migration_batches`+`activity_logs` |
+| TASK C | 검증 스크립트 실행 안전성 | `03` 본문 전체를 하나의 plpgsql 블록(단일 트랜잭션)으로 묶고 **sentinel 예외로 항상 롤백**. 정리(cleanup) 단계 제거. 롤백 **뒤에** tasks·settings·approvals·activity_logs 의 행 수·내용·version 해시를 실행 전 스냅샷과 비교하는 Z01 추가. SQL Editor 가 마지막 결과 집합만 보여 주는 제약 때문에 최상위 `ROLLBACK;` 대신 예외 롤백을 쓰고 그 이유를 파일 머리말에 적었다 |
+| TASK D | 소유자 UUID·실행 SQL 관리 | `01_schema.sql` 10절 자리표시자를 `<CEO_TEST_USER_UUID>` 로 통일(dev 에 실제 UUID 커밋 금지) + 미교체·형식오류·`auth.users` 부재 시 안전 중단, 이메일 미확인 경고 NOTICE. 실행 순서·자리표시자 교체·성공 기준·실패 복구를 `docs/CEO_STAGING_SQL_GUIDE.md` 로 분리 |
+| TASK E | 향후 클라우드 조회·보존 | `docs/SUPABASE_DESIGN.md` 11.8 — Data API 1,000행 한도 → 페이지네이션/keyset, 부분 응답으로 "전체 동기화 완료" 금지, 네트워크 실패 시 로컬 보존, 오프라인 충돌은 `version` 판정, 새 테이블/RPC 권한 명시 부여(+12.2 F8 확인) |
+
 **검증 결과(이번 단계에서 실제로 한 것)**
 
 | 항목 | 방법 | 결과 |
 |---|---|---|
-| 구문 | libpg_query(PG18.6 문법, pglast 8.9)로 3개 파일 **288문장 + plpgsql 본문 79개 + 본문 내 SQL 371개 + SQL 함수 본문 5개** 검사 | ✅ 오류 0 |
+| 구문 | libpg_query(PG18.6 문법, pglast 8.9)로 3개 파일 **최상위 241문장 + plpgsql 본문 26개(본문 내 SQL 363개) + SQL 함수 본문 5개** 검사 | ✅ 오류 0 |
 | 컬럼 | INSERT/UPDATE 문장의 컬럼명을 테이블 정의와 대조(음성 시험 포함) | ✅ 불일치 0 |
 | 생성 순서 | 참조 객체가 먼저 정의됐는지 검사(`log_event` 를 앞으로 옮긴 사본으로 검출 확인) | ✅ 위반 0 |
 | `ON CONFLICT` 추론 | **6곳**(부분 인덱스·PK·UNIQUE)을 정의(컬럼·조건)와 대조 | ✅ 42P10 위험 0 |

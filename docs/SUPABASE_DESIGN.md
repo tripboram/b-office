@@ -30,6 +30,16 @@ CTO & CSO 지시서(2026-11-28, 5절)의 6개 보완 항목과 이 문서에서 
 | 05 | 마이그레이션·롤백 | 11.4·11.5·11.6·12.1 | 원본 백업 불변(해시 기록), 가상 데이터만 사용, 건수·내용·해시 검증, 부분 고유 인덱스와 `ON CONFLICT` 추론 호환성 확인 절차, 이관 후 수정분 보존 롤백 |
 | 06 | Bella 실행 시스템(V1.4) | 8.3·8.5·8.6·8.7 | 같은 `idempotency_key` 재요청 시 **신규 선점과 기존 상태 조회를 구분해 반환**, 외부 실행 성공 후 DB 기록 실패 처리, 타임아웃·상태 불명·재시도·외부 대조 절차, DB 선점과 외부 멱등키의 역할 분리 |
 
+**Cel CTO 2차 리뷰(`dev @ 5814368`) 반영 — TASK A~E · Section 9**
+
+| TASK | 요구 | 반영 위치 | 무엇을 바꿨나 |
+|---|---|---|---|
+| A | 동시 이관 시 배치 선점 | 11.4 · `02_rpc.sql` 1-8 · `01_schema.sql` 2-2 | 장부 행을 **도메인 쓰기 전에** advisory lock + `insert … on conflict do nothing` 으로 원자적 선점. hash 불일치는 쓰기 전 `P0001` 거부, 같은 배치 재실행은 `replay_count` +1 후 쓰기 0으로 `replayed=true` 반환. 동시성은 별도 세션 시험으로 확인(`supabase/tools/verify_import_concurrency.sh`) |
+| B | 무변경 이관·metadata 처리 | 11.4 · `02_rpc.sql` 1-8 | "내용이 같은가" 판정에서 `migration_batch`·`first_migration_batch` 를 **제외**. 새 `batch_id` + 같은 내용 = UPDATE 0·`version` 증가 0. `first_migration_batch`·`source` 로 최초 출처를 보존하고 이력의 정본은 `migration_batches` + `activity_logs` 로 유지 |
+| C | 검증 스크립트 실행 안전성 | 12.1 · `03_verify_security_and_concurrency.sql` | 검증 본문 전체를 **단일 트랜잭션**으로 묶고 끝에서 **항상 롤백**(sentinel 예외). 정리 단계를 없애고, 롤백 **뒤에** tasks·settings·approvals·activity_logs 의 행 수·내용·version 해시를 실행 전과 비교하는 Z01 을 붙였다 |
+| D | 소유자 UUID·실행 SQL 관리 | 3.3 · `01_schema.sql` 10절 · `docs/CEO_STAGING_SQL_GUIDE.md` | `<CEO_TEST_USER_UUID>` 자리표시자 유지(dev 에 실제 UUID 커밋 금지) + 미교체·형식오류·`auth.users` 부재 시 안전 중단, 이메일 미확인 경고 NOTICE. 실행 순서·자리표시자 교체·성공 기준·실패 복구를 별도 안내서로 분리 |
+| E | 향후 클라우드 조회·데이터 보존 | 11.8 · 12.2 F8 | Data API 1,000행 한도 → 페이지네이션/keyset, 부분 응답으로 "전체 동기화 완료" 금지, 네트워크 실패 시 로컬 보존, 오프라인 충돌은 `version` 으로 판정, 새 객체 권한은 명시 부여 |
+
 ---
 
 ## 2. 설계 원칙
@@ -105,10 +115,11 @@ grant execute on function private.is_owner() to authenticated;
 -- 01_schema.sql 10절 (요지)
 do $$
 declare
-  c_owner text := '@@CEO_OWNER_UUID@@';   -- ← 대표 계정 UUID 를 사람이 넣는다
+  c_owner text := '<CEO_TEST_USER_UUID>';   -- ← 실행 직전에 SQL Editor 안에서만 바꾼다(dev 커밋 금지)
   v_owner uuid;
 begin
-  if c_owner = '@@CEO_OWNER_UUID@@' then
+  if c_owner is null or c_owner = '' or c_owner = '<CEO_TEST_USER_UUID>'
+     or c_owner = '@@CEO_OWNER_UUID@@' then
     raise exception 'owner_uuid_required: … 자동 등록하지 않습니다' using errcode = 'P0001';
   end if;
   if c_owner !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
@@ -124,7 +135,8 @@ begin
 end $$;
 ```
 
-- 자리표시자가 남아 있으면 이 파일 **전체가 롤백**된다(절반만 적용된 상태를 만들지 않는다).
+- 자리표시자(`<CEO_TEST_USER_UUID>`)가 남아 있으면 이 파일 **전체가 롤백**된다(절반만 적용된 상태를 만들지 않는다). 실행 순서·자리표시자를 바꾸는 방법·실패 복구는 `docs/CEO_STAGING_SQL_GUIDE.md` 에 단계별로 있다.
+- 이메일 확인(`email_confirmed_at`)이 NULL 이면 **경고 NOTICE** 를 남긴다("Confirm email" 이 ON 이면 그 계정은 로그인할 수 없다 — 막지는 않고 원인을 알린다).
 - 사전 조건: Authentication → Providers → Email 의 **Allow new users to sign up = OFF**, Users → Add user 로 대표 계정 1개.
 - `private` 스키마의 접근 범위(TASK 04): 테이블 2개(`app_owners`, `migration_batches`)는 **클라이언트 권한 0 + RLS on**, 함수 중 `authenticated` 가 실행할 수 있는 것은 `is_owner()` **하나뿐**이다(RLS 정책 평가에 필요). 나머지 헬퍼는 `REVOKE ALL` 이고 definer RPC 내부(소유자 권한)에서만 호출된다.
 
@@ -1750,39 +1762,48 @@ V1.0~V1.1의 저장 데이터에는 항목별 변경 시각이 없다. 따라서
 
 ```sql
 -- 02_rpc.sql 1-8 요지 (실제 파일이 정본)
-select t.id, t.source, t.deleted_at, t.user_edited, t.part_id, t.title, t.detail,
-       t.status, t.due_date, t.metadata
-  into v_ex_id, v_ex_source, v_ex_deleted, v_ex_edited, v_ex_part, v_ex_title,
-       v_ex_detail, v_ex_status, v_ex_due, v_ex_meta
-  from public.tasks t
- where t.owner_id = v_owner and t.legacy_id = v_legacy
- for update;
+-- (1) ★ 선점 — 도메인 데이터(tasks·settings)를 만지기 전에
+perform pg_catalog.pg_advisory_xact_lock(hashtextextended(owner || ':' || batch_id, 0));  -- 같은 배치 직렬화
+insert into private.migration_batches (owner_id, batch_id, payload_hash, schema_version)
+values (v_owner, p_batch_id, v_hash, p_payload ->> 'schema_version')
+on conflict (owner_id, batch_id) do nothing;   -- 1행 = 내가 선점, 0행 = 이미 끝난 배치(재실행)
+get diagnostics v_rows = row_count;
+select * into v_batch from private.migration_batches where owner_id = v_owner and batch_id = p_batch_id for update;
+if v_batch.payload_hash <> v_hash then raise exception 'batch_payload_mismatch' …; end if;
+if v_rows = 0 then                            -- 재실행: replay_count +1, tasks/settings 쓰기 0
+  update private.migration_batches set replay_count = replay_count + 1 …;
+  return jsonb_build_object('replayed', true, 'replay_count', …, …);
+end if;
 
-if v_ex_id is null then                      -- 새 항목
-  insert into public.tasks (...) values (...);
+-- (2) 업무 1건 — "내용이 같은가" 판정은 업무 필드 + 추적 키를 뺀 metadata 로만
+if v_ex_id is null then                        -- 새 항목: 최초 출처를 first_migration_batch 로 남긴다
+  insert into public.tasks (…) values (…, v_meta || v_prov || jsonb_build_object('first_migration_batch', p_batch_id));
 elsif v_ex_deleted is not null then            -- 대표가 지운 항목: 되살리지 않는다
   v_deleted := v_deleted + 1;
 elsif v_ex_edited or v_ex_source <> 'migration' then   -- 대표가 만들거나 고친 항목
   v_protected := v_protected + 1;
-elsif <데이터 필드가 모두 같고 payload metadata 가 이미 포함됨> then
-  v_unchanged := v_unchanged + 1;             -- UPDATE 하지 않는다(version 증가 금지)
+elsif v_ex_part = v_part_id and v_ex_title = v_title and v_ex_detail is not distinct from v_detail
+      and v_ex_status = v_status and v_ex_due is not distinct from v_due
+      and (v_ex_meta - 'migration_batch' - 'first_migration_batch') = (v_meta || v_prov_cmp) then
+  v_unchanged := v_unchanged + 1;              -- UPDATE 하지 않는다(version·updated_at 증가 금지)
 else
   update public.tasks t
      set part_id = v_part_id, title = v_title, detail = v_detail,
          status = v_status, due_date = v_due,
-         metadata = t.metadata || v_meta
+         metadata = (t.metadata - 'migration_batch' - 'due_raw' - 'done_source'
+                                  - 'original_title' - 'source_schema_version') || v_meta || v_prov
    where t.id = v_ex_id and t.user_edited = false;   -- 그 사이 고쳤으면 다시 보호
 end if;
 ```
 
-- **실제 SQL 확인 필요(미검증)**: 이 환경에 실행 가능한 Postgres 서버가 없어 위 구문을 실행해 보지 못했다. 스테이징에서 `03_verify_security_and_concurrency.sql` B10~B17 로 확인한다.
-  1. 같은 배치 2회 → `replayed=true`, 행수·해시·version 동일 (B11)
-  2. 같은 배치 다른 내용 → `P0001` (B12)
+- **실제 SQL 확인 필요(미검증)**: 이 환경에 실행 가능한 Postgres 서버가 없어 위 구문을 실제로 돌려 보지 못했다(문법·구조만 `supabase/tools/sql_static_check.py` 로 검사). 스테이징에서 `03_verify_security_and_concurrency.sql` B10~B17·S20 으로 확인한다.
+  1. 같은 배치 2회 → `replayed=true`, `replay_count=1`, 행수·해시·version·settings 동일 (B11)
+  2. 같은 배치 다른 내용 → `P0001`, tasks·settings·장부 어디에도 쓰기 0 (B12)
   3. 이관 후 삭제 → 재이관 시 `skipped_deleted=1`, 되살아나지 않음 (B13)
   4. 이관 후 수정 → 재이관 시 `protected=1`, 수정 유지 (B14)
-  5. 같은 내용 → `unchanged=1`, version 무변화 (B15)
-  6. 인덱스 추론 불일치(42P10) 0 — `\d public.tasks` 와 `on conflict` 조건 문자 대조 (S12)
-
+  5. 내용 동일·새 `batch_id` → `unchanged=1`, version·updated_at 무변화, `migration_batch` 는 최초 배치 그대로 (B15)
+  6. 선점(advisory lock + ON CONFLICT)이 업무 INSERT **앞**에 있는지 함수 정의로 확인 (S20)
+  7. 같은 배치 **동시 2세션** → 한 번만 적용·다른 쪽 `replayed=true` (`supabase/tools/verify_import_concurrency.sh`)
 ### 11.5 검증
 
 **기기별 + 병합 결과 + DB 3단 대조**. 건수만 보지 않고 내용·해시까지 본다.
@@ -1818,6 +1839,20 @@ end if;
 ### 11.7 이번 단계에서 하지 않는 것
 
 - 실제 데이터 내보내기·업로드·DB 생성. 이 문서는 절차와 규칙만 확정한다.
+
+### 11.8 클라우드 조회·데이터 보존 규칙 (TASK E — 이관 후 코드가 지킬 것)
+
+이관이 끝나면 `localStorage`는 **오프라인 캐시**이고 원본은 DB다. 앱이 DB를 읽고 쓰는 코드는 아래 다섯 가지를 지킨다.
+
+| # | 규칙 | 이유·금지 사항 |
+|---|---|---|
+| 1 | **Data API 는 한 응답에 1,000행까지만 준다**(기본 `max-rows`). 목록·백업 내보내기는 `Range`/`limit`+`offset` 또는 keyset(`order by created_at, id` + `gt` 커서)으로 **끝까지 페이지를 돌아** 가져온다 | 1,000행이 넘는 응답을 "전부"로 취급하지 않는다. 화면에 "n개"를 쓸 때는 `count=exact` 또는 별도 집계를 쓴다 |
+| 2 | **부분 응답으로 "전체 동기화 완료"를 표시하지 않는다** | 페이지 도중 실패하거나 행 수가 기대와 다르면 `migration.state='live'`·"동기화 완료" 플래그를 쓰지 않는다. 완료 판정은 "모든 페이지 수신 + 행 수·해시 일치" 뒤에만 |
+| 3 | **네트워크 실패·타임아웃 시 로컬 데이터를 지우지 않는다** | "서버에 없으니 삭제"로 해석하지 않는다. 로컬 캐시는 마지막 성공 스냅샷을 유지하고, 쓰기는 큐에 쌓아 재시도한다(지연 동기화) |
+| 4 | **오프라인 충돌은 `version` 으로 판정한다** | 오프라인 동안 편집한 항목은 재접속 시 `update_task(id, expected_version, patch)` 로 보내고 `40001` 이면 사용자 선택(7.2)으로 넘긴다. 자동 병합은 비겹침 필드만 |
+| 5 | **새 테이블·RPC 마다 권한을 명시적으로 준다** | `alter default privileges` 가 있더라도 새 객체는 `revoke all from anon, authenticated` + 필요한 `grant select`/`grant execute` 를 **손으로** 적는다(기본값에 기대지 않는다 — S14·`03` 이 검사) |
+
+- 위 규칙은 `TASKS.md` 의 V1.3 항목(클라우드 조회·동기화)과 짝을 이룬다. 1,000행 한도·페이지네이션은 실제 응답 헤더(`Content-Range`)로 스테이징에서 한 번 확인한다(12.2 F8).
 
 ---
 
@@ -1924,7 +1959,8 @@ end if;
 | F4 | 대표 JWT 로 `POST /rest/v1/tasks` (직접 쓰기) | 403 |
 | F5 | 두 세션(psql 2개)이 같은 업무를 동시에 수정 | 한쪽 성공, 다른 쪽 `40001` — 덮어쓰기 없음 |
 | F6 | 두 세션이 같은 결재를 동시에 `claim` | 하나만 `claimed` |
-| F7 | 두 세션이 같은 `batch_id` 로 동시 import | 한 번만 적용, 중복 행 0 |
+| F7 | 두 세션이 같은 `batch_id` 로 동시 import | 한 번만 적용(합계 `inserted`=1), 다른 쪽은 대기 후 `replayed=true`, `replay_count=1` — `supabase/tools/verify_import_concurrency.sh` |
+| F8 | `Range: 0-999` 로 1,000행 초과 테이블 조회 | 첫 응답 1,000행 + `Content-Range` 로 전체 행 수 확인 → 페이지를 끝까지 돌아 합계 일치(11.8) |
 
 - 절차·요청 예시는 `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` 13·14절에 있다.
 
