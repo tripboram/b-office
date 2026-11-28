@@ -3,6 +3,7 @@
 - 문서 기준: **V1.1** (`dev` 브랜치)
 - 최종 갱신: 2026-11-28
 - 관련 문서: `AGENTS.md`, `ROADMAP.md`, `TASKS.md`, `docs/SUPABASE_DESIGN.md`
+- 구성: **CEO**(대표) · **CHIEF & COO** Bella(벨라) · **CTO & CSO** Celeste(셀레스테, 약칭 Cel·셀)
 
 ---
 
@@ -30,10 +31,11 @@ B. Office는 7개 파트(총괄 비서실·사업·브랜드·콘텐츠·재무�
 
 | 파일 | 역할 |
 |---|---|
-| `index.html` | 전체 앱. `<style>`(CSS), 마크업, `<script>`(JS) 포함. 오피스 일러스트는 base64 데이터 URI로 내장 |
+| `index.html` | 전체 앱. `<style>`(CSS), 마크업, `<script>`(JS) 포함. 오피스 일러스트는 base64 데이터 URI로 내장. `<head>`에 `noindex, nofollow` 메타 포함 |
 | `README.md` | 프로젝트 요약과 운영 URL |
-| `robots.txt` | 검색 수집 차단 지시 (V1.1 추가) |
 | `AGENTS.md` 외 문서 | 협업·구조·이력 문서 (V1.1 추가, 앱 동작에 영향 없음) |
+
+> V1.1 초기에는 `robots.txt`(`Disallow: /`)도 두었지만, GitHub Pages 프로젝트 경로에서 효력이 없고 `noindex` 확인을 오히려 막을 수 있어 **제거했다**(3.2절).
 
 앱 로직은 `index.html` 한 파일 안에 있고, 대략 다음 순서로 구성된다.
 
@@ -113,13 +115,28 @@ fc4d784  (v1.0.0 태그)  ── main  ← 운영 배포 (GitHub Pages)
 
 | ref | 역할 | 규칙 |
 |---|---|---|
-| `main` | 운영 | 직접 커밋 금지. 승인된 병합만. push = 즉시 배포 |
+| `main` | 운영 | 직접 커밋 금지. 승인된 PR 병합만. push = 즉시 배포 |
 | `dev` | 개발·검증 | 모든 개발 작업의 기본 브랜치 |
 | `feature/*` | 단위 작업 | `dev`에서 분기, `dev`로 병합 |
 | `v1.0.0` | 기준 태그 | V1.0.0 운영 커밋(`fc4d784`). 복구 기준점 |
 
 - GitHub Pages는 `main` 루트를 서빙한다. `dev`는 자동 배포되지 않는다(운영에 영향 없음).
-- `dev` 미리보기는 로컬 서버 + 브라우저(4절 참고) 또는 별도 프리뷰 호스팅(대표 승인 필요, 무료 티어)으로 확인한다.
+- `dev` 미리보기는 로컬 HTTP 서버 + Playwright/브라우저로 확인한다(6절, 비용 0). 별도 프리뷰 호스팅은 CEO 승인 후 검토한다.
+
+#### 보호 규칙이 실제로 강제하는 것 (V1.1 확정)
+
+CEO가 `main` 보호 규칙을 등록했고, 이 저장소의 보호 상태는 `main` 브랜치 API에서 `protected: true`로 확인된다. 다만 **세부 설정값은 AI 토큰 권한으로 조회할 수 없다**(1절 표 아래 참고). 확정된 설정값과 그 의미는 아래와 같다.
+
+| 설정 | 값 | 기술적 강제 여부 |
+|---|---|---|
+| Require a pull request before merging | ON | 강제됨 — `main` 직접 push 불가 |
+| Require approvals | OFF (0) | **강제 안 됨** — 본인 PR을 본인이 병합할 수 있음 |
+| Require status checks | OFF | 강제 안 됨 |
+| Lock branch | OFF | — |
+| Do not allow bypassing | ON | 강제됨(관리자 포함 PR 필수) |
+| Allow force pushes / Allow deletions | OFF | 강제됨(거부) |
+
+즉 GitHub가 보장하는 것은 **"PR을 거치지 않은 `main` 변경이 불가능하다"** 까지다. **CTO 검수와 CEO 승인은 GitHub가 강제하지 않는 거버넌스 절차**이며, PR 본문에 검수·승인 기록을 남기는 것으로 절차를 증명한다. 기술적으로도 강제하려면 검수용 계정을 하나 더 만들어 승인 1명 이상을 요구하거나 CI 상태 체크를 필수화해야 하는데, 계정·운영 부담이 생기므로 V1.1에서는 절차로 유지하고 필요해지면 CEO 승인 후 도입한다.
 
 ### 3.2 보안 계층
 
@@ -128,17 +145,24 @@ fc4d784  (v1.0.0 태그)  ── main  ← 운영 배포 (GitHub Pages)
 | 접근 통제 | 없음 (공개 URL) | Supabase Auth 단일 소유자 + RLS |
 | 데이터 위치 | 사용자 브라우저 | Supabase Postgres (RLS) |
 | 비밀 보관 | 해당 없음 | Edge Function 시크릿, 클라이언트는 `URL`+`anon`만 |
-| 검색 노출 | `noindex, nofollow` 메타 + `robots.txt` | 동일 + 인증 |
+| 검색 노출 | `noindex, nofollow` 메타 (robots.txt 없음) | 동일 + 인증 |
 | 저장소 노출 | 개인정보 0건 정책, noreply 커밋 신원 | 동일 |
 
-#### `noindex`의 지위 (중요)
+#### `noindex`의 지위와 `robots.txt`를 두지 않는 이유 (중요)
 
-`<meta name="robots" content="noindex, nofollow">` 와 `robots.txt`의 `Disallow: /` 는
-**보안 통제가 아니다.**
+`<meta name="robots" content="noindex, nofollow">` 는 **보안 통제가 아니다.**
 
-- 검색엔진 수집을 줄이는 **노출 감소** 장치일 뿐이다.
-- `robots.txt`는 접근 제어가 아니다. 파일을 읽지 않는 크롤러, 직접 링크, 브라우저 주소창 입력에는 아무 효과가 없다.
-- 실제 보호는 **인증 + 행 단위 보안(RLS)** 으로만 달성한다. 따라서 V1.1에서도 이 페이지는 "공개 페이지"로 간주하고, 여기에 개인 업무 데이터를 넣지 않는다.
+- 검색엔진 색인을 막는 **노출 감소** 장치일 뿐이다.
+- 색인을 막는 것과 접근을 막는 것은 다르다. URL을 아는 사람, 링크를 받은 사람, 브라우저 주소창에 입력한 사람은 그대로 본다. 실제 보호는 **인증 + 행 단위 보안(RLS)** 으로만 달성한다.
+- 따라서 이 페이지는 V1.1에서도 "공개 페이지"로 간주하고, 여기에 개인 업무 데이터를 넣지 않는다.
+
+V1.1 초기에는 `robots.txt`(`User-agent: *` / `Disallow: /`)를 함께 두었으나, 다음 이유로 **제거했다.**
+
+1. **적용 범위가 맞지 않는다.** robots.txt는 호스트 루트에서만 읽힌다. 이 사이트는 `https://tripboram.github.io/b-office/` 라는 프로젝트 경로이고, 크롤러가 읽는 것은 `https://tripboram.github.io/robots.txt` 다. 저장소의 `b-office/robots.txt`는 무시된다(확인: 2026-11-28 두 주소 모두 404 — 사용자 사이트 루트에 robots.txt가 없고, 저장소 robots.txt는 `/b-office/robots.txt`로만 접근됨).
+2. **차단과 색인 제외가 서로를 무효화한다.** 만약 적용된다면 `Disallow: /` 는 크롤러가 `index.html`을 가져오는 것을 막고, 그러면 페이지 안의 `noindex` 지시를 읽을 수 없다(색인은 다른 경로로 남을 수 있다). 노출을 줄이려면 **막지 않고 `noindex`를 읽게 두는 것**이 맞다.
+3. **오해를 부른다.** "robots.txt로 막았으니 안전하다"는 착각이 접근 통제를 빠뜨리는 가장 흔한 원인이다.
+
+결론: 검색 노출 방지는 `index.html`의 `noindex, nofollow` 메타 **한 가지 경로**만 사용한다. `X-Robots-Tag` 응답 헤더는 GitHub Pages에서 설정할 수 없으므로 보조 수단도 두지 않는다. 나중에 사용자 사이트(`tripboram.github.io`)를 만들게 되면, 루트 robots.txt를 두지 않는 현재 상태(404)를 유지해야 이 페이지의 `noindex`가 정상적으로 읽힌다.
 
 #### 개인정보·시크릿 취급
 
@@ -152,12 +176,60 @@ fc4d784  (v1.0.0 태그)  ── main  ← 운영 배포 (GitHub Pages)
 V1.0.0 공개 전에 커밋 이메일 정리를 위해 `main` 이력을 재작성했다. 그 결과:
 
 - 현재 `main`의 커밋 2건은 모두 noreply 주소다. 커밋 목록·검색 API·`.patch`에서 개인 메일이 보이지 않는다.
-- 그러나 재작성 전 커밋 SHA(`60a1c84…`)를 **직접 아는 경우** GitHub 캐시가 아직 그 객체를 200으로 응답하며, 그 안에 옛 이메일이 남아 있다. 어떤 ref에서도 도달 불가능한 dangling 객체다.
+- 그러나 재작성 전 커밋 SHA를 **직접 아는 경우** GitHub 캐시가 아직 그 객체를 200으로 응답하며, 그 안에 옛 이메일이 남아 있다. 어떤 ref에서도 도달 불가능한 dangling 객체다.
+  - 대상 SHA: `60a1c841fa0963cb930f6aed884d1b2adbe25427`(Initial commit), `1f753c600da9938663d5844e3879a4a6d67461d7`(7개 파트 데스크)
+  - 2026-11-28 재확인: 두 SHA 모두 `api.github.com/.../commits/<sha>` 200, `github.com/.../commit/<sha>.patch` 200 (옛 주소 포함)
 - 처리 선택지:
   1. **그대로 두기** — 목록·검색·웹 UI에는 노출되지 않는다. 시간이 지나면 GitHub GC로 사라질 수 있으나 시점은 보장되지 않는다.
-  2. **GitHub 지원팀에 캐시 퍼지 요청** — 대표 명의로 요청. 저장소·커밋은 유지된다.
-  3. **저장소 삭제 후 재생성** — 포크·이슈·스타가 0이라 손실은 없지만, Pages 재활성화와 URL 재확인이 필요하다.
-- 권장: V1.1 단계에서는 1번(현상 유지) + 필요 시 2번. 3번은 다른 조치가 모두 실패했을 때.
+  2. **GitHub 지원팀에 캐시 퍼지 요청** — CEO 명의로 요청. 저장소·커밋은 유지된다(아래 절차).
+  3. **저장소 삭제 후 재생성** — 포크·이슈·스타가 0이라 손실은 없지만, Pages 재활성화와 URL 재확인이 필요하다. **강제 push·추가 이력 재작성은 하지 않는다.**
+- 권장: V1.1 단계에서는 1번(현상 유지) + 필요 시 2번. 3번은 다른 조치가 모두 실패했을 때 CEO 승인 후.
+
+##### GitHub 지원팀 캐시·오브젝트 퍼지 요청 절차 (CEO 직접)
+
+1. `https://support.github.com/request` 접속 → 로그인(본인 계정).
+2. 항목 선택: **Repository** → 주제는 계정/저장소 관련 문의(예: "Repository settings / Other")로 진행. 자유 기술란에 아래 영문 문구를 붙여넣는다.
+3. 답변에 저장소 소유 확인이 필요할 수 있다(로그인 상태에서 요청하면 보통 자동 확인).
+4. 처리 결과(퍼지 완료/불가)를 받으면 `docs/`가 아니라 개인 보관하고, 필요 시 CHIEF & COO에게 공유한다.
+5. 대기 중에도 추가 이력 재작성·저장소 삭제·강제 push는 하지 않는다.
+
+**전송용 영문 문구(그대로 붙여넣기 가능)**
+
+```text
+Subject: Request to purge cached unreachable commits containing a personal email address
+
+Hello GitHub Support,
+
+I own the public repository https://github.com/tripboram/b-office.
+On 2026-11-28 I rewrote the history of the main branch so that commit authorship uses my
+GitHub noreply address. The repository's current commits and all search results now show
+only the noreply address.
+
+However, the pre-rewrite commits are still retrievable directly by SHA and still contain an
+old personal email address in their author/committer fields:
+
+- 60a1c841fa0963cb930f6aed884d1b2adbe25427
+  https://api.github.com/repos/tripboram/b-office/commits/60a1c841fa0963cb930f6aed884d1b2adbe25427
+  https://github.com/tripboram/b-office/commit/60a1c841fa0963cb930f6aed884d1b2adbe25427.patch
+- 1f753c600da9938663d5844e3879a4a6d67461d7
+  https://api.github.com/repos/tripboram/b-office/commits/1f753c600da9938663d5844e3879a4a6d67461d7
+  https://github.com/tripboram/b-office/commit/1f753c600da9938663d5844e3879a4a6d67461d7.patch
+
+Both commits are unreachable from any branch or tag. They are still served from the API and
+the .patch endpoint with the old address.
+
+Could you please purge these unreachable commit objects and any cached copies so that the
+old address is no longer retrievable? I would like to keep the repository and its current
+history as they are; I am not asking to delete or recreate the repository.
+
+If this is not something Support can do, could you tell me what the recommended process is
+(or confirm that the objects will be removed by your normal garbage collection)?
+
+Thank you,
+Boram Kang (@tripboram)
+```
+
+> 주의: 문의 본문에는 옛 이메일 주소를 적지 않는다(그 자체가 다시 기록된다). 위 문구는 SHA와 링크만 담는다.
 
 ### 3.3 배포 흐름
 
@@ -170,37 +242,37 @@ dev  ──(CTO 리뷰 + 대표 승인)──▶ main ──▶ GitHub Pages 자
 
 ---
 
-### 3.4 대표(GitHub 웹) 수동 설정
+### 3.4 CEO 완료 설정 및 확인 결과
 
-AI 계정 권한으로는 바꿀 수 없는 항목이다. 아래는 1회 설정이다.
+AI 계정 권한으로는 바꿀 수 없는 항목이다. **CEO가 2026-11-28에 직접 완료했고**, 아래는 그 확인 상태다.
 
-**A. `main` 브랜치 보호**
+| # | 항목 | CEO 완료 | AI 확인 결과 |
+|---|---|---|---|
+| 1 | `main` 브랜치 보호 규칙 등록 (PR 필수, 승인 0명, bypass 금지, force push·삭제 금지) | ✅ | **부분 확인** — `GET /repos/tripboram/b-office/branches/main` → `protected: true`, `protection.enabled: true`, `required_status_checks.enforcement_level: "off"`. 세부값(PR 필수·승인 수·bypass·force push·삭제)은 **미확인**(아래 A) |
+| 2 | GitHub 이메일 비공개 (Keep my email addresses private) | ✅ | **미확인** — 계정 설정 API 권한 없음. 간접 증거: 이후 커밋의 author·committer가 모두 noreply 주소 |
+| 3 | 개인 이메일 노출 command line push 차단 | ✅ | **미확인** — 동일 이유. 로컬 `git config user.email`은 noreply로 고정되어 있음 |
+| 4 | B. Office 기존 데이터 JSON 백업 | ✅ | **CEO 보고 기준** — 실제 이관 전에 기기별 백업 여부를 다시 확인해야 함(11절) |
 
-1. 저장소 → **Settings** → **Branches**(또는 **Rules → Rulesets**)
-2. **Add branch protection rule** → Branch name pattern: `main`
-3. **Require a pull request before merging** 켜기 — **Required approvals: 0** (1인 저장소라 본인 PR 병합 가능)
-4. **Do not allow bypassing the above settings** 켜기
-5. **Allow force pushes** 끄기, **Allow deletions** 끄기
-6. **Create** / **Save changes**
+**A. 브랜치 보호 세부값을 AI가 확인하지 못하는 이유**
 
-효과: `main` 직접 push 차단, PR을 통해서만 병합 → 승인 절차가 기술적으로도 강제된다.
+```
+$ gh api repos/tripboram/b-office/branches/main/protection
+HTTP 403  {"message":"Resource not accessible by integration"}
+$ gh api graphql -f query='... branchProtectionRules ...'
+FORBIDDEN  Resource not accessible by integration
+```
 
-**B. 커밋 이메일 비공개**
+- 연결된 GitHub App 토큰에는 저장소 설정·브랜치 보호 **상세조회** 권한이 없다. 저장소 파일·커밋·브랜치 목록·태그 push는 정상 동작한다.
+- 대신 브랜치 조회 API의 `protected` 불리언과 `required_status_checks.enforcement_level`은 읽을 수 있어, **"보호가 켜져 있고 상태 체크는 강제가 아니다"** 까지는 확인했다.
+- 남은 세부값은 CEO가 GitHub 웹(**Settings → Branches → `main` 규칙**) 화면에서 7개 항목을 눈으로 대조하거나, 스크린샷을 CHIEF & COO에게 전달하면 확인된다. 앱 권한을 넓히는 방법도 있지만, 설정은 1회성이라 그 편이 간단하다.
 
-1. 프로필 → **Settings** → **Emails**
-2. **Keep my email addresses private** 체크
-3. **Block command line pushes that expose my email** 체크
+**B. 아직 필요한 CEO 작업**
 
-효과: 어떤 기기에서 커밋해도 개인 메일이 이력에 남지 않는다.
+- (선택) `dev` 프리뷰 호스팅이 필요하면 Cloudflare Pages · Vercel 무료 티어 연결 여부를 결정. 기본은 로컬 테스트로 충분하다(6절).
+- (선택) dangling 커밋 캐시 퍼지 요청 여부 결정 — 요청한다면 3.2절 영문 문구를 `https://support.github.com/request`에 붙여넣기.
+- (선택) 복수 기기(iPhone·PC) 백업 파일 보관 확인 — V1.2 이관 전에 필요하다.
 
-**C. 미리보기(선택)**
-
-- 기본은 `dev` 미배포. 필요하면 Cloudflare Pages/Vercel 무료 티어에 저장소를 연결해 프로덕션 `main`, 프리뷰 `dev`로 사용한다(빌드 없음, 출력 `/`).
-- 가장 간단한 방법은 로컬 서버(6절)다. Pages 설정은 바꾸지 않는다.
-
-**D. dangling 커밋 처리(선택)**
-
-- 유지(권장) / GitHub 지원팀 캐시 퍼지 요청 / 저장소 재생성. 3.2절 참고.
+> 설정 항목을 추가로 바꿑 필요가 생기면 이 표에 행을 더해 관리한다.
 
 ---
 
@@ -307,6 +379,13 @@ python3 -m http.server 8000     # http://localhost:8000
 
 로컬에서는 `file://`이 아니라 `http://`로 열어야 `localStorage` 동작이 운영과 같아진다.
 브라우저 개발자도구 콘솔 오류 0, 5개 탭 전환, 파트 카드 7개, 체크·추가·삭제, JSON 내보내기/불러오기를 확인한다.
+
+**2026-11-28 실행 확인 (V1.1 보완)**
+
+- 로컬 HTTP 서버(`127.0.0.1`)에 `dev`의 `index.html`을 올리고 **Playwright Chromium(headless shell 159.0.8154.6)** 으로 실제 렌더링을 돌렸다. 데스크톱 1440×900 · 모바일 390×844(iPhone UA, DPR 3, touch) 두 환경에서 **52개 검사 전부 통과**.
+- 확인 항목: 5개 탭 전환, 파트 카드·일러스트 핀 7개, 임베드 일러스트 렌더(1600×1000), 체크리스트 추가·완료·삭제·기한 파싱(`12/05`), 메모 저장·새로고침 유지, GPT/피클/합동 브리프 클립보드 복사(내용 검증), JSON 내보내기·불러오기 복원·초기 데이터 복원, 콘솔·JS 오류 0, 모바일 가로 스크롤 0px.
+- 스크린샷: `work/b-office-v1.1-shots/` (리포지터리 외부 작업 폴더).
+- 환경 메모: 이 컨테이너의 Chromium은 기본 상태에서 공유 라이브러리가 빠져 실행되지 않는다(`libnspr4`·`libnss3`·`libatk`·`libasound` 등 15종). Debian 패키지를 임시 디렉토리에 풀고 `LD_LIBRARY_PATH`로 연결하면 동작한다(시스템 변경·비용 없음). 같은 제약이 다시 생기면 이 방법을 쓰고, 실패하면 렌더링을 "통과"로 적지 않는다.
 
 ---
 
