@@ -14,7 +14,7 @@
 - `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` — 12행 `localStorage` 매핑표, 이관 JSON 계약, 합성 세트 3종, 드라이런(V1~V12), 롤백, 실패 주입(F1~F7), 12.2 대응표.
 
 ### Verified (2026-11-29)
-- libpg_query(PG18 문법) 파서로 3개 파일 **252문장 + plpgsql 본문 66개** 검사 → 구문 오류 0.
+- libpg_query(PG18 문법) 파서로 3개 파일 **254문장 + plpgsql 본문 66개** 검사 → 구문 오류 0.
 - INSERT 72·UPDATE 10·DELETE 4문장의 컬럼 이름·개수를 테이블 정의와 대조 → 불일치 0.
 - `ON CONFLICT` 추론 8곳을 부분 고유 인덱스·제약 정의(조건 포함)와 대조 → 42P10 위험 0.
 - `todo`/`doing` 미사용, definer 함수 10개 `search_path` 고정, GRANT/REVOKE 대상 함수 존재 확인.

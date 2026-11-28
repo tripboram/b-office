@@ -150,7 +150,7 @@ CEO가 `b-office-staging`(`https://adqnpldmoqmzrvjcwxl.supabase.co`, Northeast A
 
 | 항목 | 방법 | 결과 |
 |---|---|---|
-| 구문 | libpg_query(PG18 문법) 파서로 3개 파일 252문장 + plpgsql 본문 66개 검사 | ✅ 오류 0 |
+| 구문 | libpg_query(PG18 문법) 파서로 3개 파일 254문장 + plpgsql 본문 66개 검사 | ✅ 오류 0 |
 | 컬럼 | INSERT 72·UPDATE 10·DELETE 4문장의 컬럼명·개수를 테이블 정의와 대조 | ✅ 불일치 0 |
 | `ON CONFLICT` 추론 | 8곳을 부분 고유 인덱스·제약 정의(조건 포함)와 대조 | ✅ 42P10 위험 0 |
 | 상태값 | `todo`/`doing` 미사용, enum 5값 | ✅ |
