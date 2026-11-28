@@ -1,0 +1,48 @@
+# `supabase/tools/` — 정적 검사기
+
+DB 서버 없이 SQL 파일의 **문법·구조·의존성**을 검사한다. 실행 의미(트리거·RLS 동작)는 이 도구로 알 수 없고,
+스테이징에서 `03_verify_security_and_concurrency.sql` 로 확인한다.
+
+## 실행
+
+```bash
+pip install pglast          # 8.x = PostgreSQL 18 문법
+python3 supabase/tools/sql_static_check.py \
+  supabase/01_schema.sql \
+  supabase/02_rpc.sql \
+  supabase/03_verify_security_and_concurrency.sql \
+  --json static-check.json
+```
+
+- 파일은 **실행 순서대로** 넘긴다. 뒤 파일이 앞 파일이 만든 테이블·함수를 쓰기 때문에, 순서를 지켜야 의존성 검사가 맞는다.
+- 종료 코드: ERROR 0건이면 0, 있으면 1.
+
+## 검사 항목
+
+| 규칙 | 내용 |
+|---|---|
+| 구문 | 문장 단위 `libpg_query` 파싱(PG18 문법) |
+| plpgsql | `CREATE FUNCTION`·`DO` 본문 파싱 + 본문 안의 SQL 문장 재파싱 |
+| `sql_special_qualified` | `pg_catalog.nullif`·`coalesce`·`cast`·`extract`·`current_timestamp` 등 **문법 요소를 스키마 한정**한 경우 |
+| `uuid_aggregate` | `min(uuid)`·`max(uuid)` — PostgreSQL 에 없는 집계 |
+| `dependency_order` | 참조 객체가 나중에 만들어지는 경우. SQL 함수 본문·인덱스·트리거·정책은 생성 시점 검사(ERROR), plpgsql 본문은 실행 시점이라 WARN |
+| `on_conflict_inference` | `ON CONFLICT` 대상 컬럼·조건이 부분 고유 인덱스 정의와 일치하는지(42P10 위험) |
+| `column_unknown` | INSERT 컬럼 목록·UPDATE SET 대상이 `CREATE TABLE` 정의에 있는지 |
+| `signature_unknown` | `GRANT`/`REVOKE`/`COMMENT` 의 함수 시그니처가 실제 정의와 맞는지 |
+| `enum_todo` | `'todo'`/`'doing'` 문자열(거부 테스트용이면 정상 — WARN) |
+
+## 한계 (정직하게)
+
+- libpg_query 의 PL/pgSQL 파서는 표현식 안의 **비-public 스키마 한정**과 **사용자 정의 enum 타입 변수**를 해석하지 못한다.
+  이때 검사기는 `private.` → `public.`, `public.task_status` → `text` 로 **치환한 사본**을 파싱한다(원문 SQL 은 바꾸지 않는다).
+  치환한 본문 수는 결과에 `plpgsql_namespace_shim` 으로 표시된다.
+- 타입 추론·함수 오버로드 해석·권한 평가는 하지 않는다(서버가 필요하다).
+- 정규식 보조 검사는 주석·문자열 리터럴을 공백으로 가린 사본에 적용한다(설명문 속 예시를 위반으로 오인하지 않게).
+
+## 음성 시험(검사기가 실제로 잡는지)
+
+| 주입 | 결과 |
+|---|---|
+| `private.log_event` 를 `activity_logs` 앞으로 이동 | `dependency_order: public.activity_logs(…)` ERROR |
+| `insert into public.settings (…, no_such_col)` | `column_unknown: INSERT settings: 없는 컬럼 'no_such_col'` ERROR |
+| `nullif` → `pg_catalog.nullif` | `sql_special_qualified` ERROR |

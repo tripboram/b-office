@@ -10,17 +10,24 @@
 -- 모든 함수가 지키는 공통 골격(6.5 "모든 쓰기 RPC 공통 체크리스트")
 --   1) 첫 줄 호출자 검증 : private.assert_human_owner()  또는  private.assert_pickle_caller()
 --   2) set search_path = '' + 모든 객체 스키마 명시(public./private./auth./pg_catalog.)
+--      (NULLIF·COALESCE·CAST 같은 SQL 특수 구문은 스키마 한정하지 않는다 — TASK 01)
 --   3) owner_id 는 요청 본문에서 받지 않는다(auth.uid() 또는 private.owner_id() 로 고정)
 --   4) 입력 검증(필드 화이트리스트·길이·enum·날짜)
 --   5) select ... for update + version 비교(낙관적 잠금) — version 증가는 task_guard 트리거만
 --   6) 같은 트랜잭션에서 activity_logs 기록(actor·token_id 는 서버가 결정, 본문 값 신뢰 금지)
---   7) revoke all from public, anon, authenticated  후  필요한 역할에만 grant execute
+--   7) revoke all from public, anon, authenticated, service_role 후 필요한 역할에만 grant execute
 --
--- 사람용(authenticated) : create_task · update_task · delete_task · upsert_setting
---                         create_approval · decide_approval · import_local_backup
--- 벨라용(service_role)  : claim_approval · complete_approval · reconcile_stale_executions
---   ※ 사람용을 service_role 로 호출하면 assert_human_owner() 가 42501 human_session_required 로 거부한다.
---   ※ 벨라용을 사람 세션으로 호출하면 assert_pickle_caller() 가 42501 service_role_required 로 거부한다.
+-- 사람용(authenticated) 8개
+--   create_task · update_task · delete_task · restore_task · upsert_setting
+--   create_approval · decide_approval · import_local_backup
+--   ※ 벨라용을 사람 세션으로 호출하면 assert_human_owner()/assert_pickle_caller() 가 42501 로 거부한다.
+--
+-- 기계(벨라)용 3개 — ★ V1.2 에서는 **비활성**
+--   claim_approval · complete_approval · reconcile_stale_executions
+--   V1.2 는 "외부 실행 권한"을 열지 않는다(지시: V1.4 외부 실행 권한 활성화 금지).
+--   → 함수 정의(검수·V1.4 준비)만 남기고 **모든 역할의 EXECUTE 를 회수**한다(service_role 포함).
+--   → V1.4 에서 Edge Function 검수 후 `grant execute ... to service_role` 한 줄로 연다.
+--   → 03_verify 는 "어느 역할도 실행할 수 없음"을 검사하고, 로직은 소유자(postgres) 권한으로 검증한다.
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -36,6 +43,8 @@ begin
            'private.assert_human_owner()',
            'private.assert_pickle_caller()',
            'private.owner_id()',
+           'private.patch_text(jsonb,text,text)',
+           'private.patch_date(jsonb,text,date)',
            'private.log_event(uuid,text,text,text,text,jsonb,jsonb,text,text,text,text)',
            'public.task_guard()'
          ]) as t(n)
@@ -48,7 +57,65 @@ begin
   if pg_catalog.to_regtype('public.task_status') is null then
     raise exception 'missing_type: public.task_status — 01_schema.sql 을 먼저 실행하세요.' using errcode = 'P0001';
   end if;
+
+  if pg_catalog.to_regclass('private.migration_batches') is null then
+    raise exception 'missing_table: private.migration_batches — 01_schema.sql 을 먼저 실행하세요.' using errcode = 'P0001';
+  end if;
 end $$;
+
+-- -----------------------------------------------------------------------------
+-- 0-2) 설정 1건을 이관 규칙에 맞게 쓰는 내부 도우미 (TASK 02)
+--      · 대표가 직접 쓴 설정(user_edited = true)은 절대 덮어쓰지 않는다
+--      · 값이 같으면 UPDATE 하지 않는다(불필요한 version 증가 금지)
+--      · 이관이 쓴 값은 user_edited = false 로 되돌려 둔다("사용자 편집"이 아니다)
+--      반환: inserted / updated / unchanged / protected
+-- -----------------------------------------------------------------------------
+create or replace function private.import_setting(
+  p_owner uuid,
+  p_key   text,
+  p_value jsonb
+) returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_row public.settings;
+begin
+  select * into v_row
+    from public.settings s
+   where s.owner_id = p_owner
+     and s.key = p_key
+   for update;
+
+  if v_row.id is null then
+    insert into public.settings (owner_id, key, value, user_edited, user_modified_at)
+    values (p_owner, p_key, p_value, false, null);
+    return 'inserted';
+  end if;
+
+  if v_row.user_edited then
+    return 'protected';
+  end if;
+
+  if v_row.value = p_value then
+    return 'unchanged';
+  end if;
+
+  update public.settings s
+     set value            = p_value,
+         user_edited      = false,
+         user_modified_at = null
+   where s.id = v_row.id;
+
+  return 'updated';
+end;
+$$;
+
+comment on function private.import_setting(uuid, text, jsonb) is
+  '이관 배치용 설정 쓰기. 대표가 쓴 설정(user_edited)은 보호하고, 값이 같으면 version 을 올리지 않는다.';
+
+revoke all on function private.import_setting(uuid, text, jsonb) from public, anon, authenticated, service_role;
 
 -- =============================================================================
 -- 1. 사람(대표)용 RPC — authenticated 전용
@@ -120,7 +187,7 @@ $$;
 comment on function public.create_task(text,text,text,date,text) is
   '업무 생성(사람). 같은 idempotency_key 재요청은 같은 행을 돌려주고 로그를 중복 생성하지 않는다.';
 
-revoke all on function public.create_task(text, text, text, date, text) from public, anon, authenticated;
+revoke all on function public.create_task(text, text, text, date, text) from public, anon, authenticated, service_role;
 grant execute on function public.create_task(text, text, text, date, text) to authenticated;
 
 -- -----------------------------------------------------------------------------
@@ -128,6 +195,7 @@ grant execute on function public.create_task(text, text, text, date, text) to au
 --      · patch: 키 없음 = 변경 없음, 값 null = NULL 로 변경
 --      · 낙관적 잠금: p_expected_version 불일치 시 40001
 --      · status 전이·완료 시각·version 증가는 task_guard 트리거가 처리
+--      · ★ user_edited = true 로 표시한다 — 이후 이관 배치가 이 행을 덮어쓰지 않는다(TASK 02)
 -- -----------------------------------------------------------------------------
 create or replace function public.update_task(
   p_id               uuid,
@@ -209,6 +277,7 @@ begin
   end if;
 
   -- 4) 갱신 — version·completed_at·done_changed_at 은 트리거가 관리한다(RPC 는 건드리지 않는다)
+  --    user_edited 는 "대표가 직접 고쳤다"는 표시다(이관 보호의 유일한 근거).
   update public.tasks t set
     title    = private.patch_text(p_patch, 'title',    t.title),
     detail   = private.patch_text(p_patch, 'detail',   t.detail),
@@ -222,7 +291,9 @@ begin
     due_date = private.patch_date(p_patch, 'due_date', t.due_date),
     metadata = case when p_patch ? 'metadata'
                     then coalesce(p_patch -> 'metadata', '{}'::jsonb)
-                    else t.metadata end
+                    else t.metadata end,
+    user_edited      = true,
+    user_modified_at = pg_catalog.now()
    where t.id = p_id
      and t.owner_id = (select auth.uid())
      and t.version = p_expected_version
@@ -254,13 +325,14 @@ end;
 $$;
 
 comment on function public.update_task(uuid,integer,jsonb) is
-  '업무 수정 단일 표준 RPC. patch 의 키 생략과 명시적 null 을 구분하고, version 불일치는 40001(충돌)로 끝난다.';
+  '업무 수정 단일 표준 RPC. patch 의 키 생략과 명시적 null 을 구분하고, version 불일치는 40001(충돌)로 끝난다. 수정하면 user_edited=true(이관 보호).';
 
-revoke all on function public.update_task(uuid, integer, jsonb) from public, anon, authenticated;
+revoke all on function public.update_task(uuid, integer, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.update_task(uuid, integer, jsonb) to authenticated;
 
 -- -----------------------------------------------------------------------------
 -- 1-3) delete_task — 소프트 삭제(복구 여지 유지). 물리 삭제는 대표 승인 후 운영자가 SQL 로 한다.
+--      ★ user_edited = true — 이관 배치가 삭제된 행을 되살리지 않게 하는 근거(TASK 02)
 -- -----------------------------------------------------------------------------
 create or replace function public.delete_task(
   p_id               uuid,
@@ -299,7 +371,9 @@ begin
   end if;
 
   update public.tasks t
-     set deleted_at = pg_catalog.now()
+     set deleted_at       = pg_catalog.now(),
+         user_edited      = true,
+         user_modified_at = pg_catalog.now()
    where t.id = p_id
      and t.owner_id = (select auth.uid())
      and t.version = p_expected_version
@@ -322,13 +396,85 @@ end;
 $$;
 
 comment on function public.delete_task(uuid,integer) is
-  '업무 소프트 삭제(사람만). deleted_at 만 세우고 행은 남긴다(복구·이관 재실행 대비).';
+  '업무 소프트 삭제(사람만). deleted_at 만 세우고 행은 남긴다. 삭제 후 이관 배치는 이 행을 되살리지 않는다.';
 
-revoke all on function public.delete_task(uuid, integer) from public, anon, authenticated;
+revoke all on function public.delete_task(uuid, integer) from public, anon, authenticated, service_role;
 grant execute on function public.delete_task(uuid, integer) to authenticated;
 
 -- -----------------------------------------------------------------------------
--- 1-4) upsert_setting — 설정 1건 쓰기(사람만). 시크릿 저장 금지.
+-- 1-4) restore_task — 삭제된 업무를 대표가 **명시적으로** 되살린다 (TASK 02)
+--      이관 배치는 삭제된 행을 복원하지 않는다. 복원은 이 RPC(사람 세션)로만 한다.
+-- -----------------------------------------------------------------------------
+create or replace function public.restore_task(
+  p_id               uuid,
+  p_expected_version integer
+) returns public.tasks
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_old public.tasks;
+  v_new public.tasks;
+begin
+  perform private.assert_human_owner();
+
+  if p_id is null then
+    raise exception 'invalid_id' using errcode = '22023';
+  end if;
+  if p_expected_version is null or p_expected_version < 1 then
+    raise exception 'version_required' using errcode = '22023';
+  end if;
+
+  select * into v_old
+    from public.tasks t
+   where t.id = p_id
+     and t.owner_id = (select auth.uid())
+     and t.deleted_at is not null
+   for update;
+
+  if not found then
+    raise exception 'not_found: 삭제된 업무가 아닙니다' using errcode = 'P0002';
+  end if;
+
+  if v_old.version <> p_expected_version then
+    raise exception 'version_conflict: expected %, current %', p_expected_version, v_old.version
+      using errcode = '40001';
+  end if;
+
+  update public.tasks t
+     set deleted_at       = null,
+         user_edited      = true,
+         user_modified_at = pg_catalog.now()
+   where t.id = p_id
+     and t.owner_id = (select auth.uid())
+     and t.version = p_expected_version
+  returning * into v_new;
+
+  if v_new.id is null then
+    raise exception 'version_conflict' using errcode = '40001';
+  end if;
+
+  perform private.log_event(
+    (select auth.uid()), 'ceo', 'task.restore', 'task', v_new.id::text,
+    pg_catalog.jsonb_build_object('deleted_at', v_old.deleted_at),
+    pg_catalog.jsonb_build_object('deleted_at', v_new.deleted_at),
+    null, pg_catalog.gen_random_uuid()::text, 'web', null
+  );
+
+  return v_new;
+end;
+$$;
+
+comment on function public.restore_task(uuid,integer) is
+  '삭제(소프트)된 업무 복원(사람만, 명시적 승인). 이관 배치는 이 일을 대신하지 않는다.';
+
+revoke all on function public.restore_task(uuid, integer) from public, anon, authenticated, service_role;
+grant execute on function public.restore_task(uuid, integer) to authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 1-5) upsert_setting — 설정 1건 쓰기(사람만). 시크릿 저장 금지.
+--      ★ user_edited = true — 이후 이관 배치가 이 설정을 덮어쓰지 않는다(TASK 02)
 -- -----------------------------------------------------------------------------
 create or replace function public.upsert_setting(
   p_key              text,
@@ -369,12 +515,14 @@ begin
         using errcode = '40001';
     end if;
 
-    if v_old.value = p_value then
+    if v_old.value = p_value and v_old.user_edited then
       return v_old;  -- 값이 같으면 version 을 올리지 않는다(불필요한 충돌 방지)
     end if;
 
     update public.settings s
-       set value = p_value
+       set value            = p_value,
+           user_edited      = true,
+           user_modified_at = pg_catalog.now()
      where s.id = v_old.id
     returning * into v_new;
 
@@ -388,8 +536,8 @@ begin
     return v_new;
   end if;
 
-  insert into public.settings (owner_id, key, value)
-  values (v_owner, p_key, p_value)
+  insert into public.settings (owner_id, key, value, user_edited, user_modified_at)
+  values (v_owner, p_key, p_value, true, pg_catalog.now())
   returning * into v_new;
 
   perform private.log_event(
@@ -403,13 +551,13 @@ end;
 $$;
 
 comment on function public.upsert_setting(text,jsonb,integer) is
-  '설정 1건 upsert(사람만). 값이 같으면 version 을 올리지 않는다. 시크릿(키·토큰)은 저장 금지.';
+  '설정 1건 upsert(사람만). 값이 같고 이미 user_edited 면 아무것도 쓰지 않고, 쓰면 user_edited=true(이관 보호). 시크릿은 저장 금지.';
 
-revoke all on function public.upsert_setting(text, jsonb, integer) from public, anon, authenticated;
+revoke all on function public.upsert_setting(text, jsonb, integer) from public, anon, authenticated, service_role;
 grant execute on function public.upsert_setting(text, jsonb, integer) to authenticated;
 
 -- -----------------------------------------------------------------------------
--- 1-5) create_approval — 결재 요청 생성(사람). 벨라 쪽 요청 생성은 V1.4 Edge Function 범위.
+-- 1-6) create_approval — 업무 결재 요청 생성(사람). 벨라 쪽 요청 생성은 V1.4 Edge Function 범위.
 -- -----------------------------------------------------------------------------
 create or replace function public.create_approval(
   p_title           text,
@@ -493,15 +641,15 @@ end;
 $$;
 
 comment on function public.create_approval(text,text,jsonb,text,uuid,uuid,timestamptz,text) is
-  '결재 요청 생성(사람). 승인은 decide_approval, 실행 선점은 벨라(claim_approval)만 한다.';
+  '결재 요청 생성(사람). 승인은 decide_approval 만. 실행 선점·기록 RPC 는 V1.4 까지 비활성.';
 
 revoke all on function public.create_approval(text, text, jsonb, text, uuid, uuid, timestamptz, text)
-  from public, anon, authenticated;
+  from public, anon, authenticated, service_role;
 grant execute on function public.create_approval(text, text, jsonb, text, uuid, uuid, timestamptz, text)
   to authenticated;
 
 -- -----------------------------------------------------------------------------
--- 1-6) decide_approval — 승인·반려 (대표 세션 전용. 벨라는 승인할 수 없다)
+-- 1-7) decide_approval — 승인·반려 (대표 세션 전용. 벨라는 승인할 수 없다)
 -- -----------------------------------------------------------------------------
 create or replace function public.decide_approval(
   p_approval_id uuid,
@@ -572,14 +720,28 @@ $$;
 comment on function public.decide_approval(uuid,text,text) is
   '결재 승인·반려(대표 세션 전용). pending→approved/rejected, failed→approved(재승인)만 허용한다.';
 
-revoke all on function public.decide_approval(uuid, text, text) from public, anon, authenticated;
+revoke all on function public.decide_approval(uuid, text, text) from public, anon, authenticated, service_role;
 grant execute on function public.decide_approval(uuid, text, text) to authenticated;
 
 -- -----------------------------------------------------------------------------
--- 1-7) import_local_backup — localStorage 백업 이관 (11.4 / 멱등 upsert)
---      · 배치 1회 = 함수 1회 = 트랜잭션 1개(중간 실패 시 부분 반영 없음)
---      · 같은 batch_id 재실행 → 같은 행수(새 행 0), 사용자 편집 행(source<>'migration')은 덮어쓰지 않음
---      · 소프트 삭제된 같은 legacy_id 는 새 행을 만들지 않고 복원한다
+-- 1-8) import_local_backup — localStorage 백업 이관 (11.4 / TASK 02 재설계)
+--
+--   바뀐 점(이전 초안 → 이번)
+--     ① batch_id + payload_hash 장부(private.migration_batches)
+--        같은 batch_id 로 **다른 내용**이 오면 아무것도 쓰지 않고 거부한다(batch_payload_mismatch).
+--        같은 내용이 다시 오면 아무것도 쓰지 않고 이전 결과를 돌려준다(replayed=true).
+--     ② 사용자 편집 보호를 source 가 아니라 **user_edited** 로 판단한다.
+--        (앱에서 직접 만든 항목은 source='web' 이지만, 이관된 항목을 앱에서 고치면 source 는 'migration' 그대로다.
+--         source 만 보면 그 수정을 덮어쓴다.)
+--     ③ 삭제된 항목(deleted_at is not null)은 **되살리지 않는다.** 복원은 대표가 restore_task 로만 한다.
+--     ④ 내용이 같은 항목은 UPDATE 하지 않는다(version·updated_at 이 헛되이 오르지 않게).
+--     ⑤ part_id 변경은 조용히 무시하지 않는다. 이관이 만든 그대로인 행이면 반영하고 건수를 보고한다.
+--     ⑥ 설정(모션·링크·메모)도 user_edited 로 보호하고, 값이 같으면 쓰지 않는다.
+--
+--   반환 요약(jsonb)의 카운터
+--     tasks_in / inserted / updated / unchanged / protected / skipped_deleted / part_changed / conflict
+--     settings_written / settings_protected / settings_unchanged
+--     replayed / payload_hash / batch_id
 -- -----------------------------------------------------------------------------
 create or replace function public.import_local_backup(
   p_batch_id text,
@@ -590,29 +752,49 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_parts     constant text[] := array['CHIEF', 'BUSINESS', 'BRAND', 'MEDIA', 'FINANCE', 'LIFE', 'LAB'];
-  v_owner     uuid;
-  v_item      jsonb;
-  v_key       text;
-  v_part      text;
-  v_legacy    text;
-  v_part_id   text;
-  v_title     text;
-  v_status    public.task_status;
-  v_due       date;
-  v_meta      jsonb;
-  v_task_id   uuid;
-  v_existed   integer;
-  v_tasks_in  integer := 0;
-  v_inserted  integer := 0;
-  v_updated   integer := 0;
-  v_protected integer := 0;
-  v_settings  integer := 0;
-  v_summary   jsonb;
+  v_parts      constant text[] := array['CHIEF', 'BUSINESS', 'BRAND', 'MEDIA', 'FINANCE', 'LIFE', 'LAB'];
+  v_owner      uuid;
+  v_item       jsonb;
+  v_key        text;
+  v_part       text;
+  v_legacy     text;
+  v_part_id    text;
+  v_title      text;
+  v_detail     text;
+  v_status     public.task_status;
+  v_due        date;
+  v_meta       jsonb;
+  v_hash       text;
+  v_task_id    uuid;
+  v_set_status text;
+  v_ex_id      uuid;
+  v_ex_source  text;
+  v_ex_deleted timestamptz;
+  v_ex_edited  boolean;
+  v_ex_part    text;
+  v_ex_title   text;
+  v_ex_detail  text;
+  v_ex_status  public.task_status;
+  v_ex_due     date;
+  v_ex_meta    jsonb;
+  v_batch      private.migration_batches;
+  v_tasks_in   integer := 0;
+  v_inserted   integer := 0;
+  v_updated    integer := 0;
+  v_unchanged  integer := 0;
+  v_protected  integer := 0;
+  v_deleted    integer := 0;
+  v_part_chg   integer := 0;
+  v_conflict   integer := 0;
+  v_set_wr     integer := 0;
+  v_set_prot   integer := 0;
+  v_set_same   integer := 0;
+  v_summary    jsonb;
 begin
   perform private.assert_human_owner();
   v_owner := (select auth.uid());
 
+  -- (0) 입력 검증
   if p_batch_id is null or pg_catalog.char_length(p_batch_id) not between 1 and 80 then
     raise exception 'invalid_batch_id' using errcode = '22023';
   end if;
@@ -623,63 +805,118 @@ begin
     raise exception 'invalid_payload: tasks 는 array' using errcode = '22023';
   end if;
 
-  -- (1) 설정: 모션
+  -- (1) 배치 장부 — 같은 batch_id 는 같은 내용이어야 한다
+  v_hash := pg_catalog.md5(p_payload::text);
+
+  select * into v_batch
+    from private.migration_batches b
+   where b.owner_id = v_owner
+     and b.batch_id = p_batch_id
+   for update;
+
+  if found then
+    if v_batch.payload_hash <> v_hash then
+      raise exception 'batch_payload_mismatch: batch_id=% 는 이미 다른 내용(hash=%)으로 적용되었습니다. 새 batch_id 를 쓰세요.',
+        p_batch_id, v_batch.payload_hash
+        using errcode = 'P0001';
+    end if;
+
+    update private.migration_batches b
+       set replay_count = b.replay_count + 1,
+           last_seen_at = pg_catalog.now()
+     where b.owner_id = v_owner and b.batch_id = p_batch_id;
+
+    perform private.log_event(
+      v_owner, 'ceo', 'migration.replay', 'task', p_batch_id,
+      null,
+      pg_catalog.jsonb_build_object('batch_id', p_batch_id, 'payload_hash', v_hash),
+      p_batch_id || ':replay', pg_catalog.gen_random_uuid()::text, 'web', null
+    );
+
+    return pg_catalog.jsonb_build_object(
+      'batch_id',          p_batch_id,
+      'replayed',          true,
+      'payload_hash',      v_hash,
+      'tasks_in',          v_batch.tasks_in,
+      'inserted',          0,
+      'updated',           0,
+      'unchanged',         0,
+      'protected',         0,
+      'skipped_deleted',   0,
+      'part_changed',      0,
+      'conflict',          0,
+      'settings_written',  0,
+      'settings_protected', 0,
+      'settings_unchanged', 0,
+      'first_run', pg_catalog.jsonb_build_object(
+        'inserted',        v_batch.inserted,
+        'updated',         v_batch.updated,
+        'protected',       v_batch.protected,
+        'skipped_deleted', v_batch.skipped
+      ),
+      'schema_version',    v_batch.schema_version
+    );
+  end if;
+
+  -- (2) 설정: 모션
   if p_payload ? 'motion' then
     if pg_catalog.jsonb_typeof(p_payload -> 'motion') <> 'boolean' then
       raise exception 'invalid_payload: motion 은 boolean' using errcode = '22023';
     end if;
-    insert into public.settings as s (owner_id, key, value)
-    values (v_owner, 'ui.motion',
-            pg_catalog.jsonb_build_object('enabled', (p_payload -> 'motion')::boolean))
-    on conflict (owner_id, key) do update
-      set value = excluded.value
-      where s.value is distinct from excluded.value;
-    v_settings := v_settings + 1;
+    v_set_status := private.import_setting(
+      v_owner, 'ui.motion',
+      pg_catalog.jsonb_build_object('enabled', (p_payload -> 'motion')::boolean));
+    if v_set_status = 'protected' then v_set_prot := v_set_prot + 1;
+    elsif v_set_status = 'unchanged' then v_set_same := v_set_same + 1;
+    else v_set_wr := v_set_wr + 1;
+    end if;
   end if;
 
-  -- (2) 설정: 작업실 링크 2개(빈 문자열도 보존)
+  -- (3) 설정: 작업실 링크 2개(빈 문자열도 보존)
   if p_payload ? 'links' then
     if pg_catalog.jsonb_typeof(p_payload -> 'links') <> 'object' then
       raise exception 'invalid_payload: links 는 object' using errcode = '22023';
     end if;
     foreach v_key in array array['chatgpt', 'hixfield'] loop
       if p_payload -> 'links' ? v_key then
-        insert into public.settings as s (owner_id, key, value)
-        values (v_owner, 'links.' || v_key,
-                pg_catalog.jsonb_build_object('url', coalesce(p_payload -> 'links' ->> v_key, '')))
-        on conflict (owner_id, key) do update
-          set value = excluded.value
-          where s.value is distinct from excluded.value;
-        v_settings := v_settings + 1;
+        v_set_status := private.import_setting(
+          v_owner, 'links.' || v_key,
+          pg_catalog.jsonb_build_object('url', coalesce(p_payload -> 'links' ->> v_key, '')));
+        if v_set_status = 'protected' then v_set_prot := v_set_prot + 1;
+        elsif v_set_status = 'unchanged' then v_set_same := v_set_same + 1;
+        else v_set_wr := v_set_wr + 1;
+        end if;
       end if;
     end loop;
   end if;
 
-  -- (3) 설정: 파트별 메모 7개(빈 문자열도 행을 만든다 — "메모 없음"과 "아직 안 열었음" 구분)
+  -- (4) 설정: 파트별 메모 7개(빈 문자열도 행을 만든다 — "메모 없음"과 "아직 안 열었음" 구분)
   if p_payload ? 'memos' then
     if pg_catalog.jsonb_typeof(p_payload -> 'memos') <> 'object' then
       raise exception 'invalid_payload: memos 는 object' using errcode = '22023';
     end if;
     foreach v_part in array v_parts loop
       if p_payload -> 'memos' ? v_part then
-        insert into public.settings as s (owner_id, key, value)
-        values (v_owner, 'memo.' || v_part,
-                pg_catalog.jsonb_build_object('text', coalesce(p_payload -> 'memos' ->> v_part, '')))
-        on conflict (owner_id, key) do update
-          set value = excluded.value
-          where s.value is distinct from excluded.value;
-        v_settings := v_settings + 1;
+        v_set_status := private.import_setting(
+          v_owner, 'memo.' || v_part,
+          pg_catalog.jsonb_build_object('text', coalesce(p_payload -> 'memos' ->> v_part, '')));
+        if v_set_status = 'protected' then v_set_prot := v_set_prot + 1;
+        elsif v_set_status = 'unchanged' then v_set_same := v_set_same + 1;
+        else v_set_wr := v_set_wr + 1;
+        end if;
       end if;
     end loop;
   end if;
 
-  -- (4) 업무: legacy_id 기준 멱등 upsert
+  -- (5) 업무: legacy_id 기준 멱등 upsert (사용자 편집·삭제 보호)
   if p_payload ? 'tasks' then
     for v_item in
       select e.value
         from pg_catalog.jsonb_array_elements(p_payload -> 'tasks') as e(value)
     loop
       v_tasks_in := v_tasks_in + 1;
+      v_task_id  := null;
+      v_ex_id    := null;
 
       v_legacy := pg_catalog.btrim(coalesce(v_item ->> 'legacy_id', ''));
       if v_legacy = '' or pg_catalog.char_length(v_legacy) > 120 then
@@ -698,13 +935,13 @@ begin
       end if;
 
       begin
-        v_status := coalesce(pg_catalog.nullif(v_item ->> 'status', ''), 'open')::public.task_status;
+        v_status := coalesce(nullif(v_item ->> 'status', ''), 'open')::public.task_status;
       exception when others then
         raise exception 'invalid_task[%]: status=%', v_tasks_in, coalesce(v_item ->> 'status', 'NULL')
           using errcode = '22023';
       end;
 
-      if v_item ? 'due_date' and pg_catalog.nullif(v_item ->> 'due_date', '') is not null then
+      if v_item ? 'due_date' and nullif(v_item ->> 'due_date', '') is not null then
         begin
           v_due := (v_item ->> 'due_date')::date;
         exception when others then
@@ -714,6 +951,8 @@ begin
       else
         v_due := null;
       end if;
+
+      v_detail := nullif(v_item ->> 'detail', '');
 
       v_meta := coalesce(v_item -> 'metadata', '{}'::jsonb);
       if pg_catalog.jsonb_typeof(v_meta) <> 'object' then
@@ -729,50 +968,101 @@ begin
                   'source_schema_version', p_payload -> 'schema_version'
                 ));
 
-      select pg_catalog.count(*) into v_existed
+      -- 기존 행 확인(행 잠금). deleted_at 조건을 붙이지 않는다 — 삭제된 행도 "존재"로 보고 건너뛴다.
+      select t.id, t.source, t.deleted_at, t.user_edited, t.part_id, t.title, t.detail,
+             t.status, t.due_date, t.metadata
+        into v_ex_id, v_ex_source, v_ex_deleted, v_ex_edited, v_ex_part, v_ex_title,
+             v_ex_detail, v_ex_status, v_ex_due, v_ex_meta
         from public.tasks t
        where t.owner_id = v_owner
-         and t.legacy_id = v_legacy;
+         and t.legacy_id = v_legacy
+       for update;
 
-      v_task_id := null;
+      if v_ex_id is null then
+        -- (5-a) 새 항목
+        begin
+          insert into public.tasks (
+            owner_id, legacy_id, part_id, title, detail, status, due_date, source, metadata
+          ) values (
+            v_owner, v_legacy, v_part_id, v_title, v_detail, v_status, v_due, 'migration', v_meta
+          )
+          returning id into v_task_id;
 
-      insert into public.tasks as t (
-        owner_id, legacy_id, part_id, title, detail, status, due_date, source, metadata
-      ) values (
-        v_owner, v_legacy, v_part_id, v_title,
-        pg_catalog.nullif(v_item ->> 'detail', ''),
-        v_status, v_due, 'migration', v_meta
-      )
-      on conflict (owner_id, legacy_id) where legacy_id is not null
-      do update set
-        title      = excluded.title,
-        detail     = excluded.detail,
-        status     = excluded.status,
-        due_date   = excluded.due_date,
-        metadata   = t.metadata || excluded.metadata,
-        deleted_at = null
-      where t.deleted_at is not null or t.source = 'migration'
-      returning t.id into v_task_id;
+          v_inserted := v_inserted + 1;
+        exception when unique_violation then
+          -- 동시에 다른 세션이 같은 legacy_id 를 먼저 만들었다: 이번 배치는 손대지 않는다.
+          v_conflict := v_conflict + 1;
+        end;
 
-      if v_task_id is null then
-        -- 사용자가 앱에서 직접 만든 행(source <> 'migration')은 배치가 덮어쓰지 않는다.
+      elsif v_ex_deleted is not null then
+        -- (5-b) 대표가 지운 항목: 배치가 되살리지 않는다. 복원은 restore_task(사람)로만.
+        v_deleted := v_deleted + 1;
+
+      elsif v_ex_edited or v_ex_source <> 'migration' then
+        -- (5-c) 대표가 앱에서 만들거나 고친 항목: 덮어쓰지 않는다.
         v_protected := v_protected + 1;
-      elsif v_existed > 0 then
-        v_updated := v_updated + 1;
+
+      elsif v_ex_part = v_part_id
+            and v_ex_title = v_title
+            and v_ex_detail is not distinct from v_detail
+            and v_ex_status = v_status
+            and v_ex_due is not distinct from v_due
+            and (v_ex_meta || v_meta) = v_ex_meta then
+        -- (5-d) 들어온 내용이 지금 행과 같다: UPDATE 하지 않는다(version·updated_at 증가 금지).
+        v_unchanged := v_unchanged + 1;
+
       else
-        v_inserted := v_inserted + 1;
+        -- (5-e) 이관이 만든 그대로의 행: 반영한다. 그 사이 대표가 고쳤으면(user_edited) 다시 보호.
+        update public.tasks t
+           set part_id  = v_part_id,
+               title    = v_title,
+               detail   = v_detail,
+               status   = v_status,
+               due_date = v_due,
+               metadata = t.metadata || v_meta
+         where t.id = v_ex_id
+           and t.user_edited = false
+         returning t.id into v_task_id;
+
+        if v_task_id is null then
+          v_protected := v_protected + 1;
+        else
+          v_updated := v_updated + 1;
+          if v_ex_part <> v_part_id then
+            v_part_chg := v_part_chg + 1;
+          end if;
+        end if;
       end if;
     end loop;
   end if;
 
+  -- (6) 배치 장부 기록
+  insert into private.migration_batches (
+    owner_id, batch_id, payload_hash, schema_version,
+    tasks_in, inserted, updated, protected, skipped
+  ) values (
+    v_owner, p_batch_id, v_hash, p_payload ->> 'schema_version',
+    v_tasks_in, v_inserted, v_updated, v_protected, v_deleted
+  )
+  on conflict (owner_id, batch_id) do update
+    set last_seen_at = pg_catalog.now();
+
   v_summary := pg_catalog.jsonb_build_object(
-    'batch_id',         p_batch_id,
-    'tasks_in',         v_tasks_in,
-    'inserted',         v_inserted,
-    'updated',          v_updated,
-    'protected',        v_protected,
-    'settings_written', v_settings,
-    'schema_version',   p_payload -> 'schema_version'
+    'batch_id',           p_batch_id,
+    'replayed',           false,
+    'payload_hash',       v_hash,
+    'tasks_in',           v_tasks_in,
+    'inserted',           v_inserted,
+    'updated',            v_updated,
+    'unchanged',          v_unchanged,
+    'protected',          v_protected,
+    'skipped_deleted',    v_deleted,
+    'part_changed',       v_part_chg,
+    'conflict',           v_conflict,
+    'settings_written',   v_set_wr,
+    'settings_protected', v_set_prot,
+    'settings_unchanged', v_set_same,
+    'schema_version',     p_payload -> 'schema_version'
   );
 
   perform private.log_event(
@@ -786,13 +1076,14 @@ end;
 $$;
 
 comment on function public.import_local_backup(text,jsonb) is
-  'localStorage 백업 1배치 이관(사람). legacy_id 멱등 upsert + source=migration 가드. 부분 반영 없음(함수 1회 = 트랜잭션 1개).';
+  'localStorage 백업 1배치 이관(사람). batch_id+payload_hash 장부, user_edited/삭제 보호, no-op UPDATE 생략. 부분 반영 없음(함수 1회 = 트랜잭션 1개).';
 
-revoke all on function public.import_local_backup(text, jsonb) from public, anon, authenticated;
+revoke all on function public.import_local_backup(text, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.import_local_backup(text, jsonb) to authenticated;
 
 -- =============================================================================
--- 2. 벨라(기계)용 RPC — service_role 전용 (Edge Function 내부에서만 호출)
+-- 2. 벨라(기계)용 RPC — ★ V1.2 비활성 (V1.4 에서 연다)
+--    정의는 남긴다(검수·V1.4 준비). EXECUTE 는 **어느 역할에도 주지 않는다**.
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -874,10 +1165,9 @@ end;
 $$;
 
 comment on function public.claim_approval(uuid,text,text) is
-  '결재 선점(벨라 전용). claimed / already_claimed / already_completed / not_claimable 를 구분해 반환한다. claimed 일 때만 외부 실행.';
+  '결재 선점(벨라 전용, V1.2 비활성 — EXECUTE 권한 없음). claimed / already_claimed / already_completed / not_claimable 를 구분한다.';
 
-revoke all on function public.claim_approval(uuid, text, text) from public, anon, authenticated;
-grant execute on function public.claim_approval(uuid, text, text) to service_role;
+revoke all on function public.claim_approval(uuid, text, text) from public, anon, authenticated, service_role;
 
 -- -----------------------------------------------------------------------------
 -- 2-2) complete_approval — 실행 결과 기록(실행하는 함수가 아니다)
@@ -955,11 +1245,10 @@ end;
 $$;
 
 comment on function public.complete_approval(uuid,text,boolean,jsonb,text) is
-  '실행 결과 기록(벨라 전용). 실행 함수가 아니며, 같은 execution_key 재시도는 기록 1건만 남긴다.';
+  '실행 결과 기록(벨라 전용, V1.2 비활성 — EXECUTE 권한 없음). 실행 함수가 아니며 같은 키 재시도는 기록 1건만 남긴다.';
 
 revoke all on function public.complete_approval(uuid, text, boolean, jsonb, text)
-  from public, anon, authenticated;
-grant execute on function public.complete_approval(uuid, text, boolean, jsonb, text) to service_role;
+  from public, anon, authenticated, service_role;
 
 -- -----------------------------------------------------------------------------
 -- 2-3) reconcile_stale_executions — 15분 넘게 executing 에 머문 결재를 reconciling 으로 옮긴다
@@ -1013,60 +1302,66 @@ end;
 $$;
 
 comment on function public.reconcile_stale_executions(integer) is
-  '정합성 점검(벨라/스케줄러). executing 15분 초과 → reconciling. 재실행 근거가 아니다(외부 조회가 먼저).';
+  '정합성 점검(벨라/스케줄러, V1.2 비활성 — EXECUTE 권한 없음). executing 15분 초과 → reconciling. 재실행 근거가 아니다.';
 
-revoke all on function public.reconcile_stale_executions(integer) from public, anon, authenticated;
-grant execute on function public.reconcile_stale_executions(integer) to service_role;
+revoke all on function public.reconcile_stale_executions(integer) from public, anon, authenticated, service_role;
 
 -- =============================================================================
--- 3. 적용 결과 자기점검 — 정의 표준·권한이 기대와 다르면 즉시 실패한다
+-- 3. 적용 결과 자기점검 (TASK 05) — 정의 표준·권한이 기대와 다르면 즉시 실패한다
+--    · B. Office 함수만 이름으로 지정한다(Supabase 내장 함수와 섞이지 않게).
+--    · 함수별·역할별로 확인한다(개수만 세지 않는다).
 -- =============================================================================
 do $$
 declare
-  v_bad       text;
-  v_people    text[] := array[
+  v_people  text[] := array[
     'public.create_task(text,text,text,date,text)',
     'public.update_task(uuid,integer,jsonb)',
     'public.delete_task(uuid,integer)',
+    'public.restore_task(uuid,integer)',
     'public.upsert_setting(text,jsonb,integer)',
     'public.create_approval(text,text,jsonb,text,uuid,uuid,timestamptz,text)',
     'public.decide_approval(uuid,text,text)',
     'public.import_local_backup(text,jsonb)'
   ];
-  v_machine   text[] := array[
+  v_machine text[] := array[
     'public.claim_approval(uuid,text,text)',
     'public.complete_approval(uuid,text,boolean,jsonb,text)',
     'public.reconcile_stale_executions(integer)'
   ];
-  v_sig       text;
-  v_soft      text;
+  v_sig     text;
+  v_bad     text;
+  v_missing text;
 begin
-  -- (1) definer 함수는 모두 search_path 가 빈 값으로 고정되어야 한다
-  select pg_catalog.string_agg(p.proname, ', ' order by p.proname)
+  -- (1) 11개가 모두 존재
+  select pg_catalog.string_agg(s.sig, ', ')
+    into v_missing
+    from (select pg_catalog.unnest(v_people || v_machine) as sig) s
+   where pg_catalog.to_regprocedure(s.sig) is null;
+
+  if v_missing is not null then
+    raise exception 'self_check: 정의 누락 → %', v_missing using errcode = 'P0001';
+  end if;
+
+  -- (2) definer 함수는 모두 search_path 가 빈 값으로 고정
+  select pg_catalog.string_agg(s.sig, ', ')
     into v_bad
-    from pg_catalog.pg_proc p
-    join pg_catalog.pg_namespace n on n.oid = p.pronamespace
-   where n.nspname = 'public'
-     and p.proname in ('create_task', 'update_task', 'delete_task', 'upsert_setting',
-                       'create_approval', 'decide_approval', 'import_local_backup',
-                       'claim_approval', 'complete_approval', 'reconcile_stale_executions')
-     and (
-       not p.prosecdef
-       or not exists (
-         select 1 from pg_catalog.unnest(p.proconfig) as c(cfg)
-          where c.cfg = 'search_path=""'
-       )
-     );
+    from (select pg_catalog.unnest(v_people || v_machine) as sig) s
+   where not exists (
+     select 1
+       from pg_catalog.pg_proc p
+      where p.oid = pg_catalog.to_regprocedure(s.sig)
+        and p.prosecdef
+        and exists (
+          select 1 from pg_catalog.unnest(p.proconfig) as c(cfg)
+           where c.cfg = 'search_path=""'
+        )
+   );
 
   if v_bad is not null then
     raise exception 'self_check: definer/search_path 위반 → %', v_bad using errcode = 'P0001';
   end if;
 
-  -- (2) 사람용은 authenticated 만, 벨라용은 service_role 만 실행할 수 있어야 한다
-  --     사람용 RPC 는 함수 첫 줄의 assert_human_owner() 가 service_role 을 42501 로 거부하므로,
-  --     service_role 의 EXECUTE 보유 여부는 "권한 상승 통로"가 아니라 관찰 항목으로만 남긴다(경고).
-  v_soft := null;
-
+  -- (3) 사람용 8개: authenticated 만 실행 가능, anon·service_role 은 불가
   foreach v_sig in array v_people loop
     if not pg_catalog.has_function_privilege('authenticated', v_sig, 'execute') then
       raise exception 'self_check: authenticated 가 실행 불가 → %', v_sig using errcode = 'P0001';
@@ -1075,30 +1370,50 @@ begin
       raise exception 'self_check: anon 이 실행 가능(금지) → %', v_sig using errcode = 'P0001';
     end if;
     if pg_catalog.has_function_privilege('service_role', v_sig, 'execute') then
-      v_soft := coalesce(v_soft || ', ', '') || v_sig;
+      raise exception 'self_check: service_role 이 사람용 RPC 실행 가능(금지) → %', v_sig
+        using errcode = 'P0001';
     end if;
   end loop;
 
+  -- (4) 벨라용 3개: V1.2 에서는 **어느 역할도** 실행할 수 없다(정의만 존재)
   foreach v_sig in array v_machine loop
-    if not pg_catalog.has_function_privilege('service_role', v_sig, 'execute') then
-      raise exception 'self_check: service_role 이 실행 불가 → %', v_sig using errcode = 'P0001';
-    end if;
-    if pg_catalog.has_function_privilege('authenticated', v_sig, 'execute') then
-      raise exception 'self_check: authenticated 가 벨라용 RPC 실행 가능(금지) → %', v_sig using errcode = 'P0001';
-    end if;
-    if pg_catalog.has_function_privilege('anon', v_sig, 'execute') then
-      raise exception 'self_check: anon 이 벨라용 RPC 실행 가능(금지) → %', v_sig using errcode = 'P0001';
+    if pg_catalog.has_function_privilege('anon', v_sig, 'execute')
+       or pg_catalog.has_function_privilege('authenticated', v_sig, 'execute')
+       or pg_catalog.has_function_privilege('service_role', v_sig, 'execute') then
+      raise exception 'self_check: V1.4 RPC 가 활성 상태 → % (V1.2 에서는 EXECUTE 권한 0이어야 함)', v_sig
+        using errcode = 'P0001';
     end if;
   end loop;
 
-  if v_soft is not null then
-    raise notice 'self_check 주의: service_role 이 사람용 RPC EXECUTE 를 상속받고 있습니다(%). 함수 내부 assert_human_owner() 가 호출을 42501 로 거부하므로 동작상 문제는 없으나, 역할 상속 설정을 확인하세요.', v_soft;
+  -- (5) private 헬퍼: authenticated 는 is_owner() 만 실행 가능
+  if not pg_catalog.has_function_privilege('authenticated', 'private.is_owner()', 'execute') then
+    raise exception 'self_check: private.is_owner() 실행 불가(RLS 정책 평가 실패)' using errcode = 'P0001';
   end if;
 
-  raise notice 'self_check: ok — RPC 10개(definer 10, search_path 고정 10), 사람용 7 = authenticated, 벨라용 3 = service_role';
+  select pg_catalog.string_agg(x.sig, ', ')
+    into v_bad
+    from (values
+      ('private.owner_id()'),
+      ('private.assert_human_owner()'),
+      ('private.assert_pickle_caller()'),
+      ('private.patch_text(jsonb,text,text)'),
+      ('private.patch_date(jsonb,text,date)'),
+      ('private.log_event(uuid,text,text,text,text,jsonb,jsonb,text,text,text,text)'),
+      ('private.import_setting(uuid,text,jsonb)'),
+      ('private.caller_role()')
+    ) as x(sig)
+   where pg_catalog.has_function_privilege('authenticated', x.sig, 'execute')
+      or pg_catalog.has_function_privilege('anon', x.sig, 'execute');
+
+  if v_bad is not null then
+    raise exception 'self_check: private 헬퍼가 클라이언트에 노출됨 → %', v_bad using errcode = 'P0001';
+  end if;
+
+  raise notice 'self_check: ok — RPC 11개(definer·search_path 고정). 사람용 8 = authenticated 전용, 벨라용 3 = V1.2 비활성(실행 권한 0), private 헬퍼 = is_owner 만 노출';
 end $$;
 
 -- =============================================================================
 -- 끝. 다음: 03_verify_security_and_concurrency.sql (합성 데이터 검증·실패 주입)
 --   - 실제 사용자 데이터 이관·운영 배포·유료 기능은 이 파일 범위 밖이다.
+--   - V1.4 외부 실행 권한은 이 파일에서도 열지 않는다(권한 0 을 검사만 한다).
 -- =============================================================================

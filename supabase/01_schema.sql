@@ -2,26 +2,44 @@
 -- B. Office — V1.2 / 01_schema.sql
 -- 대상 프로젝트: b-office-staging (Supabase, Northeast Asia (Seoul))
 --                https://adqnpldmoqmzrvjcwxl.supabase.co
--- 기준 문서   : docs/SUPABASE_DESIGN.md (2026-11-28, CTO&CSO TASK 01~06 반영본, 1,983줄)
+-- 기준 문서   : docs/SUPABASE_DESIGN.md (2026-11-29, CTO TASK 01~05 재반영본)
 --                docs/V1.2_MIGRATION_AND_TEST_PLAN.md
 -- 작성        : CHIEF & COO Bella (dev 브랜치 전용, Pre-SQL 준비 단계)
 --
 -- 실행 순서   : 01_schema.sql  →  02_rpc.sql  →  03_verify_security_and_concurrency.sql
+--               (순서 고정. 02 는 01 이 만든 함수·테이블을 쓰고, 03 은 02 가 만든 RPC 를 쓴다)
 --
 -- ★ 실행 금지  : Cel CTO 검수 전에는 b-office-staging에 이 파일을 실행하지 않는다.
 -- ★ 범위      : 스키마·RLS·권한·트리거·헬퍼 함수만. RPC는 02_rpc.sql, 검증은 03_*.sql.
 -- ★ 비용      : 무료 플랜(0원). 유료 기능·확장(pgvector, pgroonga, pg_cron) 없음.
--- ★ 데이터    : 이 파일은 실제 사용자 데이터를 넣지 않는다(스키마 + 시드 3행만).
+-- ★ 데이터    : 이 파일은 실제 사용자 데이터를 넣지 않는다(설계상 기본값 3행만).
 --
 -- 이 파일이 만드는 것
---   1) private 스키마 · private.app_owners(소유자 허용목록) · 헬퍼 함수
---   2) public.task_status enum ('open','in_progress','blocked','done','archived')
+--   1) private 스키마 · private.app_owners(소유자 허용목록) · private.migration_batches(이관 배치 장부)
+--   2) 헬퍼 함수 6개 + 감사 로그 함수 1개
+--   3) public.task_status enum ('open','in_progress','blocked','done','archived')
 --      → todo/doing 은 존재하지 않는다. 상태값 정의는 이 enum 하나뿐이다.
---   3) 7개 테이블 tasks / projects / approvals / reports / knowledge / activity_logs / settings
---   4) 인덱스(부분 고유 인덱스 포함) · 트리거(task_guard 단일 / *_touch / 결재 전이 가드)
---   5) RLS 활성화 + 정책(authenticated 소유자 전용, anon 정책 없음)
---   6) 권한: 도메인 테이블은 읽기 전용(A안) — 쓰기는 security definer RPC만
---   7) 기본 EXECUTE 권한 회수(ALTER DEFAULT PRIVILEGES)
+--   4) 7개 테이블 tasks / projects / approvals / reports / knowledge / activity_logs / settings
+--      (+ 사용자 편집 흔적 컬럼 tasks.user_edited·settings.user_edited — TASK 02)
+--   5) 인덱스(부분 고유 인덱스 포함) · 트리거(task_guard 단일 / *_touch / 결재 전이 가드)
+--   6) RLS 활성화 + 정책 25개(authenticated 소유자 전용, anon 정책 없음)
+--   7) 권한: 도메인 테이블은 읽기 전용(A안) — 쓰기는 security definer RPC만
+--   8) 기본 EXECUTE 권한 회수(ALTER DEFAULT PRIVILEGES)
+--   9) 소유자 1명 등록 — **자동 등록하지 않는다.** 10절의 UUID 를 사람이 채워야 한다.
+--
+-- 의존성 순서 (TASK 01 — 이 순서를 지키지 않으면 생성 시점에 실패한다)
+--   private.app_owners → private.is_owner/owner_id → private.migration_batches
+--   → public.task_status → 트리거 함수 → 테이블·인덱스 → private.log_event
+--     (log_event 는 public.activity_logs 와 그 부분 고유 인덱스 뒤에만 만들 수 있다)
+--   → 트리거 → RLS 정책 → 권한 → 기본권한 → 시드 → 자기점검
+--
+-- SQL 표기 규칙 (TASK 01)
+--   - NULLIF / COALESCE / GREATEST / LEAST / CAST / EXTRACT / CURRENT_TIMESTAMP 같은
+--     **SQL 특수 구문은 절대 스키마 한정(pg_catalog.xxx)으로 쓰지 않는다.**
+--     pg_proc 에 없는 문법이라 "function pg_catalog.nullif(...) does not exist" 로 실패한다.
+--   - 일반 함수(count, now, char_length, string_agg 등)만 pg_catalog. 로 한정한다.
+--   - min(uuid)/max(uuid) 같은 **존재하지 않는 집계**를 쓰지 않는다. uuid 정렬이 필요하면
+--     ORDER BY ... LIMIT 1 로 값을 고른다(private.owner_id()).
 --
 -- 재실행 안전성
 --   - create ... if not exists / create or replace / drop policy if exists / do 블록 가드로
@@ -64,20 +82,21 @@ create schema if not exists private;
 
 revoke all on schema private from public;
 revoke all on schema private from anon;
+revoke create on schema private from public, anon, authenticated;
 
 -- authenticated 에게 USAGE 만 준다(테이블 권한 아님).
 --   이유: RLS 정책식이 private.is_owner() 를 호출한다. PostgreSQL 은 스키마 안의 함수를
 --   호출하려면 그 스키마의 USAGE 가 필요하다. USAGE 가 없으면 정책 평가 시
 --   "permission denied for schema private" 로 조회 자체가 실패한다.
---   → docs/SUPABASE_DESIGN.md 3.3 의 "private 에 grant usage 를 주지 않는다"는
---     RLS 정책과 함께 쓸 수 없어, USAGE 만 부여하는 것으로 확정한다(테이블·함수 권한은 그대로 회수).
+--   → USAGE 만 부여하고, 테이블 권한·함수 실행권은 필요한 것만 따로 준다(TASK 04).
+--     (이 한 줄을 빠뜨리면 RLS 정책 평가가 permission denied 로 실패한다 — 12절 자기점검이 확인한다.)
 grant usage on schema private to authenticated;
 
 comment on schema private is
-  'B. Office 내부 헬퍼(소유자 허용목록·호출자 검증·patch 해석·감사 로그). 테이블 권한 없음.';
+  'B. Office 내부 헬퍼(소유자 허용목록·호출자 검증·patch 해석·감사 로그·이관 장부). 테이블 권한 없음.';
 
 -- -----------------------------------------------------------------------------
--- 2. 소유자 허용목록 (private.app_owners)
+-- 2. 소유자 허용목록 · 이관 배치 장부
 --    공개 가입을 막아도 운영 실수로 계정이 생길 수 있으므로, "대표 1명"만 통과시킨다.
 -- -----------------------------------------------------------------------------
 create table if not exists private.app_owners (
@@ -88,6 +107,34 @@ create table if not exists private.app_owners (
 
 comment on table private.app_owners is
   'B. Office 단일 소유자 허용목록. 행이 정확히 1개일 때만 private.owner_id() 가 값을 돌려준다.';
+
+revoke all on table private.app_owners from public, anon, authenticated, service_role;
+alter table private.app_owners enable row level security;
+
+-- 2-2) 이관 배치 장부 (TASK 02) — 같은 batch_id + 다른 payload_hash 를 안전하게 거부하기 위한 기록.
+--      "이미 적용한 배치를 다른 내용으로 다시 보내는" 사고를 막는다. 클라이언트 권한 없음.
+create table if not exists private.migration_batches (
+  owner_id       uuid not null references auth.users (id) on delete cascade,
+  batch_id       text not null check (pg_catalog.char_length(batch_id) between 1 and 80),
+  payload_hash   text not null,
+  schema_version text,
+  tasks_in       integer not null default 0,
+  inserted       integer not null default 0,
+  updated        integer not null default 0,
+  protected      integer not null default 0,
+  skipped        integer not null default 0,
+  restored       integer not null default 0,
+  replay_count   integer not null default 0,
+  first_applied_at timestamptz not null default pg_catalog.now(),
+  last_seen_at   timestamptz not null default pg_catalog.now(),
+  primary key (owner_id, batch_id)
+);
+
+comment on table private.migration_batches is
+  '이관 배치 장부. batch_id 마다 payload_hash 를 남겨, 같은 배치 ID 로 다른 내용이 오면 적용하지 않고 거부한다(11.4).';
+
+revoke all on table private.migration_batches from public, anon, authenticated, service_role;
+alter table private.migration_batches enable row level security;
 
 -- -----------------------------------------------------------------------------
 -- 3. 헬퍼 함수 — 호출자 판별·소유자 확인
@@ -112,7 +159,10 @@ as $$
          );
 $$;
 
-revoke all on function private.caller_role() from public, anon, authenticated;
+comment on function private.caller_role() is
+  '호출자 역할 판별(JWT claim 우선, 없으면 role GUC). NULLIF 는 SQL 문법이라 스키마 한정하지 않는다.';
+
+revoke all on function private.caller_role() from public, anon, authenticated, service_role;
 
 -- 3-2) "대표인가" — 허용목록에 있는 사용자인가
 create or replace function private.is_owner()
@@ -132,10 +182,12 @@ $$;
 comment on function private.is_owner() is
   'RLS 정책과 사람용 RPC 가 공통으로 쓰는 소유자 확인. auth.uid() 가 허용목록에 있어야 true.';
 
-revoke all on function private.is_owner() from public, anon;
+revoke all on function private.is_owner() from public, anon, service_role;
 grant execute on function private.is_owner() to authenticated;
 
 -- 3-3) 단일 소유자 ID — 허용목록이 정확히 1행일 때만 통과(기계 호출은 auth.uid() 가 없다)
+--      ★ min(uuid) 는 PostgreSQL 에 존재하지 않는 집계다(집계 min/max 는 int·text·timestamptz 등만).
+--        그래서 값은 ORDER BY 로 하나를 고르고, 행 수는 따로 센다(결정적).
 create or replace function private.owner_id()
 returns uuid
 language plpgsql
@@ -147,20 +199,31 @@ declare
   v_n  integer;
   v_id uuid;
 begin
-  select pg_catalog.count(*), pg_catalog.min(o.user_id)
-    into v_n, v_id
-    from private.app_owners o;
+  select pg_catalog.count(*) into v_n from private.app_owners o;
 
   if v_n <> 1 then
     raise exception 'owner_not_unique: % (private.app_owners 는 정확히 1행이어야 합니다)', v_n
       using errcode = 'P0001';
   end if;
 
+  select o.user_id
+    into v_id
+    from private.app_owners o
+   order by o.created_at asc, o.user_id asc
+   limit 1;
+
+  if v_id is null then
+    raise exception 'owner_not_found' using errcode = 'P0001';
+  end if;
+
   return v_id;
 end;
 $$;
 
-revoke all on function private.owner_id() from public, anon, authenticated;
+comment on function private.owner_id() is
+  '기계(service_role) 호출용 단일 소유자 ID. 허용목록 1행일 때만, ORDER BY created_at, user_id 로 결정적으로 고른다.';
+
+revoke all on function private.owner_id() from public, anon, authenticated, service_role;
 
 -- 3-4) 사람(대표) 세션 전용 RPC 의 첫 줄
 --      조건: auth.uid() 존재 + role='authenticated' + 허용목록에 존재
@@ -189,9 +252,9 @@ $$;
 comment on function private.assert_human_owner() is
   '사람용 RPC 공통 첫 줄. 사람 세션(authenticated)이 아니면 42501 로 거부한다.';
 
-revoke all on function private.assert_human_owner() from public, anon, authenticated;
+revoke all on function private.assert_human_owner() from public, anon, authenticated, service_role;
 
--- 3-5) 기계(벨라) 전용 RPC 의 첫 줄 — Edge Function 이 service_role 로만 호출한다
+-- 3-5) 기계(벨라) 전용 RPC 의 첫 줄 — V1.4 에서 Edge Function 이 service_role 로 호출한다
 create or replace function private.assert_pickle_caller()
 returns void
 language plpgsql
@@ -207,10 +270,12 @@ end;
 $$;
 
 comment on function private.assert_pickle_caller() is
-  '벨라(기계)용 RPC 공통 첫 줄. service_role 세션이 아니면 42501 로 거부한다(사람 세션 호출 차단).';
+  '벨라(기계)용 RPC 공통 첫 줄. service_role 세션이 아니면 42501 로 거부한다(사람 세션 호출 차단).'
+  ' V1.2 에서는 기계용 RPC 자체가 비활성(EXECUTE 권한 없음)이고, 이 함수는 정의만 남긴다.';
 
-revoke all on function private.assert_pickle_caller() from public, anon, authenticated;
-grant execute on function private.assert_pickle_caller() to service_role;
+-- 실행 권한은 누구에게도 주지 않는다. 기계용 RPC 가 security definer(소유자 postgres)로
+-- 이 함수를 호출하므로 호출자 역할의 EXECUTE 권한은 필요 없다(V1.4 에서도 동일).
+revoke all on function private.assert_pickle_caller() from public, anon, authenticated, service_role;
 
 -- 3-6) patch 해석 도우미 — "키 없음 = 변경 없음", "키 있고 null = NULL 로 변경"
 --      두 함수는 security definer RPC 본문에서만 쓰인다(호출자에게 실행권을 주지 않는다).
@@ -221,7 +286,7 @@ immutable
 set search_path = ''
 as $$
   select case
-           when p_patch ? p_key then pg_catalog.nullif(p_patch ->> p_key, '')
+           when p_patch ? p_key then nullif(p_patch ->> p_key, '')
            else p_current
          end;
 $$;
@@ -233,50 +298,18 @@ immutable
 set search_path = ''
 as $$
   select case
-           when p_patch ? p_key then pg_catalog.nullif(p_patch ->> p_key, '')::date
+           when p_patch ? p_key then nullif(p_patch ->> p_key, '')::date
            else p_current
          end;
 $$;
 
-revoke all on function private.patch_text(jsonb, text, text) from public, anon, authenticated;
-revoke all on function private.patch_date(jsonb, text, date) from public, anon, authenticated;
+comment on function private.patch_text(jsonb, text, text) is
+  'patch 키 생략/명시적 null 구분(텍스트). NULLIF 는 SQL 문법이라 pg_catalog 로 한정하지 않는다.';
+comment on function private.patch_date(jsonb, text, date) is
+  'patch 키 생략/명시적 null 구분(날짜). 빈 문자열은 NULL 로 해석한다.';
 
--- 3-7) 감사 로그 기록 — 서버 측 RPC 만 쓰는 유일한 쓰기 경로
---      같은 (owner, idempotency_key, action) 재기록은 조용히 무시한다(재시도 안전).
-create or replace function private.log_event(
-  p_owner           uuid,
-  p_actor           text,
-  p_action          text,
-  p_entity_type     text,
-  p_entity_id       text,
-  p_before          jsonb,
-  p_after           jsonb,
-  p_idempotency_key text,
-  p_request_id      text,
-  p_channel         text,
-  p_token_id        text
-) returns bigint
-language sql
-security definer
-set search_path = ''
-as $$
-  insert into public.activity_logs (
-    owner_id, actor, action, entity_type, entity_id,
-    before, after, idempotency_key, request_id, channel, token_id
-  ) values (
-    p_owner, p_actor, p_action, p_entity_type, p_entity_id,
-    p_before, p_after, p_idempotency_key, p_request_id, p_channel, p_token_id
-  )
-  on conflict (owner_id, idempotency_key, action) where idempotency_key is not null
-  do nothing
-  returning id;
-$$;
-
-comment on function private.log_event(uuid,text,text,text,text,jsonb,jsonb,text,text,text,text) is
-  'activity_logs 추가 전용 기록. 클라이언트는 이 테이블에 직접 쓸 수 없고 RPC 만 이 함수를 쓴다.';
-
-revoke all on function private.log_event(uuid,text,text,text,text,jsonb,jsonb,text,text,text,text)
-  from public, anon, authenticated;
+revoke all on function private.patch_text(jsonb, text, text) from public, anon, authenticated, service_role;
+revoke all on function private.patch_date(jsonb, text, date) from public, anon, authenticated, service_role;
 
 -- -----------------------------------------------------------------------------
 -- 4. 상태값 단일 정의 — public.task_status
@@ -300,7 +333,7 @@ comment on type public.task_status is
   '업무 상태 단일 정의: open / in_progress / blocked / done / archived. todo·doing 은 쓰지 않는다.';
 
 -- -----------------------------------------------------------------------------
--- 5. 트리거 함수
+-- 5. 트리거 함수 (테이블보다 먼저 만들어도 되는 것만 — 테이블을 참조하지 않는다)
 -- -----------------------------------------------------------------------------
 
 -- 5-1) 공통 touch — updated_at, version(단일 증가 경로)
@@ -317,7 +350,7 @@ begin
 end;
 $$;
 
-revoke all on function public.touch_row() from public, anon, authenticated;
+revoke all on function public.touch_row() from public, anon, authenticated, service_role;
 
 -- 5-2) tasks 전용 가드 — version·updated_at·완료 시각·상태 전이를 한 곳에서 처리
 --      tasks 에는 touch_row 를 걸지 않는다(두 트리거가 version 을 두 번 올린다).
@@ -377,9 +410,10 @@ end;
 $$;
 
 comment on function public.task_guard() is
-  'tasks 의 모든 수정 경로(직접 update·RPC·이관)에 걸리는 단일 가드. version 증가·완료 시각·전이표를 여기서만 처리한다.';
+  'tasks 의 모든 수정 경로(직접 update·RPC·이관)에 걸리는 단일 가드. version 증가·완료 시각·전이표를 여기서만 처리한다.'
+  ' user_edited 는 건드리지 않는다(이관이 스스로 사용자 편집으로 표시되지 않게).';
 
-revoke all on function public.task_guard() from public, anon, authenticated;
+revoke all on function public.task_guard() from public, anon, authenticated, service_role;
 
 -- 5-3) 결재 상태 전이 가드
 create or replace function public.approval_transition_guard()
@@ -419,10 +453,10 @@ $$;
 comment on function public.approval_transition_guard() is
   '결재 상태 전이표(5.4) 강제. executing 은 "실행 중", reconciling 은 "외부 결과 미확인"으로 둘 다 실행 완료가 아니다.';
 
-revoke all on function public.approval_transition_guard() from public, anon, authenticated;
+revoke all on function public.approval_transition_guard() from public, anon, authenticated, service_role;
 
 -- -----------------------------------------------------------------------------
--- 6. 테이블 (참조 순서: projects → tasks → approvals → reports → knowledge → settings → activity_logs)
+-- 6. 테이블 (참조 순서: projects → tasks → approvals → reports → knowledge → activity_logs → settings)
 -- -----------------------------------------------------------------------------
 
 -- 6-1) projects — 합동 프로젝트 (V1.3 보드용, V1.2 에서는 비워 둔다)
@@ -467,6 +501,8 @@ create table if not exists public.tasks (
   source          text not null default 'web'
                   check (source in ('web', 'pickle', 'gpt', 'migration')),
   idempotency_key text,
+  user_edited     boolean not null default false,
+  user_modified_at timestamptz,
   metadata        jsonb not null default '{}'::jsonb,
   version         integer not null default 1,
   created_at      timestamptz not null default pg_catalog.now(),
@@ -480,9 +516,15 @@ comment on column public.tasks.legacy_id is
   '기존 localStorage 항목 ID(예: chief-0). 이관 멱등키. 한 번 정해지면 바꿀 수 없다.';
 comment on column public.tasks.done_changed_at is
   '완료 상태가 마지막으로 바뀐 시각(완료·취소 모두). 기존 데이터에는 시각이 없어 이관 시 NULL 이다.';
+comment on column public.tasks.user_edited is
+  '대표가 앱에서 직접 수정/삭제한 흔적(TASK 02). update_task·delete_task·restore_task 만 true 로 세운다. '
+  '이관 배치는 이 값이 true 인 행을 절대 덮어쓰지 않는다(source 만으로 판단하지 않는다).';
+comment on column public.tasks.user_modified_at is
+  'user_edited 를 마지막으로 세운 시각. 충돌 안내·이관 보호 판단의 근거.';
 
 -- 이관 멱등성의 핵심: deleted_at 조건을 넣지 않는다.
---   소프트 삭제된 행과 같은 legacy_id 를 재이관할 때 새 행을 만들지 않고 기존 행을 복원하기 위해서다.
+--   소프트 삭제된 행과 같은 legacy_id 를 재이관할 때 "새 행"을 만들지 않기 위해서다.
+--   (복원 여부는 배치가 결정하지 않는다. 삭제된 행은 건너뛰고, 복원은 대표가 restore_task 로 한다 — TASK 02)
 create unique index if not exists tasks_owner_legacy_uidx
   on public.tasks (owner_id, legacy_id) where legacy_id is not null;
 
@@ -497,6 +539,10 @@ create index if not exists tasks_project_idx
 
 create index if not exists tasks_owner_due_idx
   on public.tasks (owner_id, due_date) where deleted_at is null and due_date is not null;
+
+-- 이관 보호 판단을 빠르게 하기 위한 보조 인덱스(배치가 매 항목마다 source·user_edited 를 본다)
+create index if not exists tasks_owner_legacy_live_idx
+  on public.tasks (owner_id, legacy_id) where legacy_id is not null and deleted_at is null;
 
 -- 6-3) approvals — 대표 결재
 create table if not exists public.approvals (
@@ -525,11 +571,11 @@ create table if not exists public.approvals (
 );
 
 comment on table public.approvals is
-  '대표 결재. 승인은 사람 세션(decide_approval)만, 선점·실행 기록은 벨라(claim_approval/complete_approval)만 한다.';
+  '대표 결재. 승인은 사람 세션(decide_approval)만 한다. 선점·실행 기록 RPC(claim_approval·complete_approval)는 V1.2 에서 비활성이다(V1.4).';
 comment on column public.approvals.execution_key is
   '실행 1회성 키(선점 시 발급, 전역 unique). 같은 키 재호출은 재실행이 아니라 상태 조회다.';
 comment on column public.approvals.execution_started_at is
-  '선점 시각. 15분 초과 시 reconcile_stale_executions 가 reconciling 으로 옮긴다.';
+  '선점 시각. 15분 초과 시 reconcile_stale_executions 가 reconciling 으로 옮긴다(V1.4).';
 
 create unique index if not exists approvals_owner_idem_uidx
   on public.approvals (owner_id, idempotency_key) where idempotency_key is not null;
@@ -629,6 +675,8 @@ create table if not exists public.settings (
   owner_id   uuid not null default auth.uid() references auth.users (id) on delete cascade,
   key        text not null check (pg_catalog.char_length(key) between 1 and 80),
   value      jsonb not null default '{}'::jsonb,
+  user_edited      boolean not null default false,
+  user_modified_at timestamptz,
   version    integer not null default 1,
   created_at timestamptz not null default pg_catalog.now(),
   updated_at timestamptz not null default pg_catalog.now(),
@@ -637,6 +685,9 @@ create table if not exists public.settings (
 
 comment on table public.settings is
   '사용자 설정 key-value. ui.motion / links.* / memo.<PART> / migration.state / pickle.enabled. 시크릿(키·토큰)은 저장하지 않는다.';
+comment on column public.settings.user_edited is
+  '대표가 upsert_setting 으로 직접 쓴 흔적(TASK 02). 이 값이 true 인 설정은 이관 배치가 덮어쓰지 않는다'
+  '(모션·링크·메모를 나중에 바꿔 두었는데 re-import 가 되돌리는 사고 방지).';
 
 -- 6-8) 트리거
 drop trigger if exists projects_touch on public.projects;
@@ -675,8 +726,50 @@ create trigger settings_touch
   for each row execute function public.touch_row();
 
 -- -----------------------------------------------------------------------------
+-- 6-9) 감사 로그 기록 — 서버 측 RPC 만 쓰는 유일한 쓰기 경로
+--      ★ 의존성(TASK 01): public.activity_logs 테이블과 activity_logs_idem_uidx 인덱스가
+--        만들어진 뒤에 정의한다. 앞에서 정의하면 생성 시점에 "relation does not exist" 로 실패한다.
+--      같은 (owner, idempotency_key, action) 재기록은 조용히 무시한다(재시도 안전).
+-- -----------------------------------------------------------------------------
+create or replace function private.log_event(
+  p_owner           uuid,
+  p_actor           text,
+  p_action          text,
+  p_entity_type     text,
+  p_entity_id       text,
+  p_before          jsonb,
+  p_after           jsonb,
+  p_idempotency_key text,
+  p_request_id      text,
+  p_channel         text,
+  p_token_id        text
+) returns bigint
+language sql
+security definer
+set search_path = ''
+as $$
+  insert into public.activity_logs (
+    owner_id, actor, action, entity_type, entity_id,
+    before, after, idempotency_key, request_id, channel, token_id
+  ) values (
+    p_owner, p_actor, p_action, p_entity_type, p_entity_id,
+    p_before, p_after, p_idempotency_key, p_request_id, p_channel, p_token_id
+  )
+  on conflict (owner_id, idempotency_key, action) where idempotency_key is not null
+  do nothing
+  returning id;
+$$;
+
+comment on function private.log_event(uuid,text,text,text,text,jsonb,jsonb,text,text,text,text) is
+  'activity_logs 추가 전용 기록. 클라이언트는 이 테이블에 직접 쓸 수 없고 RPC 만 이 함수를 쓴다.';
+
+revoke all on function private.log_event(uuid,text,text,text,text,jsonb,jsonb,text,text,text,text)
+  from public, anon, authenticated, service_role;
+
+-- -----------------------------------------------------------------------------
 -- 7. RLS — 행 단위 격리 (anon 정책 없음 = 비로그인 0행/권한 오류)
 --    정책은 2차 방어선이다. 1차 방어선은 8절의 권한 회수(도메인 테이블 읽기 전용)다.
+--    정책 25개 = tasks·projects·approvals·reports·knowledge·settings 각 4 + activity_logs 1.
 -- -----------------------------------------------------------------------------
 alter table public.tasks         enable row level security;
 alter table public.projects      enable row level security;
@@ -850,11 +943,6 @@ revoke insert, update, delete, truncate on public.activity_logs from authenticat
 -- identity 시퀀스도 클라이언트가 직접 쓸 이유가 없다(기록은 definer 함수가 만든다)
 revoke all on sequence public.activity_logs_id_seq from anon, authenticated;
 
--- private.app_owners 도 같은 원칙: 클라이언트 권한 0 + RLS(정책 없음 = definer 함수만 접근).
---   Data API 노출 스키마에 private 가 실수로 포함되더라도 읽히지 않게 하는 이중 방어다.
-revoke all on table private.app_owners from anon, authenticated;
-alter table private.app_owners enable row level security;
-
 -- -----------------------------------------------------------------------------
 -- 9. 기본 권한 회수 — 앞으로 만들어지는 함수에 EXECUTE 가 PUBLIC 에 자동으로 붙지 않게 한다
 --    (이 설정이 없으면 새 함수마다 실수로 전체 공개될 수 있다)
@@ -869,48 +957,74 @@ alter default privileges for role postgres in schema public revoke all on tables
 alter default privileges for role postgres in schema public revoke all on sequences from authenticated;
 
 -- -----------------------------------------------------------------------------
--- 10. 소유자 허용목록 시드 — 프로젝트에 사용자가 정확히 1명일 때만 자동 등록
---     (16.2 5단계에서 Add user 로 만든 그 계정이 유일한 사용자다)
+-- 10. 소유자 1명 등록 — ★ 자동 등록하지 않는다 (TASK 04)
+--
+--   이전 초안은 "auth.users 가 정확히 1행이면 그 계정을 소유자로 자동 등록"했다.
+--   그 방식은 ① 가입 설정이 꺼져 있다는 사실을 SQL 이 확인하지 못하고,
+--              ② 운영 실수로 생긴 다른 계정 하나를 조용히 대표로 승격시키며,
+--              ③ 나중에 두 번째 계정이 생기면 아무도 모르게 권한이 넓어진다.
+--
+--   그래서 **사람이 UUID 를 직접 적어 넣는 방식**으로 바꿨다.
+--     - 아래 c_owner 가 자리표시자(@@CEO_OWNER_UUID@@)면 아무것도 하지 않고 멈춘다.
+--     - 형식이 UUID 가 아니거나 auth.users 에 없으면 멈춘다.
+--     - 허용목록에 다른 사람이 이미 있으면 멈춘다(조용히 바꾸지 않는다).
+--   멈추면 이 파일 전체가 롤백되므로 "절반만 적용된 상태"가 남지 않는다.
+--
+--   사전 조건(대표가 이미 끝낸 것): Authentication → Providers → Email 의
+--   "Allow new users to sign up" = OFF, 그리고 Users → Add user 로 대표 계정 1개 생성.
 -- -----------------------------------------------------------------------------
 do $$
 declare
-  v_n    integer;
-  v_id   uuid;
-  v_note text;
+  c_owner text := '@@CEO_OWNER_UUID@@';   -- ← 여기에 대표 계정 UUID 를 넣는다(예: '3f2b8c1e-....')
+  v_owner uuid;
+  v_registered uuid;
+  v_users integer;
 begin
-  if exists (select 1 from private.app_owners) then
-    raise notice 'app_owners: already seeded (%)', (select pg_catalog.count(*) from private.app_owners);
-    return;
+  if c_owner = '@@CEO_OWNER_UUID@@' or c_owner is null or c_owner = '' then
+    raise exception 'owner_uuid_required: 이 파일 10절의 c_owner 에 대표 계정 UUID 를 넣으세요. 자동 등록하지 않습니다.'
+      using errcode = 'P0001';
   end if;
 
-  select pg_catalog.count(*) into v_n from auth.users;
+  if c_owner !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    raise exception 'owner_uuid_invalid: c_owner 가 UUID 형식이 아닙니다(%).', c_owner using errcode = 'P0001';
+  end if;
 
-  if v_n = 1 then
-    select u.id into v_id from auth.users u limit 1;
-    insert into private.app_owners (user_id, note)
-    values (v_id, 'initial single-owner seed')
-    on conflict (user_id) do nothing;
-    raise notice 'app_owners: seeded %', v_id;
-  elsif v_n = 0 then
-    raise notice 'app_owners: auth.users 가 비어 있습니다. Authentication > Users 에서 소유자 1명을 만든 뒤 이 파일을 다시 실행하세요.';
-  else
-    raise notice 'app_owners: auth.users 가 %행입니다. 소유자 UUID 로 private.app_owners 를 직접 시드하세요.', v_n;
+  v_owner := c_owner::uuid;
+
+  select pg_catalog.count(*) into v_users from auth.users;
+
+  if not exists (select 1 from auth.users u where u.id = v_owner) then
+    raise exception 'owner_uuid_not_found: auth.users 에 % 가 없습니다. Authentication > Users 에서 대표 계정을 먼저 만드세요.',
+      c_owner using errcode = 'P0001';
+  end if;
+
+  select o.user_id into v_registered from private.app_owners o limit 1;
+
+  if v_registered is not null and v_registered <> v_owner then
+    raise exception 'owner_mismatch: 이미 등록된 소유자(%)와 지정한 UUID(%)가 다릅니다. 자동으로 바꾸지 않습니다.',
+      v_registered, c_owner using errcode = 'P0001';
+  end if;
+
+  insert into private.app_owners (user_id, note)
+  values (v_owner, 'explicit CEO uuid (01_schema.sql 10절)')
+  on conflict (user_id) do nothing;
+
+  raise notice 'app_owners: ok — owner=%, auth.users 전체 %행', v_owner, v_users;
+
+  if v_users > 1 then
+    raise notice 'app_owners 주의: auth.users 가 %행입니다. 허용목록에 없는 계정은 RLS·RPC 모두에서 0행/42501 입니다. 불필요한 계정은 지우세요.', v_users;
   end if;
 end $$;
 
 -- -----------------------------------------------------------------------------
 -- 11. 기본 설정 시드 3행 (업무 데이터 아님 — 앱 상태 기본값)
+--     user_edited = false 로 만든다(이관 배치가 처음 한 번은 값을 채울 수 있게).
 -- -----------------------------------------------------------------------------
 do $$
 declare
   v_owner uuid;
 begin
-  if (select pg_catalog.count(*) from private.app_owners) <> 1 then
-    raise notice 'settings seed: skipped (app_owners 가 정확히 1행이 아닙니다)';
-    return;
-  end if;
-
-  select o.user_id into v_owner from private.app_owners o limit 1;
+  v_owner := private.owner_id();
 
   insert into public.settings (owner_id, key, value) values
     (v_owner, 'ui.motion',       '{"enabled": true}'::jsonb),
@@ -922,16 +1036,25 @@ begin
 end $$;
 
 -- -----------------------------------------------------------------------------
--- 12. 적용 결과 자기점검 — 기대값과 다르면 여기서 바로 드러난다
+-- 12. 적용 결과 자기점검 (TASK 05) — 기대값과 다르면 여기서 바로 드러난다
+--     · B. Office 객체만 이름으로 지정해 검사한다(Supabase 내부 테이블·함수와 섞이지 않게).
+--     · 개수만 세지 않고 객체별 이름·명령·역할·정책식을 확인한다.
+--     · 이 블록이 실패하면 파일 전체가 롤백된다(부분 적용 방지).
 -- -----------------------------------------------------------------------------
 do $$
 declare
-  v_tables  integer;
-  v_policy  integer;
-  v_trigger integer;
-  v_secdrf  integer;
-  v_badpath integer;
+  v_tables   integer;
+  v_missing  text;
+  v_policy   integer;
+  v_pol_bad  text;
+  v_trigger  integer;
+  v_trig_bad text;
+  v_secdrf   integer;
+  v_badpath  text;
+  v_grant_bad text;
+  v_cols     text;
 begin
+  -- (1) 7개 테이블
   select pg_catalog.count(*) into v_tables
     from pg_catalog.pg_class c
     join pg_catalog.pg_namespace n on n.oid = c.relnamespace
@@ -939,47 +1062,226 @@ begin
      and c.relkind = 'r'
      and c.relname in ('tasks', 'projects', 'approvals', 'reports', 'knowledge', 'activity_logs', 'settings');
 
+  if v_tables <> 7 then
+    raise exception 'self_check: tables=% (기대 7)', v_tables using errcode = 'P0001';
+  end if;
+
+  -- (2) TASK 02 컬럼 — tasks·settings 의 user_edited / user_modified_at
+  select pg_catalog.string_agg(e.tbl || '.' || e.col, ', ')
+    into v_cols
+    from (values
+      ('tasks', 'user_edited'), ('tasks', 'user_modified_at'), ('tasks', 'done_changed_at'),
+      ('settings', 'user_edited'), ('settings', 'user_modified_at')
+    ) as e(tbl, col)
+   where not exists (
+     select 1
+       from pg_catalog.pg_attribute a
+       join pg_catalog.pg_class c on c.oid = a.attrelid
+       join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relname = e.tbl
+        and a.attname = e.col and a.attnum > 0 and not a.attisdropped
+   );
+
+  if v_cols is not null then
+    raise exception 'self_check: 누락 컬럼 %', v_cols using errcode = 'P0001';
+  end if;
+
+  -- (3) 정책 25개 — 이름·테이블·명령·역할·정책식까지 확인
   select pg_catalog.count(*) into v_policy
     from pg_catalog.pg_policy p
     join pg_catalog.pg_class c on c.oid = p.polrelid
     join pg_catalog.pg_namespace n on n.oid = c.relnamespace
-   where n.nspname = 'public';
+   where n.nspname = 'public'
+     and c.relname in ('tasks', 'projects', 'approvals', 'reports', 'knowledge', 'activity_logs', 'settings');
 
+  if v_policy <> 25 then
+    raise exception 'self_check: policies=% (기대 25)', v_policy using errcode = 'P0001';
+  end if;
+
+  -- 정책 이름·명령·역할·정책식이 기대와 다른 것을 모은다.
+  select pg_catalog.string_agg(e.name, ', ' order by e.name)
+    into v_pol_bad
+    from (values
+      ('tasks', 'tasks_select_owner', 'r', 'is_owner'),
+      ('tasks', 'tasks_insert_owner', 'a', 'is_owner'),
+      ('tasks', 'tasks_update_owner', 'w', 'is_owner'),
+      ('tasks', 'tasks_delete_owner', 'd', 'is_owner'),
+      ('projects', 'projects_select_owner', 'r', 'is_owner'),
+      ('projects', 'projects_insert_owner', 'a', 'is_owner'),
+      ('projects', 'projects_update_owner', 'w', 'is_owner'),
+      ('projects', 'projects_delete_owner', 'd', 'is_owner'),
+      ('approvals', 'approvals_select_owner', 'r', 'is_owner'),
+      ('approvals', 'approvals_insert_owner', 'a', 'is_owner'),
+      ('approvals', 'approvals_update_owner', 'w', 'is_owner'),
+      ('approvals', 'approvals_delete_owner', 'd', 'is_owner'),
+      ('reports', 'reports_select_owner', 'r', 'is_owner'),
+      ('reports', 'reports_insert_owner', 'a', 'is_owner'),
+      ('reports', 'reports_update_owner', 'w', 'is_owner'),
+      ('reports', 'reports_delete_owner', 'd', 'is_owner'),
+      ('knowledge', 'knowledge_select_owner', 'r', 'is_owner'),
+      ('knowledge', 'knowledge_insert_owner', 'a', 'is_owner'),
+      ('knowledge', 'knowledge_update_owner', 'w', 'is_owner'),
+      ('knowledge', 'knowledge_delete_owner', 'd', 'is_owner'),
+      ('settings', 'settings_select_owner', 'r', 'is_owner'),
+      ('settings', 'settings_insert_owner', 'a', 'is_owner'),
+      ('settings', 'settings_update_owner', 'w', 'is_owner'),
+      ('settings', 'settings_delete_owner', 'd', 'is_owner'),
+      ('activity_logs', 'logs_select_owner', 'r', 'is_owner')
+    ) as e(tbl, name, cmd, needs)
+   where not exists (
+     select 1
+       from pg_catalog.pg_policy p
+       join pg_catalog.pg_class c on c.oid = p.polrelid
+       join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public'
+        and c.relname = e.tbl
+        and p.polname = e.name
+        and p.polcmd::text = e.cmd
+        and p.polroles = array['authenticated'::regrole::oid]
+        and coalesce(p.polqual::text, '') like '%' || e.needs || '%'
+        and (p.polcmd::text not in ('a', 'w')
+             or coalesce(p.polwithcheck::text, '') like '%' || e.needs || '%')
+   );
+
+  if v_pol_bad is not null then
+    raise exception 'self_check: 정책 정의 불일치 %', v_pol_bad using errcode = 'P0001';
+  end if;
+
+  -- (4) 트리거 7개 활성
   select pg_catalog.count(*) into v_trigger
     from pg_catalog.pg_trigger t
     join pg_catalog.pg_class c on c.oid = t.tgrelid
     join pg_catalog.pg_namespace n on n.oid = c.relnamespace
    where n.nspname = 'public'
+     and not t.tgisinternal
+     and t.tgenabled <> 'D'
      and t.tgname in ('tasks_guard', 'projects_touch', 'approvals_transition',
                       'approvals_touch', 'reports_touch', 'knowledge_touch', 'settings_touch');
 
+  if v_trigger <> 7 then
+    raise exception 'self_check: triggers=% (기대 7)', v_trigger using errcode = 'P0001';
+  end if;
+
+  -- tasks 에 BEFORE UPDATE 트리거가 task_guard 하나뿐인지(version 이중 증가 방지)
+  select pg_catalog.string_agg(t.tgname, ',' order by t.tgname)
+    into v_trig_bad
+    from pg_catalog.pg_trigger t
+   where t.tgrelid = 'public.tasks'::regclass
+     and not t.tgisinternal
+     and (t.tgtype & 2) = 2
+     and (t.tgtype & 16) = 16;
+
+  if v_trig_bad is distinct from 'tasks_guard' then
+    raise exception 'self_check: tasks BEFORE UPDATE 트리거가 % (기대 tasks_guard 하나)', v_trig_bad
+      using errcode = 'P0001';
+  end if;
+
+  -- (5) definer 함수는 search_path 가 빈 값으로 고정 (B. Office 함수만 이름으로 지정)
   select pg_catalog.count(*) into v_secdrf
     from pg_catalog.pg_proc p
     join pg_catalog.pg_namespace n on n.oid = p.pronamespace
    where n.nspname in ('public', 'private')
+     and p.proname in ('touch_row', 'task_guard', 'approval_transition_guard', 'caller_role',
+                       'is_owner', 'owner_id', 'assert_human_owner', 'assert_pickle_caller',
+                       'log_event')
+     and p.prosecdef;
+
+  if v_secdrf <> 6 then
+    raise exception 'self_check: definer 함수 %개 (기대 6)', v_secdrf using errcode = 'P0001';
+  end if;
+
+  select pg_catalog.string_agg(p.proname, ', ' order by p.proname)
+    into v_badpath
+    from pg_catalog.pg_proc p
+    join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+   where n.nspname in ('public', 'private')
+     and p.proname in ('caller_role', 'is_owner', 'owner_id', 'assert_human_owner',
+                       'assert_pickle_caller', 'log_event')
      and p.prosecdef
      and not exists (
        select 1 from pg_catalog.unnest(p.proconfig) as c(cfg)
-        where c.cfg like 'search_path=%'
-          and pg_catalog.replace(c.cfg, '"', '') = 'search_path='
+        where c.cfg = 'search_path=""'
      );
 
-  if v_tables <> 7 then
-    raise exception 'self_check: tables=% (기대 7)', v_tables using errcode = 'P0001';
-  end if;
-  if v_policy < 25 then
-    raise exception 'self_check: policies=% (기대 25 이상)', v_policy using errcode = 'P0001';
-  end if;
-  if v_trigger <> 7 then
-    raise exception 'self_check: triggers=% (기대 7)', v_trigger using errcode = 'P0001';
-  end if;
-  if v_secdrf > 0 then
-    raise exception 'self_check: search_path 미고정 definer 함수 %개', v_secdrf using errcode = 'P0001';
+  if v_badpath is not null then
+    raise exception 'self_check: search_path 미고정 definer 함수 %', v_badpath using errcode = 'P0001';
   end if;
 
-  raise notice 'self_check: ok — tables=7, policies=%, triggers=7, definer search_path 고정', v_policy;
+  -- (5-2) private 스키마 USAGE: authenticated 는 있어야 하고(RLS 정책 호출), anon 은 없어야 한다
+  if not pg_catalog.has_schema_privilege('authenticated', 'private', 'USAGE') then
+    raise exception 'self_check: authenticated 가 private 스키마 USAGE 를 갖고 있지 않습니다(RLS 정책 평가 실패)'
+      using errcode = 'P0001';
+  end if;
+  if pg_catalog.has_schema_privilege('anon', 'private', 'USAGE') then
+    raise exception 'self_check: anon 이 private 스키마 USAGE 를 갖고 있습니다(기대 없음)' using errcode = 'P0001';
+  end if;
+
+  -- (6) 객체별 권한: authenticated 는 7개 테이블 select 만, anon 은 아무 권한도 없다
+  select pg_catalog.string_agg(x.tbl || ':' || x.priv, ', ')
+    into v_grant_bad
+    from (values
+      ('tasks','INSERT'), ('tasks','UPDATE'), ('tasks','DELETE'), ('tasks','TRUNCATE'),
+      ('projects','INSERT'), ('projects','UPDATE'), ('projects','DELETE'),
+      ('approvals','INSERT'), ('approvals','UPDATE'), ('approvals','DELETE'),
+      ('reports','INSERT'), ('reports','UPDATE'), ('reports','DELETE'),
+      ('knowledge','INSERT'), ('knowledge','UPDATE'), ('knowledge','DELETE'),
+      ('settings','INSERT'), ('settings','UPDATE'), ('settings','DELETE'),
+      ('activity_logs','INSERT'), ('activity_logs','UPDATE'), ('activity_logs','DELETE'),
+      ('activity_logs','TRUNCATE')
+    ) as x(tbl, priv)
+   where pg_catalog.has_table_privilege('authenticated', 'public.' || x.tbl, x.priv);
+
+  if v_grant_bad is not null then
+    raise exception 'self_check: authenticated 쓰기 권한 % (기대 0)', v_grant_bad using errcode = 'P0001';
+  end if;
+
+  select pg_catalog.string_agg(x.tbl || ':' || x.priv, ', ')
+    into v_grant_bad
+    from (values
+      ('tasks','SELECT'), ('tasks','INSERT'), ('tasks','UPDATE'), ('tasks','DELETE'), ('tasks','TRUNCATE'),
+      ('projects','SELECT'), ('projects','INSERT'), ('approvals','SELECT'), ('approvals','INSERT'),
+      ('reports','SELECT'), ('knowledge','SELECT'), ('settings','SELECT'),
+      ('activity_logs','SELECT'), ('activity_logs','INSERT'), ('activity_logs','UPDATE')
+    ) as x(tbl, priv)
+   where pg_catalog.has_table_privilege('anon', 'public.' || x.tbl, x.priv);
+
+  if v_grant_bad is not null then
+    raise exception 'self_check: anon 권한 % (기대 0)', v_grant_bad using errcode = 'P0001';
+  end if;
+
+  if pg_catalog.has_schema_privilege('anon', 'private', 'USAGE') then
+    raise exception 'self_check: anon 이 private 스키마 USAGE 를 갖고 있습니다(기대 없음)' using errcode = 'P0001';
+  end if;
+
+  -- (7) private.app_owners·migration_batches 는 클라이언트 권한 0 + RLS
+  select pg_catalog.string_agg(x.tbl, ', ')
+    into v_grant_bad
+    from pg_catalog.unnest(array['app_owners', 'migration_batches']) as x(tbl)
+   where pg_catalog.has_table_privilege('authenticated', 'private.' || x.tbl, 'SELECT')
+      or pg_catalog.has_table_privilege('authenticated', 'private.' || x.tbl, 'INSERT')
+      or pg_catalog.has_table_privilege('anon', 'private.' || x.tbl, 'SELECT');
+
+  if v_grant_bad is not null then
+    raise exception 'self_check: private 테이블 권한 % (기대 0)', v_grant_bad using errcode = 'P0001';
+  end if;
+
+  select pg_catalog.string_agg(x.tbl, ', ')
+    into v_grant_bad
+    from pg_catalog.unnest(array['app_owners', 'migration_batches']) as x(tbl)
+   where not exists (
+     select 1
+       from pg_catalog.pg_class c
+       join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'private' and c.relname = x.tbl and c.relrowsecurity
+   );
+
+  if v_grant_bad is not null then
+    raise exception 'self_check: private 테이블 RLS 꺼짐 %', v_grant_bad using errcode = 'P0001';
+  end if;
+
+  raise notice 'self_check: ok — tables=7, columns(user_edited·user_modified_at)=ok, policies=25(named·per-object), triggers=7, definer=6(search_path 고정), grants=read-only';
 end $$;
 
 -- =============================================================================
--- 끝. 다음: 02_rpc.sql (쓰기 RPC — 사람용 / 벨라용 분리)
+-- 끝. 다음: 02_rpc.sql (쓰기 RPC — 사람용 / 벨라용 분리, 벨라용은 V1.2 에서 비활성)
 -- =============================================================================
