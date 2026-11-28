@@ -43,10 +43,10 @@
 - `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` — 12행 `localStorage` 매핑표, 이관 JSON 계약, 합성 세트 3종, 드라이런(V1~V12), 롤백, 실패 주입(F1~F7), 12.2 대응표.
 
 ### Verified (2026-11-29, 2차 기준)
-- libpg_query(PG18.6 문법, pglast 8.9)로 3개 파일 **287문장 + plpgsql 본문 79개 + 본문 내 SQL 371개** 검사 → 구문 오류 0.
+- libpg_query(PG18.6 문법, pglast 8.9)로 3개 파일 **288문장 + plpgsql 본문 79개 + 본문 내 SQL 371개 + SQL 함수 본문 5개** 검사 → 구문 오류 0.
 - INSERT/UPDATE 컬럼 이름을 테이블 정의와 대조 → 불일치 0(음성 시험: 없는 컬럼 주입 시 검출).
 - 생성 순서(의존성) 검사 → 위반 0(음성 시험: `log_event` 를 `activity_logs` 앞으로 옮긴 사본에서 검출).
-- `ON CONFLICT` 추론 8곳을 부분 고유 인덱스 정의(조건 포함)와 대조 → 42P10 위험 0.
+- `ON CONFLICT` 추론 대상 **6곳**(부분 인덱스·PK·UNIQUE 제약)을 정의(컬럼·조건)와 대조 → 42P10 위험 0.
 - `pg_catalog.nullif` 등 SQL 특수 구문 한정 0건, `min(uuid)`/`max(uuid)` 0건, `todo`/`doing` 미사용, definer 11개 `search_path` 고정, V1.4 RPC 3개 실행 권한 0.
 
 ### Not verified (정직하게)

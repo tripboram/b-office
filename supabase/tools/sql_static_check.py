@@ -193,7 +193,10 @@ class FileReport:
         self.statements = 0
         self.plpgsql_bodies = 0
         self.plpgsql_namespace_shim = 0
+        self.on_conflict_checked = 0
         self.plpgsql_sql_stmts = 0
+        self.sql_function_bodies = 0
+        self.sql_body_stmts = 0
         self.errors: list[dict] = []
         self.warnings: list[dict] = []
         self.objects: list[tuple[str, str, int]] = []   # (kind, name, stmt_index)
@@ -212,6 +215,7 @@ class Checker:
         self.tables: dict[str, set[str]] = {}          # table -> columns
         self.table_owner: dict[str, str] = {}          # table -> schema
         self.unique_indexes: list[dict] = []
+        self.on_conflict_checked = 0
         self.functions: set[str] = set()               # 'public.f(text)' 형태
         self.types: set[str] = set()
         self.policies: set[str] = set()
@@ -265,7 +269,39 @@ class Checker:
             self.tables[name] = cols
             self.table_owner[name] = schema or "public"
             rep.objects.append(("table", f"{schema or 'public'}.{name}", idx))
-            # 테이블 제약(constraint) 도 컬럼명을 참조하므로 별도 검사는 생략
+            # 테이블 제약(PRIMARY KEY / UNIQUE)도 ON CONFLICT 추론 대상이 된다(인덱스 객체가 아니라 제약으로 존재)
+            for elt in body.get("tableElts", []):
+                if node_kind(elt) != "Constraint":
+                    continue
+                con = elt["Constraint"]
+                ctype = con.get("contype")
+                if ctype not in ("CONSTR_PRIMARY", "CONSTR_UNIQUE"):
+                    continue
+                cols = [string_val(k) for k in con.get("keys", []) if string_val(k)]
+                if not cols and con.get("pkey"):
+                    pass
+                self.unique_indexes.append({
+                    "index": con.get("conname") or f"{name}_pkey",
+                    "table": name,
+                    "columns": cols,
+                    "where": None,
+                    "file": rep.path,
+                })
+            # 컬럼 정의 안에 붙은 primary key / unique
+            for elt in body.get("tableElts", []):
+                if node_kind(elt) != "ColumnDef":
+                    continue
+                col = elt["ColumnDef"]
+                for c in col.get("constraints", []):
+                    con = c.get("Constraint", {})
+                    if con.get("contype") in ("CONSTR_PRIMARY", "CONSTR_UNIQUE"):
+                        self.unique_indexes.append({
+                            "index": con.get("conname") or f"{name}_{col.get('colname')}_key",
+                            "table": name,
+                            "columns": [col.get("colname")],
+                            "where": None,
+                            "file": rep.path,
+                        })
         elif kind == "IndexStmt":
             if body.get("unique"):
                 cols = [inline(ie, "IndexElem").get("name")
@@ -338,6 +374,9 @@ class Checker:
             self.check_plpgsql(rep, raw, line, idx)
         elif kind == "DoStmt":
             self.check_plpgsql(rep, raw, line, idx)
+        # (2-2) SQL 언어 함수 본문 — 생성 시점에 파싱되는 실제 SQL 이다
+        elif kind == "CreateFunctionStmt" and function_language(body) == "sql":
+            self.check_sql_function_body(rep, body, line)
 
     # -- 참조 순서 ---------------------------------------------------------
     def check_references(self, rep: FileReport, kind: str | None, body: dict, raw: str, line: int, idx: int):
@@ -421,13 +460,18 @@ class Checker:
         oc = inline(inline(body.get("onConflictClause"), "OnConflictClause"), "OnConflictClause")
         if not oc:
             return
-        if str(oc.get("action", "")).lower() not in ("onconflictnothing", "onconflictupdate"):
+        # pglast 는 'ONCONFLICT_NOTHING' 처럼 밑줄을 붙여 내보낸다
+        action = str(oc.get("action", "")).replace("_", "").lower()
+        if action not in ("onconflictnothing", "onconflictupdate"):
             return
         table = relation_name(body.get("relation"))
         infer = inline(oc.get("infer"), "InferClause")
+        if not infer.get("indexElems"):
+            return          # ON CONFLICT DO NOTHING (대상 없음) — 추론이 필요 없다
         cols = [inline(ie, "IndexElem").get("name") for ie in infer.get("indexElems", [])]
         cols = [c for c in cols if c]
         where = canon(infer.get("whereClause")) if infer.get("whereClause") else None
+        self.on_conflict_checked += 1
 
         candidates = [i for i in self.unique_indexes if i["table"] == table]
         for cand in candidates:
@@ -493,6 +537,32 @@ class Checker:
                     if m.group(1).lower() in SQL_SPECIAL:
                         rep.error("sql_special_qualified", line,
                                   f"pg_catalog.{m.group(1)}() — SQL 특수 구문은 스키마 한정 불가")
+
+    def check_sql_function_body(self, rep: FileReport, body: dict, line: int):
+        src = function_sql_body(body)
+        if not src:
+            return
+        rep.sql_function_bodies += 1
+        try:
+            inner = json.loads(parser.parse_sql_json(src))
+        except parser.ParseError as exc:
+            rep.warn("sql_body_syntax", line, f"SQL 함수 본문 파싱 불가(파라미터 표기 등): {exc}")
+            return
+        for st in inner.get("stmts", []):
+            wrapper = st.get("stmt", {})
+            k = node_kind(wrapper)
+            b = node_body(wrapper)
+            rep.sql_body_stmts += 1
+            for fc in walk_kind(b, "FuncCall"):
+                names = funcname_list(fc)
+                if len(names) == 2 and names[0] == "pg_catalog" and names[1].lower() in SQL_SPECIAL:
+                    rep.error("sql_special_qualified", line,
+                              f"pg_catalog.{names[1]}() — SQL 특수 구문은 스키마 한정 불가")
+            if k == "InsertStmt":
+                self.check_insert_columns(rep, b, line)
+                self.check_on_conflict(rep, b, line)
+            if k == "UpdateStmt":
+                self.check_update_columns(rep, b, line)
 
     # -- 정규식 보조 검사(본문 텍스트 전체) ---------------------------------
     def check_regex(self, rep: FileReport, sql: str, sql_bytes: bytes):
@@ -566,6 +636,32 @@ def type_name_text(t: Any) -> str:
     return mapping.get(base, base)
 
 
+def function_language(body: dict) -> str:
+    for opt in body.get("options", []):
+        d = opt.get("DefElem", {})
+        if d.get("defname") == "language":
+            return (string_val(d.get("arg")) or "").lower()
+    return ""
+
+
+def function_sql_body(body: dict) -> str | None:
+    """`language sql` 함수의 AS 문자열(본문). 여러 조각이면 마지막 것을 쓴다."""
+    parts: list[str] = []
+    for opt in body.get("options", []):
+        d = opt.get("DefElem", {})
+        if d.get("defname") == "as":
+            arg = d.get("arg")
+            v = string_val(arg)
+            if v is not None:
+                parts.append(v)
+            elif node_kind(arg) == "List":
+                for it in arg["List"].get("items", []):
+                    sv = string_val(it)
+                    if sv is not None:
+                        parts.append(sv)
+    return parts[-1] if parts else None
+
+
 def is_plpgsql(body: dict) -> bool:
     for opt in body.get("options", []):
         d = opt.get("DefElem", {})
@@ -596,6 +692,8 @@ def main(argv: list[str]) -> int:
     for r in reports:
         print(f"\n== {r.path}")
         print(f"   문장 {r.statements}개 / PLpgSQL 본문 {r.plpgsql_bodies}개 / 본문 내 SQL {r.plpgsql_sql_stmts}개")
+        if r.sql_function_bodies:
+            print(f"   SQL 함수 본문 {r.sql_function_bodies}개 / 본문 내 SQL {r.sql_body_stmts}개")
         if r.plpgsql_namespace_shim:
             print(f"   (참고) private. 스키마 한정을 public. 으로 치환해 파싱한 본문 {r.plpgsql_namespace_shim}개"
                   f" — libpg_query 의 비-public 스키마 표현식 한계, 원문 SQL 은 그대로다")
@@ -611,7 +709,8 @@ def main(argv: list[str]) -> int:
         if len(r.warnings) > 40:
             print(f"   … WARN {len(r.warnings) - 40}건 더 있음(JSON 참고)")
 
-    print(f"\n총계: ERROR {total_errors} / WARN {total_warns}")
+    print(f"\nON CONFLICT 추론 대상 검사: {checker.on_conflict_checked}곳")
+    print(f"총계: ERROR {total_errors} / WARN {total_warns}")
 
     if args.json_path:
         out = {
@@ -623,12 +722,15 @@ def main(argv: list[str]) -> int:
                     "plpgsql_bodies": r.plpgsql_bodies,
                     "plpgsql_namespace_shim": r.plpgsql_namespace_shim,
                     "plpgsql_sql_statements": r.plpgsql_sql_stmts,
+                    "sql_function_bodies": r.sql_function_bodies,
+                    "sql_function_statements": r.sql_body_stmts,
                     "statement_kinds": r.counts,
                     "errors": r.errors,
                     "warnings": r.warnings,
                 }
                 for r in reports
             ],
+            "on_conflict_targets_checked": checker.on_conflict_checked,
             "total_errors": total_errors,
             "total_warnings": total_warns,
             "catalog": {

@@ -160,10 +160,10 @@ CEO가 `b-office-staging`(`https://adqnpldmoqmzrvjcwxl.supabase.co`, Northeast A
 
 | 항목 | 방법 | 결과 |
 |---|---|---|
-| 구문 | libpg_query(PG18.6 문법, pglast 8.9)로 3개 파일 **287문장 + plpgsql 본문 79개 + 본문 내 SQL 371개** 검사 | ✅ 오류 0 |
+| 구문 | libpg_query(PG18.6 문법, pglast 8.9)로 3개 파일 **288문장 + plpgsql 본문 79개 + 본문 내 SQL 371개 + SQL 함수 본문 5개** 검사 | ✅ 오류 0 |
 | 컬럼 | INSERT/UPDATE 문장의 컬럼명을 테이블 정의와 대조(음성 시험 포함) | ✅ 불일치 0 |
 | 생성 순서 | 참조 객체가 먼저 정의됐는지 검사(`log_event` 를 앞으로 옮긴 사본으로 검출 확인) | ✅ 위반 0 |
-| `ON CONFLICT` 추론 | 8곳을 부분 고유 인덱스 정의(조건 포함)와 대조 | ✅ 42P10 위험 0 |
+| `ON CONFLICT` 추론 | **6곳**(부분 인덱스·PK·UNIQUE)을 정의(컬럼·조건)와 대조 | ✅ 42P10 위험 0 |
 | SQL 표기 | `pg_catalog.nullif` 등 특수 구문 한정 0건, `min(uuid)`/`max(uuid)` 0건 | ✅ |
 | 상태값 | `todo`/`doing` 미사용, enum 5값 | ✅ |
 | definer 규율 | 11개 RPC 모두 `security definer` + `search_path` 고정, V1.4 3개는 실행 권한 0 | ✅ |

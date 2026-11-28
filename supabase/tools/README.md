@@ -23,6 +23,7 @@ python3 supabase/tools/sql_static_check.py \
 |---|---|
 | 구문 | 문장 단위 `libpg_query` 파싱(PG18 문법) |
 | plpgsql | `CREATE FUNCTION`·`DO` 본문 파싱 + 본문 안의 SQL 문장 재파싱 |
+| SQL 함수 | `language sql` 함수 본문을 SQL 로 파싱(생성 시점에 실제로 해석됨) |
 | `sql_special_qualified` | `pg_catalog.nullif`·`coalesce`·`cast`·`extract`·`current_timestamp` 등 **문법 요소를 스키마 한정**한 경우 |
 | `uuid_aggregate` | `min(uuid)`·`max(uuid)` — PostgreSQL 에 없는 집계 |
 | `dependency_order` | 참조 객체가 나중에 만들어지는 경우. SQL 함수 본문·인덱스·트리거·정책은 생성 시점 검사(ERROR), plpgsql 본문은 실행 시점이라 WARN |
@@ -46,3 +47,4 @@ python3 supabase/tools/sql_static_check.py \
 | `private.log_event` 를 `activity_logs` 앞으로 이동 | `dependency_order: public.activity_logs(…)` ERROR |
 | `insert into public.settings (…, no_such_col)` | `column_unknown: INSERT settings: 없는 컬럼 'no_such_col'` ERROR |
 | `nullif` → `pg_catalog.nullif` | `sql_special_qualified` ERROR |
+| `on conflict (a,b) where a is not null` 의 조건을 다른 것으로 바꿈 | `on_conflict_inference: 조건이 인덱스 정의와 다르다` ERROR |
