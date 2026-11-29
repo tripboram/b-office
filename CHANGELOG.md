@@ -7,6 +7,38 @@
 
 ## [Unreleased]
 
+### Fixed (2026-11-29, V1.2 H1~H4 — Cel CTO 「G1~G7 검수 및 04 SQL 최종 보완」 반영, `dev` 전용)
+
+**H1 — 신규 설정 동시 생성 (`04` SQL · `index.html`)**
+- `private.import_setting_guarded` 가 `expected_version = 0`(신규)을 명시적으로 받는다. 행이 없으면 만들고,
+  두 세션이 같은 `(owner, key)` 를 동시에 만들면 진 쪽의 `unique_violation` 을 **서버 오류로 넘기지 않고**
+  (서브트랜잭션에서 잡아) 이긴 설정을 보존한 채 `conflict` 로 돌려준다.
+- `expected_version > 0` 인데 행이 없으면 **만들지 않고** `conflict`(row_missing)로 돌려준다(자동 생성 금지).
+- 앱은 미리보기에 없던 신규 설정도 `setting_versions[key] = 0` 으로 보낸다(`buildMigPayload`).
+
+**H2 — 신규 업무 동시 생성 (`04` SQL · `index.html`)**
+- `import_local_backup` 6-a 의 `unique_violation` 처리에서 `conflict` 증가만 하던 것을 `version_conflict` 와
+  `conflicts[]` 상세(`legacy_id`·승자 `id`·양쪽 version·`reason: concurrent_create`)로 함께 돌려준다.
+- `expected_version > 0` 인데 행이 없으면 **만들지 않고** `row_missing` 충돌로 돌려준다(삭제된 업무 자동 복원 금지 유지).
+- 앱은 충돌 건수를 `conflicts[]` 길이로 세고(두 카운터가 겹칠 수 있다), 행이 사라진 항목은 **자동으로 만들지 않고**
+  장부에 남겨 대표가 [이 기기 값으로 만들기]/[이 기기 값 버리기]를 고르기 전에는 이전 완료로 마감하지 않는다.
+
+**H3 — 보호 규칙의 서버 수준 강제 (`04` SQL · 테스트 일괄 갱신)**
+- version 없는 payload 의 하위 호환 경로를 제거했다: `tasks[].expected_version`(정수 0 이상)과,
+  payload 가 담은 설정마다 `setting_versions[key]` 가 없으면 `22023` 으로 **거부**하고 아무것도 쓰지 않는다.
+- 이미 끝난 배치의 같은 payload 재실행(replay)은 검증 **전에** 끝나므로 예전 payload 의 replay 멱등성은 그대로다.
+- `http_security_check.html`(N10~N12 추가) · `migration_dryrun.py`(V12~V14 추가) · `concurrency_driver.py`(C4·C5 추가) ·
+  `browser_test_v12.py` · `browser_test_g1_g7.py` · `mock_supabase.py` 를 강제 규칙에 맞게 갱신했다.
+
+**H4 — SQL 적용·롤백 안전성 (`04` SQL · 롤백 SQL · 가이드)**
+- `04_v12_import_concurrency_protection.sql` 과 롤백 SQL 을 **명시적 `BEGIN; … COMMIT;`** 로 감싸
+  [함수 변경 + 권한 변경 + 자기점검]을 단일 트랜잭션으로 묶었다. 자기점검(정의·권한·가드 문구) 실패 시 부분 설치가 남지 않는다.
+- `04_v12_import_concurrency_protection_verify.sql`(읽기 전용) 신설 — STATE(APPLIED/PARTIAL/ROLLED_BACK/UNKNOWN),
+  정의 md5·가드·권한, 데이터 행 수·지문(NOTICE)을 적용 전/후에 비교한다. 실패 시 **무조건 롤백이 아니라 상태부터 확인**하도록
+  `docs/CEO_STAGING_SQL_GUIDE.md` 3-3 절을 다시 썼다.
+- `supabase/tools/local_pg_verify.py` 신설 — 로컬 PostgreSQL 16(부트스트랩 모드, 스테이징 접속 없음)에서
+  01→02→04 를 실제로 적용해 H1~H4 를 **실제 동시 세션**으로 검증한다(33/33 PASS).
+
 ### Fixed (2026-11-29, V1.2 G1~G7 — Cel CTO 「실제 환경 검수 결과 및 최종 수정 지시서」 반영, `dev` 전용)
 
 **G1 — 초기 체크리스트가 사라지던 문제 (`index.html`)**

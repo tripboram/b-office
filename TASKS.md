@@ -2,11 +2,31 @@
 
 상태 범례: ✅ 완료 · 🟡 완료(검토 대기) · 🔄 진행 중 · ⬜ 대기 · ⛔ 보류 · ⚠️ 미검증
 
-기준 브랜치: `dev` (V1.2 G1~G7 반영) · 운영 태그: `v1.1.0`(`743f5bc`) · 최종 갱신: 2026-11-29
+기준 브랜치: `dev` (V1.2 G1~G7 · H1~H4 반영) · 운영 태그: `v1.1.0`(`743f5bc`) · 최종 갱신: 2026-11-29
 구성: **CEO**(대표) · **CHIEF & COO** Bella(벨라) · **CTO & CSO** Celeste(셀레스테, Cel)
 
 ---
 
+
+## V1.2 — H1~H4 04 SQL 최종 보완 · 재검증 (2026-11-29, Cel CTO 「G1~G7 검수 및 04 SQL 최종 보완」 반영)
+
+기준: `dev @ 45ddaf9` → 이번 커밋. **`main` 병합·운영 배포 없음**, `01~03` 재설치 없음(04 증분만), 실제 업무 데이터 이전 없음.
+
+| # | 지시 | 결과 | 근거 |
+|---|---|---|---|
+| H1 | 신규 설정 동시 생성 — expected_version=0, unique_violation을 충돌로, expected>0+행 없음은 생성 금지 | ✅ | `supabase/04_…sql` `private.import_setting_guarded`, `index.html` `buildMigPayload` |
+| H2 | 신규 업무 동시 생성 — version_conflict + conflicts[] 상세(승자 id·version), 행 소실 충돌, 복원 금지 유지 | ✅ | `04_…sql` 6-a, `index.html` `registerImportConflicts`·`resolveMissingMig` |
+| H3 | 서버 수준 필수 version 강제 + 테스트 일괄 갱신 | ✅ | `04_…sql` (2-b), `http_security_check.html`(N10~N12), `migration_dryrun.py`(V12~V14), `concurrency_driver.py`(C4·C5), `mock_supabase.py`, `browser_test_v12.py`, `browser_test_g1_g7.py` |
+| H4 | 적용·롤백 단일 트랜잭션 + 전/후 확인 쿼리·절차 | ✅ | `04_…sql`/`04_…_rollback.sql` BEGIN…COMMIT + 자기점검, `04_…_verify.sql` 신설, `docs/CEO_STAGING_SQL_GUIDE.md` 3-3 |
+| — | 실DB 검증(로컬 PostgreSQL 16.2, 스테이징 아님) | ✅ **33/33 PASS** | `supabase/tools/local_pg_verify.py` |
+| — | 회귀·G1~G7 테스트 | ✅ **219/219 · 98/98 PASS** | `browser_test_v12.py`, `browser_test_g1_g7.py` |
+| — | 이관 드라이런 | ✅ 28/28 | `migration_dryrun.py` |
+| — | 정적 검사 · 음성 시험 · 드리프트 | ✅ ERROR 0 · 3/3 · 04 일치 | `sql_static_check.py`, `negative_tests.py`, `build_04_sql.py --check` |
+
+- 미검증(그대로 남긴 것): 실제 스테이징에 **04 개정판 실행**, 실제 대표 계정으로 N10~N12 실행, iPhone 실기 Safari.
+- 제약: `03_verify_security_and_concurrency.sql` 은 04 이전 payload 계약으로 작성되어 있어 **04 적용 뒤 재실행하면 B 계열이 22023 으로 실패**한다(의도된 강제). 실행 순서는 `03 → 04`.
+
+---
 
 ## V1.2 — G1~G7 결함 수정 · 증분 SQL (2026-11-29, Cel CTO 「실제 환경 검수 결과 및 최종 수정 지시서」 반영)
 

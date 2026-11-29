@@ -1756,6 +1756,8 @@ V1.0~V1.1의 저장 데이터에는 항목별 변경 시각이 없다. 따라서
 
 - **삭제된 항목은 되살리지 않는다.** `deleted_at IS NOT NULL` 인 `legacy_id` 는 `skipped_deleted` 로 집계하고 손대지 않는다. 복원은 대표가 `restore_task(p_id, p_expected_version)` 로 **명시적으로** 한다(감사 로그 `task.restore`).
 - **파트 변경은 조용히 무시하지 않는다.** 이관이 만든 그대로인 행이면 `part_id` 변경을 반영하고 `part_changed` 로 보고한다.
+- **신규 동시 생성과 행 소실(04 · H1~H3).** 두 세션이 같은 `legacy_id`(업무)나 같은 `(owner, key)`(설정)를 **동시에** 만들면, 진 쪽의 INSERT 는 `unique_violation` 이 된다. 04 는 이것을 서버 오류(500)로 넘기지 않고 **충돌**로 돌려준다 — 이긴 행을 그대로 두고 `conflicts[]` 에 `legacy_id`/`key`·승자 `id`·양쪽 version·`reason`(`concurrent_create`/`new_row_exists`)을 남긴다. `expected_version > 0` 인데 행이 없으면(사라짐) **만들지 않고** `row_missing` 충돌로 돌려준다 — 삭제된 항목을 되살리지 않는 규칙(위)과 같은 원칙이다.
+- **version 은 서버가 필수로 검증한다(04 · H3).** `tasks[].expected_version` 과, payload 가 담은 설정마다 `setting_versions[key]` 가 없으면 `22023` 으로 거부한다(02 의 무검증 덮어쓰기로 돌아가지 않는다). 이미 끝난 배치의 같은 payload 재실행(replay)은 이 검증 전에 끝나므로 예전 payload 도 그대로 동작한다.
 - **설정도 같은 규칙**이다. 모션·링크·메모는 `settings.user_edited = true` 면 건드리지 않고(`settings_protected`), 값이 같으면 쓰지 않는다(`settings_unchanged`). 이관이 쓴 값은 `user_edited = false` 로 되돌려 둔다("사용자 편집"이 아니다).
 - 부분 고유 인덱스 `tasks_owner_legacy_uidx(owner_id, legacy_id) where legacy_id is not null` 은 그대로 쓴다(소프트 삭제된 행과 같은 `legacy_id` 로 **새 행이 생기지 않게** 하기 위해 `deleted_at` 조건을 넣지 않는다). `ON CONFLICT` 추론은 `create_task`·`create_approval`·`activity_logs` 멱등 인덱스에서 계속 쓰이며, 조건 문자열을 인덱스 정의와 똑같이 맞춘다(42P10 방지).
 - 실제 구현은 `ON CONFLICT DO UPDATE` 한 문장이 아니라 **행을 잠그고 상태를 분류하는 절차**다(아래 요지). 그래야 "삭제됨/편집됨/무변경"을 각각 세어 보고할 수 있다.

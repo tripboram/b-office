@@ -343,12 +343,14 @@ FORBIDDEN  Resource not accessible by integration
 |---|---|---|
 | `supabase/01_schema.sql` | 스키마·enum·인덱스·트리거·RLS·권한·`private` 헬퍼·시드 + 적용 자기점검 | 1회(재실행 안전) |
 | `supabase/02_rpc.sql` | RPC 11개(사람용 8 · V1.4용 3은 **정의만, 실행 권한 0**) + 권한 + 자기점검 | 1회(재실행 안전) |
-| `supabase/04_v12_import_concurrency_protection.sql` | **증분(2026-11-29, G6)** — 01~03 재실행 없이 함수만 교체. `import_local_backup` 이 payload 의 `expected_version`/`setting_versions` 를 행 잠금 뒤 대조해 승인 뒤 서버 변경을 **덮지 않고** `conflicts[]` 로 돌려준다 | 1회(재실행 안전) |
-| `supabase/04_v12_import_concurrency_protection_rollback.sql` | 04 되돌리기 — 02 의 `import_local_backup` 정의를 **바이트 그대로** 복원하고 `private.import_setting_guarded` 를 제거 | 필요 시 |
+| `supabase/04_v12_import_concurrency_protection.sql` | **증분(2026-11-29, G6 + H1~H4)** — 01~03 재실행 없이 함수만 교체하고 **단일 트랜잭션(BEGIN…COMMIT)** 으로 [함수 + 권한 + 자기점검]을 묶는다. ① payload 의 `expected_version`/`setting_versions` 를 행 잠금 뒤 대조해 승인 뒤 서버 변경을 **덮지 않고** `conflicts[]` 로 돌려준다 ② 신규 설정·업무의 **동시 INSERT(unique_violation)를 서버 오류가 아니라 충돌**로 돌려준다(이긴 행 보존) ③ `expected_version > 0` 인데 행이 없으면 **만들지 않는다**(자동 복원 금지) ④ version 없는 payload 는 `22023` 으로 **거부**한다(02 규칙으로 돌아가지 않음). 같은 batch·같은 payload 의 replay 는 검증 **전에** 끝나 예전 payload 도 그대로 동작 | 1회(재실행 안전) |
+| `supabase/04_v12_import_concurrency_protection_verify.sql` | 04 적용 **전/후 확인(읽기 전용)** — STATE(APPLIED/PARTIAL/ROLLED_BACK/UNKNOWN) · 정의 md5 · 가드 유무 · 권한 · 데이터 행 수·지문(NOTICE). 전/후 지문이 같아야 한다 | 적용 전·후 |
+| `supabase/04_v12_import_concurrency_protection_rollback.sql` | 04 되돌리기 — 02 의 `import_local_backup` 정의를 **바이트 그대로** 복원하고 `private.import_setting_guarded` 를 제거. **단일 트랜잭션 + 자기점검**(실패하면 되돌림 자체가 취소된다) | 필요 시 |
 | `supabase/03_verify_security_and_concurrency.sql` | 스테이징 전용 검증 **53개 검사**(S20·B26·C06·Z01). 검증 본문 전체가 **단일 트랜잭션이고 항상 롤백**된다(sentinel 예외) — 실행 흔적 0, 롤백 뒤 Z01 이 네 테이블의 행 수·내용·version 해시 불변을 증명한다 | 검증할 때마다 |
 | `supabase/tools/sql_static_check.py` | 재현 가능한 정적 검사(구문·plpgsql·생성 순서·`ON CONFLICT`·컬럼) | SQL 변경 시마다 |
 | `supabase/tools/verify_import_concurrency.sh` | 별도 psql 세션 2개의 동시 이관 시험(같은 batch 동일/상이 payload, 재시도, 장부·감사 로그) | 스테이징에서 1회(DB 직결) |
-| `supabase/tools/concurrency_driver.py` | DB 비밀번호 없이 같은 경쟁을 RPC 로 재현하는 대안(대표 JWT 사용) | 스테이징에서 1회 |
+| `supabase/tools/concurrency_driver.py` | DB 비밀번호 없이 같은 경쟁을 RPC 로 재현하는 대안(대표 JWT 사용). H2(동시 신규 생성) 신호까지 판정 | 스테이징에서 1회 |
+| `supabase/tools/local_pg_verify.py` | **로컬 PostgreSQL 16 실검증** — 부트스트랩 모드로 클러스터를 만들어 01→02→04 를 적용하고 H1~H4(동시 INSERT 경쟁·행 소실·필수 version·적용/롤백 원자성)를 실제 세션 2개로 확인. 스테이징 접속 없음 | 도구 변경 시마다 |
 | `supabase/tools/http_security_check.py` · `.html` | 실제 HTTP 익명/키/소유자 세션 검증(CLI·브라우저 패널) | 스테이징에서 수시 |
 | `supabase/tools/browser_test_v12.py` | 로그인·동기화·오프라인·충돌·회귀·모바일 실제 Chromium 검증(테스트 대역 사용) | 프런트엔드 변경 시 |
 | `supabase/tools/migration_dryrun.py` | 합성 JSON 이관 드라이런(매핑·중복·보호·재이관·원자성) | 이관 로직 변경 시 |

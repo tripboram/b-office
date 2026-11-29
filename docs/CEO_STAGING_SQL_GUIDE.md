@@ -8,7 +8,11 @@
   - `supabase/01_schema.sql` — 스키마·RLS·트리거·헬퍼 함수·소유자 등록 (약 1분)
   - `supabase/02_rpc.sql` — 쓰기 RPC 8개(사람용) + V1.4용 3개(비활성) (약 1분)
   - `supabase/03_verify_security_and_concurrency.sql` — 자동 검증 53항목 (약 10초)
+  - `supabase/04_v12_import_concurrency_protection.sql` — 증분: 이관 동시성 보호(H1~H4, 단일 트랜잭션)
+  - `supabase/04_v12_import_concurrency_protection_verify.sql` — **읽기 전용** 04 적용 전/후 확인
+  - `supabase/04_v12_import_concurrency_protection_rollback.sql` — 04 되돌리기(단일 트랜잭션)
   - `supabase/tools/sql_static_check.py` — 실행 전 문법·구조 검사(선택, DB 불필요)
+  - `supabase/tools/local_pg_verify.py` — 로컬 PostgreSQL 로 H1~H4 를 실제 실행 검증(스테이징 접속 없음)
 
 ---
 
@@ -102,16 +106,45 @@ c_owner text := '<CEO_TEST_USER_UUID>';   -- ← 실행할 때만 대표 계정 
   ```
 - 실패 시: `missing_object: ...` 면 01 이 먼저 적용됐는지 확인한다.
 
-### 3-3) `04_v12_import_concurrency_protection.sql`  ← **V1.2 G6 (증분, 선택이지만 배포 전 필수 확인)**
+### 3-3) `04_v12_import_concurrency_protection.sql`  ← **V1.2 G6 + H1~H4 (증분, 배포 전 필수 확인)**
 
-- 01~03 이 적용된 상태에서 **함수만 교체**한다. 테이블·데이터·기존 01~03 을 다시 실행하지 않는다.
-- 기대 결과: 마지막에 `g6_self_check: ok — 04 증분 마이그레이션 적용됨(설정/업무 이관 version 대조, 충돌 보존)` NOTICE.
+**순서: 04 는 `03` 다음에 실행한다.** (`03` 의 이관 검사 payload 는 04 이전 계약으로 작성되어 있다 — 3-4절 참고)
+
+1. **(전) 확인** — `04_v12_import_concurrency_protection_verify.sql` 전체를 실행하고 첫 줄과 지문을 적어 둔다.
+   ```
+   STATE                      | ROLLED_BACK — 02 정의(04 미적용)
+   DEFINITION_MD5             | <값>
+   DATA_FINGERPRINT(tasks)    | <값>
+   DATA_FINGERPRINT(settings) | <값>
+   ```
+2. **적용** — `04_v12_import_concurrency_protection.sql` 전체를 붙여 넣고 한 번에 실행한다.
+   이 파일은 **하나의 트랜잭션**이다: 함수 변경 → 권한 변경 → 자기점검. 중간에 실패하면 아무것도 적용되지 않는다.
+   - 기대 결과 notice: `h_self_check: ok — 04(H1~H4) 적용됨 (설정/업무 version 대조, 신규 동시 생성·행 소실은 충돌 보존, 필수 version)`
+3. **(후) 확인** — verify 파일을 다시 실행한다.
+   - `STATE = APPLIED`
+   - `DATA_FINGERPRINT(tasks/settings)` 가 1)과 **같아야 한다**(04 는 테이블을 바꾸지 않는다).
+4. **실패했을 때** — **곧바로 롤백하지 않는다.** 먼저 verify 로 상태를 본다.
+
+| verify STATE | 뜻 | 다음 행동 |
+|---|---|---|
+| `APPLIED` | 정상 적용 | 그대로 진행 |
+| `ROLLED_BACK` | 02 상태(04 미적용) | 오류 메시지를 보관하고 2)를 다시 실행 |
+| `PARTIAL` | 일부만 들어감 | `04_v12_import_concurrency_protection_rollback.sql` 실행(02 정의로 복원) → 다시 2) |
+| `UNKNOWN` | 01/02 미적용 | `01`·`02` 상태를 먼저 확인(0절) |
+
 - 하는 일: `public.import_local_backup` 이 payload 의 `expected_version`/`setting_versions` 를 **행 잠금 뒤 원자적으로 대조**한다.
   승인(미리보기) 뒤 서버가 바뀐 항목은 **덮지 않고** `version_conflict`/`conflicts` 로 돌려준다.
-- 되돌리기: `04_v12_import_concurrency_protection_rollback.sql` (02 의 원래 함수 정의를 그대로 복원, `private.import_setting_guarded` 제거).
+  신규 설정·업무를 두 세션이 **동시에** 만들면 진 쪽은 서버 오류(500)가 아니라 **충돌**을 받는다.
+  `expected_version > 0` 인데 행이 없으면 **만들지 않는다**(자동 복원 금지).
+  version 없는 payload 는 `22023` 으로 **거부**한다(02 규칙으로 돌아가지 않는다).
+- 되돌리기: `04_v12_import_concurrency_protection_rollback.sql` — 02 의 원래 함수 정의를 그대로 복원하고
+  `private.import_setting_guarded` 를 제거한다. **롤백도 단일 트랜잭션 + 자기점검**이라, 실패하면 되돌림 자체가 취소된다.
 - 생성기·드리프트 검사: `python3 supabase/tools/build_04_sql.py --check` (02 와 어긋나면 exit 1).
 
 ### 3-4) `03_verify_security_and_concurrency.sql`
+> **04 를 적용한 뒤에는 `03` 을 다시 실행하지 않는다.** `03` 의 이관 검사(B 계열)는 04 이전 계약(version 없는 payload)으로
+> 작성되어 있어, 04 적용 뒤에는 `22023 invalid_payload` 로 실패한다(의도된 강제). 04 이후 확인은
+> `04_…_verify.sql`·`http_security_check.html`(N1~N12)·`local_pg_verify.py` 가 담당한다.
 - 기대 결과: **마지막 SELECT 결과 표**
   - 첫 줄: `0 FAIL / 0 SKIP / 53 PASS` (권장) — SKIP 이 있으면 그 줄이 "SKIP 은 통과가 아니다"라고 표시한다.
   - 마지막 줄: `Z01 PASS — ROLLBACK 후 기존 데이터 불변(...)`
