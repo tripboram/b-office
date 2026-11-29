@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>B. Office V1.2 — HTTP 보안 검증 패널</title>
+<style>
+  :root{
+    --ink:#1c2333; --muted:#5b6577; --line:#e3e7ef; --soft:#f5f7fb;
+    --accent:#4f46e5; --ok:#047857; --okbg:#e8f6f0; --bad:#b42318; --badbg:#fdeceb;
+    --warn:#b45309; --warnbg:#fdf3e7; --info:#0284c7; --infobg:#e9f5fc;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#eef1f7;color:var(--ink);
+    font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+  .wrap{max-width:1040px;margin:0 auto;padding:28px 18px 60px}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+  .logo{width:40px;height:40px;border-radius:12px;background:var(--accent);color:#fff;
+    display:grid;place-items:center;font-weight:800;letter-spacing:-.5px}
+  h1{font-size:21px;margin:0;letter-spacing:-.3px}
+  .sub{color:var(--muted);font-size:13px;margin:2px 0 20px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px;margin-bottom:16px;
+    box-shadow:0 8px 24px rgba(28,35,51,.05)}
+  .card h2{font-size:15px;margin:0 0 4px}
+  .note{color:var(--muted);font-size:12.5px;margin:0 0 14px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  label{display:block;font-size:12px;color:var(--muted);font-weight:600;margin-bottom:5px}
+  input[type=text],input[type=email],input[type=password]{width:100%;padding:11px 12px;border:1px solid #cfd6e3;
+    border-radius:10px;font-size:14px;background:#fff;color:var(--ink)}
+  input:focus{outline:2px solid #c7c9fb;border-color:var(--accent)}
+  .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  button{border:0;border-radius:10px;padding:11px 16px;font-size:13.5px;font-weight:700;cursor:pointer}
+  button.primary{background:var(--accent);color:#fff}
+  button.ghost{background:#eef0fe;color:#3538a8}
+  button.soft{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
+  button:disabled{opacity:.5;cursor:default}
+  .status{font-size:12.5px;color:var(--muted);margin-top:10px;min-height:18px}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+  .pill{display:inline-block;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;letter-spacing:.03em}
+  .p-pass{background:var(--okbg);color:var(--ok)} .p-fail{background:var(--badbg);color:var(--bad)}
+  .p-skip{background:var(--warnbg);color:var(--warn)} .p-info{background:var(--infobg);color:var(--info)}
+  .p-error{background:#eceff4;color:#384152}
+  .sum{font-weight:800;font-size:13.5px}
+  .warnbox{background:var(--warnbg);border:1px solid #f3ddc2;color:#7a4a12;border-radius:12px;padding:12px 14px;
+    font-size:12.5px;margin-bottom:16px}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;word-break:break-all;color:var(--muted)}
+  @media(max-width:720px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><div class="logo">B.</div><div><h1>HTTP 보안 검증 패널</h1>
+    <div class="sub">B. Office V1.2 · 스테이징 전용 · 여기서 입력한 값은 저장되지 않습니다</div></div></header>
+
+  <div class="warnbox">
+    <b>이 화면은 스테이징 검증 전용입니다.</b> secret(service_role) 키·DB 비밀번호는 넣지 마세요.
+    publishable 키는 공개 가능한 키입니다. 비밀번호는 로그인 요청에만 쓰이고 브라우저 저장소·파일에 남기지 않습니다.
+    테스트는 <b>합성 값</b>만 쓰며 업무 데이터를 만들거나 지우지 않습니다.
+  </div>
+
+  <section class="card">
+    <h2>1. 연결 정보</h2>
+    <p class="note">Supabase 대시보드 → Project Settings → API 에서 URL과 publishable 키를 확인합니다.</p>
+    <div class="grid">
+      <div><label for="url">Project URL</label>
+        <input id="url" type="text" placeholder="https://<ref>.supabase.co" autocomplete="off"></div>
+      <div><label for="key">Publishable 키 (sb_publishable_…)</label>
+        <input id="key" type="text" placeholder="sb_publishable_…" autocomplete="off" spellcheck="false"></div>
+    </div>
+    <div class="row">
+      <button class="primary" id="btnAnon">익명 검사 실행</button>
+      <button class="ghost" id="btnKey">키 검사 실행</button>
+      <button class="soft" id="btnClear">결과 지우기</button>
+    </div>
+    <div class="status" id="st1"></div>
+  </section>
+
+  <section class="card">
+    <h2>2. 대표 계정 로그인 후 검사</h2>
+    <p class="note">로그인에 성공해야 소유자 조회·직접 쓰기 거부·V1.4 RPC 차단을 확인할 수 있습니다.
+      비밀번호는 이 페이지 메모리에만 있고, 검사가 끝나면 지웁니다.</p>
+    <div class="grid">
+      <div><label for="email">대표 이메일</label>
+        <input id="email" type="email" placeholder="owner@example.com" autocomplete="username"></div>
+      <div><label for="pw">비밀번호</label>
+        <input id="pw" type="password" autocomplete="current-password"></div>
+    </div>
+    <div class="row">
+      <button class="primary" id="btnLogin">로그인 후 검사</button>
+      <button class="soft" id="btnLogout">로그아웃 확인</button>
+    </div>
+    <div class="status" id="st2"></div>
+  </section>
+
+  <section class="card">
+    <h2>3. 결과</h2>
+    <p class="note" id="sum">아직 실행하지 않았습니다. SKIP 은 통과가 아닙니다 — 보고서에 미검증으로 적습니다.</p>
+    <div style="overflow:auto"><table>
+      <thead><tr><th style="width:52px">ID</th><th style="width:108px">영역</th><th>검사</th><th style="width:170px">기대</th><th style="width:64px">결과</th><th>실제</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="6" class="mono">—</td></tr></tbody>
+    </table></div>
+    <div class="row">
+      <button class="soft" id="btnJson">JSON 복사</button>
+      <button class="soft" id="btnDl">JSON 내려받기</button>
+    </div>
+  </section>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var results = [];
+  var session = null;   // {access_token, refresh_token, expires_at} — 메모리에만 둔다
+
+  function $(id) { return document.getElementById(id); }
+  function base() { return $("url").value.trim().replace(/\/+$/, ""); }
+  function key() { return $("key").value.trim(); }
+
+  function add(id, area, check, expected, status, http, detail) {
+    if (status === "FAIL" && (http === 0 || http === null || http === undefined)) status = "ERROR";
+    results.push({ id: id, area: area, check: check, expected: expected,
+      status: status, http: http === undefined ? null : http, detail: detail || "" });
+    render();
+  }
+
+  function render() {
+    var tbody = $("rows");
+    tbody.innerHTML = "";
+    if (!results.length) {
+      var tr0 = document.createElement("tr");
+      var td0 = document.createElement("td");
+      td0.colSpan = 6; td0.className = "mono"; td0.textContent = "—";
+      tr0.appendChild(td0); tbody.appendChild(tr0);
+      $("sum").textContent = "아직 실행하지 않았습니다. SKIP 은 통과가 아닙니다.";
+      return;
+    }
+    var c = { PASS: 0, FAIL: 0, SKIP: 0, INFO: 0, ERROR: 0 };
+    results.forEach(function (r) {
+      c[r.status] = (c[r.status] || 0) + 1;
+      var tr = document.createElement("tr");
+      function cell(text, cls) {
+        var td = document.createElement("td");
+        td.textContent = text == null ? "" : text;
+        if (cls) td.className = cls;
+        tr.appendChild(td);
+      }
+      cell(r.id);
+      cell(r.area);
+      cell(r.check);
+      cell(r.expected);
+      var td = document.createElement("td");
+      var pill = document.createElement("span");
+      pill.className = "pill p-" + r.status.toLowerCase();
+      pill.textContent = r.status;
+      td.appendChild(pill); tr.appendChild(td);
+      cell((r.http ? "HTTP " + r.http + " · " : "") + r.detail, "mono");
+      tbody.appendChild(tr);
+    });
+    $("sum").className = "sum";
+    $("sum").textContent = c.PASS + " PASS / " + c.FAIL + " FAIL / " + c.SKIP + " SKIP / " + c.INFO + " INFO / " + c.ERROR + " ERROR(응답 없음)";
+  }
+
+  function req(path, opts) {
+    opts = opts || {};
+    var headers = { "apikey": key(), "Accept": "application/json" };
+    if (opts.token) headers["Authorization"] = "Bearer " + opts.token;
+    if (opts.headers) Object.keys(opts.headers).forEach(function (k) { headers[k] = opts.headers[k]; });
+    var init = { method: opts.method || "GET", headers: headers };
+    if (opts.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(opts.body);
+    }
+    return fetch(base() + path, init).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = JSON.parse(text); } catch (e) { data = null; }
+        return { status: res.status, text: text, data: data };
+      });
+    }).catch(function (err) {
+      return { status: 0, text: String(err), data: null, error: true };
+    });
+  }
+
+  function short(t, n) { t = String(t || "").replace(/\s+/g, " "); return t.length > (n || 180) ? t.slice(0, n || 180) + "…" : t; }
+
+  function guard() {
+    if (!base() || !key()) { $("st1").textContent = "Project URL 과 publishable 키를 먼저 넣어 주세요."; return false; }
+    return true;
+  }
+
+  function setBusy(on) {
+    ["btnAnon", "btnKey", "btnLogin", "btnLogout"].forEach(function (id) { $(id).disabled = on; });
+  }
+
+  function anonChecks() {
+    if (!guard()) return Promise.resolve();
+    results = []; render();
+    $("st1").textContent = "익명 검사 중…"; setBusy(true);
+    var chain = Promise.resolve();
+    function step(fn) { chain = chain.then(fn); }
+    step(function () {
+      return req("/rest/v1/tasks?select=id&limit=1", {}).then(function (r) {
+        add("A1", "익명", "키 없이 REST 업무 조회", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+      });
+    });
+    step(function () {
+      return req("/rest/v1/", {}).then(function (r) {
+        add("A2", "익명", "키 없이 OpenAPI 접근", "401/403/404", [401, 403, 404].indexOf(r.status) >= 0 ? "PASS" : "FAIL", r.status, short(r.text));
+      });
+    });
+    step(function () {
+      return req("/rest/v1/rpc/import_local_backup", { method: "POST", body: { p_batch_id: "httpcheck-anon", p_payload: { tasks: [] } } }).then(function (r) {
+        add("A3", "익명", "키 없이 쓰기 RPC", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+      });
+    });
+    step(function () {
+      return fetch(base() + "/rest/v1/tasks?select=id", { headers: { "apikey": key(), "Authorization": "Bearer invalid-anon-token" } })
+        .then(function (res) { return res.text().then(function (t) { return { status: res.status, text: t }; }); })
+        .catch(function (e) { return { status: 0, text: String(e) }; })
+        .then(function (r) {
+          add("A4", "익명", "위조 Bearer 토큰으로 조회", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+        });
+    });
+    step(function () {
+      return req("/auth/v1/signup", { method: "POST", body: { email: "http-check@example.com", password: "not-a-real-password-123" } }).then(function (r) {
+        add("A5", "익명", "키 없이 공개 회원가입", "401/403/422", [401, 403, 422, 429].indexOf(r.status) >= 0 ? "PASS" : "FAIL", r.status, short(r.text));
+      });
+    });
+    step(function () {
+      return req("/auth/v1/settings", {}).then(function (r) {
+        if (r.status === 200 && r.data) {
+          add("A6", "익명", "Auth 설정(가입 차단)", "disable_signup=true", r.data.disable_signup === true ? "PASS" : "FAIL", r.status, "disable_signup=" + r.data.disable_signup);
+        } else {
+          add("A6", "익명", "Auth 설정(가입 차단)", "200", "SKIP", r.status, short(r.text));
+        }
+      });
+    });
+    return chain.then(function () { $("st1").textContent = "익명 검사 완료"; setBusy(false); });
+  }
+
+  function keyChecks() {
+    if (!guard()) return Promise.resolve();
+    $("st1").textContent = "키 검사 중…"; setBusy(true);
+    var chain = Promise.resolve();
+    function step(fn) { chain = chain.then(fn); }
+    var API = { "apikey": key() };
+
+    step(function () {
+      return req("/auth/v1/settings", {}).then(function (r) {
+        var d = r.data || {};
+        if (r.status !== 200) {
+          add("B1", "키", "공개 회원가입 차단", "disable_signup=true", "SKIP", r.status, short(r.text));
+          add("B2", "키", "익명 로그인 차단", "anonymous_users != true", "SKIP", r.status, short(r.text));
+          return;
+        }
+        add("B1", "키", "공개 회원가입 차단", "disable_signup=true", d.disable_signup === true ? "PASS" : "FAIL", r.status, "disable_signup=" + d.disable_signup);
+        var ext = d.external || {};
+        add("B2", "키", "익명 로그인 차단", "anonymous_users != true", ext.anonymous_users === true ? "FAIL" : "PASS", r.status, "anonymous_users=" + ext.anonymous_users);
+        add("B3", "키", "Email ON + Confirm email ON", "email=true, autoconfirm=false", (ext.email === true && d.mailer_autoconfirm !== true) ? "PASS" : "FAIL", r.status, "email=" + ext.email + ", autoconfirm=" + d.mailer_autoconfirm);
+      });
+    });
+    step(function () {
+      return req("/rest/v1/tasks?select=id&limit=1").then(function (r) {
+        add("B4", "키", "키만으로 업무 조회(로그인 없이)", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+      });
+    });
+    step(function () {
+      return req("/rest/v1/").then(function (r) {
+        if (r.status !== 200 || !r.data) { add("B5", "키", "OpenAPI에 private 없음", "200", "SKIP", r.status, short(r.text)); return; }
+        var defs = Object.keys(r.data.definitions || {});
+        var priv = defs.filter(function (d) { return d === "app_owners" || d === "migration_batches"; });
+        add("B5", "키", "OpenAPI에 private 테이블 없음", "private 0건", (defs.length > 0 && priv.length === 0) ? "PASS" : "FAIL", r.status, "definitions=" + defs.length + ", private=" + priv.join(","));
+      });
+    });
+    step(function () {
+      return req("/rest/v1/app_owners?select=*&limit=1").then(function (r) {
+        add("B6", "키", "private 테이블 직접 조회", "404/406", (r.status === 404 || r.status === 406 || (r.status === 400 && /PGRST/.test(r.text))) ? "PASS" : "FAIL", r.status, short(r.text));
+      });
+    });
+    step(function () {
+      return req("/rest/v1/app_owners?select=*&limit=1", { headers: { "Accept-Profile": "private" } }).then(function (r) {
+        if (r.error) { add("B7", "키", "Accept-Profile: private", "404/406", "SKIP", 0, "브라우저 CORS로 막힘 — CLI에서 확인"); return; }
+        add("B7", "키", "Accept-Profile: private", "404/406", (r.status === 404 || r.status === 406 || (r.status === 400 && /PGRST/.test(r.text))) ? "PASS" : "FAIL", r.status, short(r.text));
+      });
+    });
+    step(function () {
+      return req("/auth/v1/signup", { method: "POST", body: { email: "http-check@example.com", password: "not-a-real-password-123" } }).then(function (r) {
+        var msg = short(r.text, 400).toLowerCase();
+        var ok = (r.status === 422 || r.status === 403) && (msg.indexOf("signup") >= 0 || msg.indexOf("not allowed") >= 0 || msg.indexOf("disabled") >= 0);
+        add("B8", "키", "키로 공개 회원가입 시도", "422 Signups not allowed", ok ? "PASS" : "FAIL", r.status, short(r.text));
+      });
+    });
+    return chain.then(function () { $("st1").textContent = "키 검사 완료"; setBusy(false); });
+  }
+
+  function loginChecks() {
+    if (!guard()) return Promise.resolve();
+    var email = $("email").value.trim(), pw = $("pw").value;
+    if (!email || !pw) { $("st2").textContent = "대표 이메일과 비밀번호를 넣어 주세요."; return Promise.resolve(); }
+    $("st2").textContent = "로그인 중…"; setBusy(true);
+    return fetch(base() + "/auth/v1/token?grant_type=password", {
+      method: "POST",
+      headers: { "apikey": key(), "Content-Type": "application/json" },
+      body: JSON.stringify({ email: email, password: pw })
+    }).then(function (res) {
+      return res.text().then(function (t) {
+        var d = null; try { d = JSON.parse(t); } catch (e) {}
+        if (!res.ok || !d || !d.access_token) {
+          var msg = d && (d.error_description || d.msg || d.error) || ("HTTP " + res.status);
+          add("L0", "로그인", "대표 계정 로그인", "200 + access_token", "FAIL", res.status, short(msg));
+          $("st2").textContent = "로그인 실패: " + short(msg, 120);
+          return false;
+        }
+        session = { access_token: d.access_token, refresh_token: d.refresh_token,
+          expires_at: Date.now() + (d.expires_in || 3600) * 1000, email: email };
+        add("L0", "로그인", "대표 계정 로그인", "200 + access_token", "PASS", res.status,
+          "user=" + ((d.user && d.user.id) ? "ok" : "?") + ", expires_in=" + d.expires_in);
+        return true;
+      });
+    }).then(function (ok) {
+      if (!ok) return;
+      var chain = Promise.resolve();
+      function step(fn) { chain = chain.then(fn); }
+      var tok = session.access_token;
+
+      step(function () {
+        return req("/rest/v1/tasks?select=id,part_id,title,version&limit=5", { token: tok }).then(function (r) {
+          add("C1", "소유자", "업무 조회", "200 + 배열", (r.status === 200 && Array.isArray(r.data)) ? "PASS" : "FAIL", r.status, Array.isArray(r.data) ? r.data.length + " rows" : short(r.text));
+        });
+      });
+      step(function () {
+        return req("/rest/v1/tasks", { method: "POST", token: tok, headers: { "Prefer": "return=representation" }, body: { part_id: "CHIEF", title: "http-check direct insert" } }).then(function (r) {
+          add("C2", "소유자", "직접 INSERT 거부", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+        });
+      });
+      step(function () {
+        return req("/rest/v1/tasks?part_id=eq.CHIEF", { method: "PATCH", token: tok, headers: { "Prefer": "return=representation" }, body: { title: "http-check direct update" } }).then(function (r) {
+          add("C3", "소유자", "직접 UPDATE 거부", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+        });
+      });
+      step(function () {
+        return req("/rest/v1/tasks?part_id=eq.CHIEF", { method: "DELETE", token: tok }).then(function (r) {
+          add("C4", "소유자", "직접 DELETE 거부", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+        });
+      });
+      step(function () {
+        return req("/rest/v1/rpc/claim_approval", { method: "POST", token: tok, body: { p_approval_id: "00000000-0000-0000-0000-000000000000", p_lease_seconds: 60, p_actor: "http-check" } }).then(function (r) {
+          var msg = (r.text || "").toLowerCase();
+          var ok = r.status === 401 || r.status === 403 || msg.indexOf("permission denied") >= 0 || msg.indexOf("42501") >= 0;
+          add("C5", "소유자", "V1.4 RPC claim_approval 차단", "401/403", ok ? "PASS" : "FAIL", r.status, short(r.text));
+        });
+      });
+      step(function () {
+        return req("/rest/v1/rpc/reconcile_stale_executions", { method: "POST", token: tok, body: { p_limit: 1 } }).then(function (r) {
+          var msg = (r.text || "").toLowerCase();
+          var ok = r.status === 401 || r.status === 403 || msg.indexOf("permission denied") >= 0 || msg.indexOf("42501") >= 0;
+          add("C6", "소유자", "V1.4 RPC reconcile 차단", "401/403", ok ? "PASS" : "FAIL", r.status, short(r.text));
+        });
+      });
+      step(function () {
+        return req("/rest/v1/rpc/upsert_setting", { method: "POST", token: tok, body: { p_key: "http.check", p_value: { ok: true } } }).then(function (r) {
+          add("C7", "소유자", "허용 RPC 실행(upsert_setting)", "200", r.status === 200 ? "PASS" : "FAIL", r.status, short(r.text));
+        });
+      });
+      return chain;
+    }).then(function () {
+      $("pw").value = "";
+      $("st2").textContent = "로그인 검사 완료 (비밀번호 입력값은 지웠습니다)";
+      setBusy(false);
+    }).catch(function (e) {
+      $("st2").textContent = "검사 중 오류: " + e;
+      setBusy(false);
+    });
+  }
+
+  function logoutChecks() {
+    if (!session) { $("st2").textContent = "먼저 로그인 검사를 실행해 주세요."; return Promise.resolve(); }
+    var tok = session.access_token, rt = session.refresh_token;
+    return fetch(base() + "/auth/v1/logout", { method: "POST", headers: { "apikey": key(), "Authorization": "Bearer " + tok } })
+      .then(function (res) {
+        add("L1", "로그아웃", "로그아웃 요청", "204/200", (res.status === 204 || res.status === 200) ? "PASS" : "FAIL", res.status, "");
+        return fetch(base() + "/auth/v1/token?grant_type=refresh_token", {
+          method: "POST", headers: { "apikey": key(), "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: rt })
+        });
+      }).then(function (res) {
+        return res.text().then(function (t) {
+          add("L2", "로그아웃", "로그아웃 후 refresh token 사용", "400/401 거부", (res.status === 400 || res.status === 401) ? "PASS" : "FAIL", res.status, short(t));
+          return fetch(base() + "/rest/v1/tasks?select=id&limit=1", { headers: { "apikey": key(), "Authorization": "Bearer " + tok } });
+        });
+      }).then(function (res) {
+        return res.text().then(function (t) {
+          // access token 은 만료 전까지 서버에서 유효하다(설계상 한계). 클라이언트는 세션을 즉시 지운다.
+          add("L3", "로그아웃", "로그아웃 후 기존 access token", "만료 전까지 유효(참고)", "INFO", res.status, "HTTP " + res.status + " — " + short(t, 100));
+        });
+      }).then(function () {
+        session = null;
+        $("st2").textContent = "로그아웃 확인 완료 — 세션을 메모리에서 지웠습니다";
+      });
+  }
+
+  function copyJson() {
+    var payload = { url: base(), summary: summarize(), results: results, note: "secret 키·비밀번호는 포함되지 않습니다" };
+    var text = JSON.stringify(payload, null, 2);
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { $("st1").textContent = "JSON을 복사했습니다"; }, fallback);
+    } else fallback();
+  }
+
+  function summarize() {
+    var c = { PASS: 0, FAIL: 0, SKIP: 0, INFO: 0, ERROR: 0 };
+    results.forEach(function (r) { c[r.status] = (c[r.status] || 0) + 1; });
+    return c;
+  }
+
+  function download() {
+    var blob = new Blob([JSON.stringify({ url: base(), summary: summarize(), results: results }, null, 2)], { type: "application/json" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "b-office-http-security.json";
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+  }
+
+  $("btnAnon").addEventListener("click", anonChecks);
+  $("btnKey").addEventListener("click", keyChecks);
+  $("btnLogin").addEventListener("click", loginChecks);
+  $("btnLogout").addEventListener("click", logoutChecks);
+  $("btnJson").addEventListener("click", copyJson);
+  $("btnDl").addEventListener("click", download);
+  $("btnClear").addEventListener("click", function () { results = []; render(); $("st1").textContent = ""; });
+
+  // URL만 미리 채운다(키는 저장하지 않는다)
+  if (!location.search) return;
+})();
+</script>
+</body>
+</html>

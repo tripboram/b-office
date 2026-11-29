@@ -1,0 +1,533 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+B. Office V1.2 — 테스트용 Supabase 모사 서버 (테스트 전용, 운영 아님)
+
+목적
+  실제 스테이징에 접속하지 않고도 프런트엔드의 로그인·동기화·오프라인 큐·버전 충돌·이관
+  흐름을 **실제 HTTP 로** 검증하기 위한 로컬 테스트 대역(test double)이다.
+  Supabase/PostgREST 의 응답 형태(상태 코드·오류 코드·Content-Range)를 흉내 낸다.
+
+  · 이 서버의 데이터는 전부 메모리에만 있고 프로세스를 끄면 사라진다.
+  · 실제 스테이징·운영 DB 에 연결하지 않는다.
+  · `import_local_backup` 의 보호 규칙(legacy_id 중복, user_edited, soft delete, batch replay)을
+    테스트에 필요한 만큼만 구현한 것이며, 실제 plpgsql 함수와 동일하다고 주장하지 않는다.
+
+실행
+  python3 supabase/tools/mock_supabase.py --port 8899
+  → http://127.0.0.1:8899
+
+테스트 계정
+  owner@example.com / test-password-123   (소유자)
+  other@example.com / test-password-123   (비소유자)
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+OWNER_ID = "11111111-1111-4111-8111-111111111111"
+OTHER_ID = "22222222-2222-4222-8222-222222222222"
+PASSWORD = "test-password-123"
+API_KEY = "sb_publishable_test_key_for_local_mock"
+
+LOCK = threading.RLock()
+STORE = {
+    "users": {
+        "owner@example.com": {"id": OWNER_ID, "email": "owner@example.com"},
+        "other@example.com": {"id": OTHER_ID, "email": "other@example.com"},
+    },
+    "tokens": {},          # access_token -> user_id
+    "refresh": {},         # refresh_token -> user_id
+    "tasks": [],           # dict rows
+    "settings": [],        # dict rows
+    "batches": {},         # (owner,batch) -> {hash, ...}
+    "log": [],
+}
+
+
+def now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
+
+
+def err(status: int, code: str, message: str, details=None, hint=None):
+    return status, {"code": code, "message": message, "details": details, "hint": hint}
+
+
+def new_id() -> str:
+    return str(uuid.uuid4())
+
+
+def user_from_headers(headers) -> str | None:
+    auth = headers.get("Authorization", "")
+    m = re.match(r"^Bearer\s+(.+)$", auth)
+    if not m:
+        return None
+    return STORE["tokens"].get(m.group(1))
+
+
+def issue_tokens(user_id: str) -> dict:
+    at = "mock_access_" + uuid.uuid4().hex
+    rt = "mock_refresh_" + uuid.uuid4().hex
+    STORE["tokens"][at] = user_id
+    STORE["refresh"][rt] = user_id
+    return {"access_token": at, "refresh_token": rt, "token_type": "bearer", "expires_in": 3600}
+
+
+def find_row(rows, row_id):
+    for r in rows:
+        if r.get("id") == row_id:
+            return r
+    return None
+
+
+def task_public(r: dict) -> dict:
+    return {k: v for k, v in r.items() if k != "_owner"}
+
+
+def setting_public(r: dict) -> dict:
+    return {k: v for k, v in r.items() if k != "_owner"}
+
+
+def filters_match(row: dict, params: dict, owner: str) -> bool:
+    if row.get("_owner") != owner:
+        return False
+    for key, vals in params.items():
+        if key in ("select", "order", "limit", "offset", "apikey"):
+            continue
+        v = vals[0]
+        if key == "deleted_at":
+            if v == "is.null" and row.get("deleted_at") is not None:
+                return False
+            if v == "not.is.null" and row.get("deleted_at") is None:
+                return False
+            continue
+        if key == "id" and v.startswith("eq."):
+            if row.get("id") != v[3:]:
+                return False
+            continue
+        if key == "part_id" and v.startswith("eq."):
+            if row.get("part_id") != v[3:]:
+                return False
+            continue
+        if key == "key" and v.startswith("eq."):
+            if row.get("key") != v[3:]:
+                return False
+            continue
+        if key == "legacy_id" and v.startswith("eq."):
+            if row.get("legacy_id") != v[3:]:
+                return False
+            continue
+    return True
+
+
+def upsert_setting(owner: str, key: str, value: dict, expected=None):
+    with LOCK:
+        row = next((s for s in STORE["settings"] if s["_owner"] == owner and s["key"] == key), None)
+        if row:
+            if expected is not None and row["version"] != expected:
+                return err(409, "40001", f"version_conflict: expected {expected}, current {row['version']}")
+            if row["value"] == value and row.get("user_edited"):
+                return 200, setting_public(row)
+            row["value"] = value
+            row["version"] += 1
+            row["updated_at"] = now()
+            row["user_edited"] = True
+            row["user_modified_at"] = now()
+            return 200, setting_public(row)
+        row = {"id": new_id(), "_owner": owner, "key": key, "value": value,
+               "version": 1, "created_at": now(), "updated_at": now(),
+               "user_edited": True, "user_modified_at": now()}
+        STORE["settings"].append(row)
+        return 200, setting_public(row)
+
+
+def import_backup(owner: str, batch_id: str, payload: dict):
+    with LOCK:
+        raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+        h = hashlib.md5(raw.encode()).hexdigest()
+        bkey = (owner, batch_id)
+        b = STORE["batches"].get(bkey)
+        if b:
+            if b["hash"] != h:
+                return err(400, "P0001", "batch_payload_mismatch")
+            b["replay_count"] += 1
+            return 200, {"batch_id": batch_id, "replayed": True, "inserted": b["inserted"],
+                         "updated": b["updated"], "protected": b["protected"],
+                         "skipped_deleted": b["skipped"], "tasks_in": b["tasks_in"]}
+        counts = {"tasks_in": 0, "inserted": 0, "updated": 0, "unchanged": 0,
+                  "protected": 0, "skipped_deleted": 0, "settings_written": 0}
+        # 실제 함수와 같이 **모든 항목을 먼저 검증**한다(하나라도 틀리면 부분 쓰기 0).
+        for item in payload.get("tasks", []):
+            legacy = (item.get("legacy_id") or "").strip()
+            part = (item.get("part_id") or "").upper()
+            title = item.get("title")
+            if not legacy or not title or part not in ("CHIEF", "BUSINESS", "BRAND", "MEDIA", "FINANCE", "LIFE", "LAB"):
+                return err(400, "22023", "invalid_task")
+            due = item.get("due_date")
+            if due:
+                try:
+                    import datetime
+                    datetime.date.fromisoformat(due)
+                except Exception:
+                    return err(400, "22023", "invalid_task due_date")
+        for item in payload.get("tasks", []):
+            counts["tasks_in"] += 1
+            legacy = (item.get("legacy_id") or "").strip()
+            part = (item.get("part_id") or "").upper()
+            title = item.get("title")
+            row = next((t for t in STORE["tasks"] if t["_owner"] == owner and t.get("legacy_id") == legacy), None)
+            due = item.get("due_date")
+            status = item.get("status") or "open"
+            meta = dict(item.get("metadata") or {})
+            if item.get("due_raw") is not None:
+                meta["due_raw"] = item["due_raw"]
+            meta["migration_batch"] = batch_id
+            if row is None:
+                STORE["tasks"].append({
+                    "id": new_id(), "_owner": owner, "legacy_id": legacy, "part_id": part,
+                    "title": title, "detail": None, "status": status, "priority": 2,
+                    "assignee": "pickle", "due_date": due, "completed_at": None,
+                    "done_changed_at": None, "source": "migration", "idempotency_key": None,
+                    "user_edited": False, "user_modified_at": None, "metadata": meta,
+                    "version": 1, "created_at": now(), "updated_at": now(), "deleted_at": None,
+                })
+                counts["inserted"] += 1
+                continue
+            if row.get("deleted_at"):
+                counts["skipped_deleted"] += 1
+                continue
+            if row.get("user_edited") or row.get("source") == "web":
+                counts["protected"] += 1
+                continue
+            same = (row["part_id"] == part and row["title"] == title and row["status"] == status
+                    and (row.get("due_date") or None) == (due or None)
+                    and {k: v for k, v in row.get("metadata", {}).items() if not k.startswith("migration_") and k not in ("first_migration_batch",)}
+                    == {k: v for k, v in meta.items() if not k.startswith("migration_") and k not in ("first_migration_batch",)})
+            if same:
+                counts["unchanged"] += 1
+                continue
+            row["part_id"] = part
+            row["title"] = title
+            row["status"] = status
+            row["due_date"] = due
+            row["metadata"] = meta
+            row["version"] += 1
+            row["updated_at"] = now()
+            counts["updated"] += 1
+        for key, val in (payload.get("memos") or {}).items():
+            status, _ = upsert_setting(owner, "memo." + key, {"text": val})
+            if status == 200:
+                counts["settings_written"] += 1
+        if payload.get("motion") is not None:
+            upsert_setting(owner, "ui.motion", {"enabled": bool(payload["motion"])})
+        for k, v in (payload.get("links") or {}).items():
+            upsert_setting(owner, "links." + k, {"url": v})
+        STORE["batches"][bkey] = {"hash": h, "inserted": counts["inserted"], "updated": counts["updated"],
+                                  "protected": counts["protected"], "skipped": counts["skipped_deleted"],
+                                  "tasks_in": counts["tasks_in"], "replay_count": 0}
+        counts.update({"batch_id": batch_id, "replayed": False})
+        return 200, counts
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "BOMockSupabase/1.0"
+
+    def log_message(self, fmt, *args):
+        STORE["log"].append("%s %s" % (self.command, self.path))
+
+    def _cors(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "apikey, authorization, content-type, prefer, accept-profile, range")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+        self.send_header("Access-Control-Expose-Headers", "Content-Range, Content-Length")
+
+    def _send(self, status: int, body=None, extra=None):
+        data = b""
+        if body is not None:
+            data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self._cors()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if data:
+            self.wfile.write(data)
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if not n:
+            return None
+        try:
+            return json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            return None
+
+    def _need_key(self) -> bool:
+        return bool(self.headers.get("apikey"))
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._cors()
+        self.end_headers()
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+        path = u.path
+
+        if path == "/__mock/state":
+            with LOCK:
+                return self._send(200, {"tasks": STORE["tasks"], "settings": STORE["settings"],
+                                        "batches": {str(k): v for k, v in STORE["batches"].items()}})
+        if path == "/__mock/ping":
+            return self._send(200, {"ok": True})
+
+        if path == "/auth/v1/settings":
+            if not self._need_key():
+                return self._send(401, {"message": "No API key found in request"})
+            return self._send(200, {"disable_signup": True, "mailer_autoconfirm": False,
+                                    "external": {"email": True, "anonymous_users": False}})
+
+        if path == "/rest/v1/":
+            # 새 키 체계처럼 publishable 키로는 OpenAPI 를 열지 않는다.
+            return self._send(401, {"message": "Secret API key required",
+                                    "hint": "Only secret API keys can be used for this endpoint."})
+
+        if not self._need_key():
+            return self._send(401, {"message": "No API key found in request",
+                                    "hint": "No `apikey` request header or url param was found."})
+        if path.startswith("/rest/v1/"):
+            return self._rest_get(path, q)
+        return self._send(404, {"message": "not found"})
+
+    def _rest_get(self, path, q):
+        profile = (self.headers.get("Accept-Profile") or "").strip().lower()
+        if profile and profile != "public":
+            return self._send(406, {"code": "PGRST106", "message": "Invalid schema: " + profile,
+                                    "details": None, "hint": "Only the following schemas are exposed: public"})
+        owner = user_from_headers(self.headers)
+        if path == "/rest/v1/tasks":
+            if not owner:
+                return self._send(401, {"code": "42501", "message": "permission denied for table tasks",
+                                        "details": None, "hint": None})
+            with LOCK:
+                rows = [task_public(r) for r in STORE["tasks"] if filters_match(r, q, owner)]
+                rows.sort(key=lambda r: (r.get("created_at") or "", r.get("id") or ""))
+                total = len(rows)
+                offset = int((q.get("offset") or ["0"])[0])
+                limit = int((q.get("limit") or ["1000"])[0])
+                page = rows[offset:offset + limit]
+            extra = {}
+            if "count=exact" in (self.headers.get("Prefer") or ""):
+                if page:
+                    extra["Content-Range"] = f"{offset}-{offset + len(page) - 1}/{total}"
+                else:
+                    extra["Content-Range"] = f"*/{total}"
+            return self._send(200, page, extra)
+        if path == "/rest/v1/settings":
+            if not owner:
+                return self._send(401, {"code": "42501", "message": "permission denied for table settings"})
+            with LOCK:
+                rows = [setting_public(r) for r in STORE["settings"] if filters_match(r, q, owner)]
+            return self._send(200, rows)
+        if path == "/rest/v1/app_owners":
+            return self._send(404, {"code": "PGRST205",
+                                    "message": "Could not find the table 'public.app_owners' in the schema cache"})
+        return self._send(404, {"code": "PGRST205", "message": "Could not find the table"})
+
+    def do_POST(self):
+        u = urlparse(self.path)
+        path = u.path
+        q = parse_qs(u.query)
+        body = self._body()
+
+        if path == "/__mock/bump":
+            tid = (q.get("task_id") or [""])[0]
+            with LOCK:
+                row = find_row(STORE["tasks"], tid)
+                if not row:
+                    return self._send(404, {"error": "no task"})
+                row["version"] += 1
+                row["title"] = (q.get("title") or [row["title"]])[0]
+                row["updated_at"] = now()
+                row["user_edited"] = True
+            return self._send(200, {"ok": True})
+
+        if path == "/__mock/reset":
+            with LOCK:
+                STORE.update({"tasks": [], "settings": [], "batches": {}})
+            return self._send(200, {"ok": True})
+
+        if path == "/__mock/seed_task":
+            with LOCK:
+                owner = (q.get("owner") or [OWNER_ID])[0]
+                row = {"id": new_id(), "_owner": owner, "legacy_id": (q.get("legacy_id") or [None])[0],
+                       "part_id": (q.get("part_id") or ["CHIEF"])[0], "title": (q.get("title") or ["seed"])[0],
+                       "detail": None, "status": "open", "priority": 2, "assignee": "pickle",
+                       "due_date": None, "completed_at": None, "done_changed_at": None,
+                       "source": "web", "idempotency_key": None, "user_edited": False,
+                       "user_modified_at": None, "metadata": {}, "version": 1,
+                       "created_at": now(), "updated_at": now(), "deleted_at": None}
+                STORE["tasks"].append(row)
+            return self._send(200, task_public(row))
+
+        if path == "/auth/v1/token":
+            grant = (q.get("grant_type") or [""])[0]
+            if grant == "password":
+                email = (body or {}).get("email", "")
+                pw = (body or {}).get("password", "")
+                user = STORE["users"].get(email)
+                if not user or pw != PASSWORD:
+                    return self._send(400, {"error": "invalid_grant",
+                                            "error_description": "Invalid login credentials"})
+                t = issue_tokens(user["id"])
+                t["user"] = user
+                return self._send(200, t)
+            if grant == "refresh_token":
+                rt = (body or {}).get("refresh_token", "")
+                uid = STORE["refresh"].get(rt)
+                if not uid:
+                    return self._send(400, {"error": "invalid_grant", "error_description": "Invalid Refresh Token"})
+                t = issue_tokens(uid)
+                t["user"] = next((u for u in STORE["users"].values() if u["id"] == uid), None)
+                return self._send(200, t)
+            return self._send(400, {"error": "unsupported_grant_type"})
+
+        if path == "/auth/v1/signup":
+            if not self._need_key():
+                return self._send(401, {"message": "No API key found in request"})
+            return self._send(422, {"code": 422, "error_code": "signup_disabled",
+                                    "msg": "Signups not allowed for this instance"})
+
+        if path == "/auth/v1/logout":
+            tok = re.sub(r"^Bearer\s+", "", self.headers.get("Authorization", ""))
+            with LOCK:
+                uid = STORE["tokens"].pop(tok, None)
+                for rt, ruid in list(STORE["refresh"].items()):
+                    if ruid == uid:
+                        STORE["refresh"].pop(rt, None)
+            return self._send(204, None)
+
+        if not self._need_key():
+            return self._send(401, {"message": "No API key found in request"})
+
+        if path.startswith("/rest/v1/rpc/"):
+            return self._rpc(path.rsplit("/", 1)[-1], body or {})
+
+        if path.startswith("/rest/v1/"):
+            # 테이블 직접 쓰기는 권한 회수 상태(01_schema.sql)와 같이 거부한다.
+            return self._send(401, {"code": "42501", "message": "permission denied for table tasks",
+                                    "details": None, "hint": None})
+        return self._send(404, {"message": "not found"})
+
+    def _rpc(self, fn, body):
+        owner = user_from_headers(self.headers)
+        if fn in ("claim_approval", "complete_approval", "reconcile_stale_executions"):
+            return self._send(403, {"code": "42501", "message": "permission denied for function " + fn})
+        if not owner:
+            return self._send(401, {"code": "42501", "message": "permission denied"})
+        with LOCK:
+            if fn == "create_task":
+                part = body.get("p_part_id")
+                title = body.get("p_title")
+                key = body.get("p_idempotency_key")
+                if not title:
+                    return self._send(400, {"code": "22023", "message": "invalid_title"})
+                if key:
+                    ex = next((t for t in STORE["tasks"] if t["_owner"] == owner and t.get("idempotency_key") == key), None)
+                    if ex:
+                        return self._send(200, task_public(ex))
+                row = {"id": new_id(), "_owner": owner, "legacy_id": None,
+                       "part_id": (part or "").upper(), "title": title, "detail": body.get("p_detail"),
+                       "status": "open", "priority": 2, "assignee": "pickle",
+                       "due_date": body.get("p_due_date"), "completed_at": None, "done_changed_at": None,
+                       "source": "web", "idempotency_key": key, "user_edited": False,
+                       "user_modified_at": None, "metadata": {}, "version": 1,
+                       "created_at": now(), "updated_at": now(), "deleted_at": None}
+                STORE["tasks"].append(row)
+                return self._send(200, task_public(row))
+            if fn == "update_task":
+                row = find_row(STORE["tasks"], body.get("p_id"))
+                if not row or row["_owner"] != owner or row.get("deleted_at"):
+                    return self._send(404, {"code": "P0002", "message": "not_found"})
+                exp = body.get("p_expected_version")
+                if exp is None or row["version"] != exp:
+                    return self._send(409, {"code": "40001",
+                                            "message": f"version_conflict: expected {exp}, current {row['version']}"})
+                patch = body.get("p_patch") or {}
+                for k in ("title", "detail", "status", "priority", "assignee", "due_date"):
+                    if k in patch:
+                        row[k] = patch[k]
+                if "status" in patch:
+                    row["done_changed_at"] = now()
+                    row["completed_at"] = now() if patch["status"] == "done" else None
+                if "metadata" in patch:
+                    row["metadata"] = patch["metadata"] or {}
+                row["version"] += 1
+                row["updated_at"] = now()
+                row["user_edited"] = True
+                row["user_modified_at"] = now()
+                return self._send(200, task_public(row))
+            if fn == "delete_task":
+                row = find_row(STORE["tasks"], body.get("p_id"))
+                if not row or row["_owner"] != owner or row.get("deleted_at"):
+                    return self._send(404, {"code": "P0002", "message": "not_found"})
+                if row["version"] != body.get("p_expected_version"):
+                    return self._send(409, {"code": "40001", "message": "version_conflict"})
+                row["deleted_at"] = now()
+                row["version"] += 1
+                row["user_edited"] = True
+                return self._send(200, task_public(row))
+            if fn == "upsert_setting":
+                key = body.get("p_key")
+                if not key or not re.match(r"^[A-Za-z0-9._-]+$", key):
+                    return self._send(400, {"code": "22023", "message": "invalid_key"})
+                val = body.get("p_value")
+                if not isinstance(val, dict):
+                    return self._send(400, {"code": "22023", "message": "invalid_value"})
+                st, res = upsert_setting(owner, key, val, body.get("p_expected_version"))
+                return self._send(st, res)
+            if fn == "import_local_backup":
+                if not isinstance(body.get("p_payload"), dict):
+                    return self._send(400, {"code": "22023", "message": "invalid_payload"})
+                st, res = import_backup(owner, body.get("p_batch_id"), body["p_payload"])
+                return self._send(st, res)
+        return self._send(404, {"code": "PGRST202", "message": "function not found"})
+
+    def do_PATCH(self):
+        if not self._need_key():
+            return self._send(401, {"message": "No API key found in request"})
+        return self._send(401, {"code": "42501", "message": "permission denied for table tasks"})
+
+    def do_DELETE(self):
+        if not self._need_key():
+            return self._send(401, {"message": "No API key found in request"})
+        return self._send(401, {"code": "42501", "message": "permission denied for table tasks"})
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8899)
+    ap.add_argument("--host", default="127.0.0.1")
+    args = ap.parse_args()
+    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    print(f"mock supabase on http://{args.host}:{args.port} (owner@example.com / {PASSWORD})")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
