@@ -5,6 +5,20 @@
   ],
   "files": [
     {
+      "path": "supabase/00_diagnose_rollback.sql",
+      "statements": 1,
+      "plpgsql_bodies": 0,
+      "plpgsql_namespace_shim": 0,
+      "plpgsql_sql_statements": 0,
+      "sql_function_bodies": 0,
+      "sql_function_statements": 0,
+      "statement_kinds": {
+        "SelectStmt": 1
+      },
+      "errors": [],
+      "warnings": []
+    },
+    {
       "path": "supabase/01_schema.sql",
       "statements": 173,
       "plpgsql_bodies": 11,
@@ -51,7 +65,7 @@
       "statements": 22,
       "plpgsql_bodies": 1,
       "plpgsql_namespace_shim": 0,
-      "plpgsql_sql_statements": 280,
+      "plpgsql_sql_statements": 281,
       "sql_function_bodies": 0,
       "sql_function_statements": 0,
       "statement_kinds": {
@@ -67,7 +81,7 @@
       "warnings": [
         {
           "check": "enum_todo",
-          "line": 897,
+          "line": 976,
           "message": "'todo' 문자열 — task_status enum 에는 없는 값이다(테스트에서 거부 확인용이면 정상)"
         }
       ]

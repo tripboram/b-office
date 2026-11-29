@@ -1070,6 +1070,7 @@ declare
   v_missing  text;
   v_policy   integer;
   v_pol_bad  text;
+  v_pol_detail text;
   v_trigger  integer;
   v_trig_bad text;
   v_secdrf   integer;
@@ -1122,52 +1123,137 @@ begin
   end if;
 
   -- 정책 이름·명령·역할·정책식이 기대와 다른 것을 모은다.
-  select pg_catalog.string_agg(e.name, ', ' order by e.name)
-    into v_pol_bad
-    from (values
-      ('tasks', 'tasks_select_owner', 'r', 'is_owner'),
-      ('tasks', 'tasks_insert_owner', 'a', 'is_owner'),
-      ('tasks', 'tasks_update_owner', 'w', 'is_owner'),
-      ('tasks', 'tasks_delete_owner', 'd', 'is_owner'),
-      ('projects', 'projects_select_owner', 'r', 'is_owner'),
-      ('projects', 'projects_insert_owner', 'a', 'is_owner'),
-      ('projects', 'projects_update_owner', 'w', 'is_owner'),
-      ('projects', 'projects_delete_owner', 'd', 'is_owner'),
-      ('approvals', 'approvals_select_owner', 'r', 'is_owner'),
-      ('approvals', 'approvals_insert_owner', 'a', 'is_owner'),
-      ('approvals', 'approvals_update_owner', 'w', 'is_owner'),
-      ('approvals', 'approvals_delete_owner', 'd', 'is_owner'),
-      ('reports', 'reports_select_owner', 'r', 'is_owner'),
-      ('reports', 'reports_insert_owner', 'a', 'is_owner'),
-      ('reports', 'reports_update_owner', 'w', 'is_owner'),
-      ('reports', 'reports_delete_owner', 'd', 'is_owner'),
-      ('knowledge', 'knowledge_select_owner', 'r', 'is_owner'),
-      ('knowledge', 'knowledge_insert_owner', 'a', 'is_owner'),
-      ('knowledge', 'knowledge_update_owner', 'w', 'is_owner'),
-      ('knowledge', 'knowledge_delete_owner', 'd', 'is_owner'),
-      ('settings', 'settings_select_owner', 'r', 'is_owner'),
-      ('settings', 'settings_insert_owner', 'a', 'is_owner'),
-      ('settings', 'settings_update_owner', 'w', 'is_owner'),
-      ('settings', 'settings_delete_owner', 'd', 'is_owner'),
-      ('activity_logs', 'logs_select_owner', 'r', 'is_owner')
-    ) as e(tbl, name, cmd, needs)
-   where not exists (
-     select 1
-       from pg_catalog.pg_policy p
-       join pg_catalog.pg_class c on c.oid = p.polrelid
-       join pg_catalog.pg_namespace n on n.oid = c.relnamespace
-      where n.nspname = 'public'
-        and c.relname = e.tbl
-        and p.polname = e.name
-        and p.polcmd::text = e.cmd
-        and p.polroles = array['authenticated'::regrole::oid]
-        and coalesce(p.polqual::text, '') like '%' || e.needs || '%'
-        and (p.polcmd::text not in ('a', 'w')
-             or coalesce(p.polwithcheck::text, '') like '%' || e.needs || '%')
-   );
+  -- ── V1.2 hotfix ①~③: 카탈로그를 이렇게 읽는 이유 ─────────────────────────────
+  --  · pg_policy.polqual / polwithcheck 는 PostgreSQL 내부 노드 트리 문자열
+  --    (예: {FUNCEXPR :funcid 1 :args ... })이다. 그 안에 'is_owner'·'owner_id' 같은
+  --    SQL 글자는 없다(함수는 funcid 숫자로, 표현식은 노드 구조로만 남는다).
+  --    → 반드시 pg_get_expr(polqual, polrelid) 로 SQL 식으로 되돌린 뒤 비교한다.
+  --  · 명령(polcmd)마다 존재하는 절이 다르다. 없는 절을 요구하면 그 자체가 오류다.
+  --      select ('r') = USING 만            (polwithcheck 는 NULL)
+  --      insert ('a') = WITH CHECK 만       (polqual     는 NULL)
+  --      update ('w') = USING + WITH CHECK  (둘 다)
+  --      delete ('d') = USING 만            (polwithcheck 는 NULL)
+  --  · pg_get_expr 출력에는 스키마 한정·괄호·서브쿼리 표기가 붙는다.
+  --      실제 출력 예: (private.is_owner() AND (owner_id = (SELECT auth.uid() AS uid)))
+  --    그래서 아래 정규화는 **표기 차이만** 지운다 —
+  --      소문자화 → 따옴표 제거 → 스키마 한정(private.·auth.) 제거 → 공백 제거 →
+  --      서브쿼리 'select' 제거 → 서브쿼리 컬럼 별칭 'asuid' 제거 → 괄호 제거.
+  --    그 뒤 기대식과 **등호로 완전 일치**를 요구한다. 부분 일치(like)가 아니므로
+  --    조건이 하나라도 늘거나 OR·NOT 이 끼면 반드시 실패한다.
+  --      기대식 정규형: private.is_owner() and owner_id = (select auth.uid())
+  --                                                          → is_ownerandowner_id=uid
+  with expect(tbl, name, cmd, qual_n, chk_n) as (
+    values
+      ('tasks', 'tasks_select_owner', 'r', 'is_ownerandowner_id=uid', null),
+      ('tasks', 'tasks_insert_owner', 'a', null, 'is_ownerandowner_id=uid'),
+      ('tasks', 'tasks_update_owner', 'w', 'is_ownerandowner_id=uid', 'is_ownerandowner_id=uid'),
+      ('tasks', 'tasks_delete_owner', 'd', 'is_ownerandowner_id=uid', null),
+      ('projects', 'projects_select_owner', 'r', 'is_ownerandowner_id=uid', null),
+      ('projects', 'projects_insert_owner', 'a', null, 'is_ownerandowner_id=uid'),
+      ('projects', 'projects_update_owner', 'w', 'is_ownerandowner_id=uid', 'is_ownerandowner_id=uid'),
+      ('projects', 'projects_delete_owner', 'd', 'is_ownerandowner_id=uid', null),
+      ('approvals', 'approvals_select_owner', 'r', 'is_ownerandowner_id=uid', null),
+      ('approvals', 'approvals_insert_owner', 'a', null, 'is_ownerandowner_id=uid'),
+      ('approvals', 'approvals_update_owner', 'w', 'is_ownerandowner_id=uid', 'is_ownerandowner_id=uid'),
+      ('approvals', 'approvals_delete_owner', 'd', 'is_ownerandowner_id=uid', null),
+      ('reports', 'reports_select_owner', 'r', 'is_ownerandowner_id=uid', null),
+      ('reports', 'reports_insert_owner', 'a', null, 'is_ownerandowner_id=uid'),
+      ('reports', 'reports_update_owner', 'w', 'is_ownerandowner_id=uid', 'is_ownerandowner_id=uid'),
+      ('reports', 'reports_delete_owner', 'd', 'is_ownerandowner_id=uid', null),
+      ('knowledge', 'knowledge_select_owner', 'r', 'is_ownerandowner_id=uid', null),
+      ('knowledge', 'knowledge_insert_owner', 'a', null, 'is_ownerandowner_id=uid'),
+      ('knowledge', 'knowledge_update_owner', 'w', 'is_ownerandowner_id=uid', 'is_ownerandowner_id=uid'),
+      ('knowledge', 'knowledge_delete_owner', 'd', 'is_ownerandowner_id=uid', null),
+      ('settings', 'settings_select_owner', 'r', 'is_ownerandowner_id=uid', null),
+      ('settings', 'settings_insert_owner', 'a', null, 'is_ownerandowner_id=uid'),
+      ('settings', 'settings_update_owner', 'w', 'is_ownerandowner_id=uid', 'is_ownerandowner_id=uid'),
+      ('settings', 'settings_delete_owner', 'd', 'is_ownerandowner_id=uid', null),
+      ('activity_logs', 'logs_select_owner', 'r', 'is_ownerandowner_id=uid', null)
+  ),
+  actual as (
+    select c.relname       as tbl,
+           p.polname       as polname,
+           p.polcmd::text  as cmd,
+           p.polroles      as polroles,
+           p.polpermissive as polpermissive,
+           r.q             as qual_raw,
+           r.k             as chk_raw,
+           pg_catalog.regexp_replace(
+             pg_catalog.replace(
+               pg_catalog.replace(
+                 pg_catalog.replace(
+                   pg_catalog.regexp_replace(
+                     pg_catalog.replace(
+                       pg_catalog.regexp_replace(
+                         pg_catalog.lower(coalesce(r.q, '')),
+                         '["'' ]', '', 'g'),
+                       'private.', ''),
+                     'auth.', ''),
+                   '[[:space:]]+', '', 'g'),
+                 'select', ''),
+               'asuid', ''),
+             '[()]', '', 'g') as qual_n,
+           pg_catalog.regexp_replace(
+             pg_catalog.replace(
+               pg_catalog.replace(
+                 pg_catalog.replace(
+                   pg_catalog.regexp_replace(
+                     pg_catalog.replace(
+                       pg_catalog.regexp_replace(
+                         pg_catalog.lower(coalesce(r.k, '')),
+                         '["'' ]', '', 'g'),
+                       'private.', ''),
+                     'auth.', ''),
+                   '[[:space:]]+', '', 'g'),
+                 'select', ''),
+               'asuid', ''),
+             '[()]', '', 'g') as chk_n
+      from pg_catalog.pg_policy p
+      join pg_catalog.pg_class c on c.oid = p.polrelid
+      join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+      cross join lateral (
+        select pg_catalog.pg_get_expr(p.polqual, p.polrelid)      as q,
+               pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) as k
+      ) r
+     where n.nspname = 'public'
+       and c.relname in ('tasks', 'projects', 'approvals', 'reports',
+                         'knowledge', 'activity_logs', 'settings')
+  ),
+  bad as (
+    select e.name            as name,
+           a.cmd             as cmd,
+           a.polroles::text  as roles,
+           a.qual_raw        as qual_raw,
+           a.chk_raw         as chk_raw,
+           a.polname is null as missing
+      from expect e
+      left join actual a
+             on a.tbl = e.tbl
+            and a.polname = e.name
+     where a.polname is null                                      -- 정책 자체가 없다
+        or a.cmd is distinct from e.cmd                            -- 명령이 다르다
+        or not (a.polroles = array['authenticated'::regrole::oid]) -- 대상 역할이 다르다
+        or a.polpermissive is not true                             -- permissive 정책이 아니다
+        or case e.cmd                                              -- 절과 정책식이 다르다
+             when 'r' then a.chk_raw is not null or a.qual_n is distinct from e.qual_n
+             when 'a' then a.qual_raw is not null or a.chk_n is distinct from e.chk_n
+             when 'w' then a.qual_n is distinct from e.qual_n or a.chk_n is distinct from e.chk_n
+             when 'd' then a.chk_raw is not null or a.qual_n is distinct from e.qual_n
+           end
+  )
+  select pg_catalog.string_agg(b.name, ', ' order by b.name),
+         pg_catalog.string_agg(distinct
+           case when b.missing then '실제 정의 없음'
+                else 'cmd=' || coalesce(b.cmd, '?') || ' roles=' || coalesce(b.roles, '∅')
+                     || ' USING=' || coalesce(b.qual_raw, '∅')
+                     || ' CHECK=' || coalesce(b.chk_raw, '∅')
+           end, ' ‖ ')
+    into v_pol_bad, v_pol_detail
+    from bad b;
 
   if v_pol_bad is not null then
-    raise exception 'self_check: 정책 정의 불일치 %', v_pol_bad using errcode = 'P0001';
+    raise exception 'self_check: 정책 정의 불일치 % — 실제 정의: %', v_pol_bad, v_pol_detail
+      using errcode = 'P0001';
   end if;
 
   -- (4) 트리거 7개 활성

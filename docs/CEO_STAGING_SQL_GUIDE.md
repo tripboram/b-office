@@ -4,10 +4,29 @@
 **운영(production) DB 에서는 실행하지 않는다.** 이 단계는 스테이징에서 스키마·권한·동시성만 확인하는 준비 단계다.
 
 - 관련 파일
+  - `supabase/00_diagnose_rollback.sql` — **읽기 전용 진단**(지금 DB 상태 확인, 표 한 장, 아무것도 바꾸지 않음)
   - `supabase/01_schema.sql` — 스키마·RLS·트리거·헬퍼 함수·소유자 등록 (약 1분)
   - `supabase/02_rpc.sql` — 쓰기 RPC 8개(사람용) + V1.4용 3개(비활성) (약 1분)
   - `supabase/03_verify_security_and_concurrency.sql` — 자동 검증 53항목 (약 10초)
   - `supabase/tools/sql_static_check.py` — 실행 전 문법·구조 검사(선택, DB 불필요)
+
+---
+
+## 0. 지금 상태부터 확인 — 읽기 전용 진단 (실행 전·실패 후 모두)
+
+`01_schema.sql` 이 한 번 실패한 뒤라면, **다음에 무엇을 할지 정하기 전에** 이 파일을 먼저 실행한다.
+`supabase/00_diagnose_rollback.sql` 전체를 SQL Editor 에 붙여 넣고 실행하면 표 한 장이 나온다.
+
+- **아무것도 바꾸지 않는다.** SELECT 만 있고 DDL·DML·ROLLBACK 문이 없다. 몇 번을 실행해도 안전하다.
+- 첫 줄(`0. 종합`)이 판정이다.
+
+| 판정 | 뜻 | 다음 행동 |
+|---|---|---|
+| `ROLLED_BACK` | `01` 이 만든 객체가 하나도 없다(정리할 것이 없다) | 고친 `01` 부터 그대로 다시 실행 |
+| `APPLIED` | `01` 이 정상 적용된 상태 | `02` → `03` 으로 진행 |
+| `PARTIAL` | 일부만 존재한다 | 아래 항목(테이블·정책·트리거 개수)에서 빠진 것을 확인. `01` 은 재실행 안전하지만 원인을 먼저 본다 |
+
+표의 나머지 줄은 판정 근거다: `private` 스키마·`public` 7개 테이블·`task_status` enum·헬퍼 함수 11개·RLS 켜진 테이블 7개·정책 25개·트리거 7개·기본 설정 시드 3행, 그리고 존재하는 표의 행 수(`auth.users` 포함).
 
 ---
 
@@ -65,6 +84,7 @@ c_owner text := '<CEO_TEST_USER_UUID>';   -- ← 실행할 때만 대표 계정 
   self_check: ok — tables=7, columns(user_edited·user_modified_at)=ok, policies=25(...), triggers=7, definer=6(search_path 고정), grants=read-only
   ```
 - 실패 시: 화면의 메시지 첫 줄(`missing_role:`, `owner_uuid_required:`, `self_check: ...`)을 그대로 보관한다. 파일 전체가 롤백되므로 고친 뒤 **다시 01 부터** 실행하면 된다.
+- `self_check: 정책 정의 불일치 …` 가 나오면 메시지 뒤쪽 `실제 정의:` 에 그 정책의 실제 `USING`/`WITH CHECK` 식이 그대로 찍힌다(V1.2 hotfix 판부터). 메시지와 함께 `00_diagnose_rollback.sql` 로 롤백 여부를 확인한다.
 
 ### 3-2) `02_rpc.sql`
 - 기대 결과: 마지막에
@@ -113,7 +133,7 @@ B_OFFICE_STAGING_OK=1 supabase/tools/verify_import_concurrency.sh \
 
 | 상황 | 상태 | 복구 |
 |---|---|---|
-| 01/02 실행 중 오류 | SQL Editor 는 스크립트 전체를 한 트랜잭션으로 보내므로 **부분 적용이 남지 않는다** | 메시지 확인 → 고침 → 01 부터 다시 |
+| 01/02 실행 중 오류 | SQL Editor 는 스크립트 전체를 한 트랜잭션으로 보내므로 **부분 적용이 남지 않는다** | `00_diagnose_rollback.sql` 로 `ROLLED_BACK` 확인 → 메시지 확인 → 고침 → 01 부터 다시 |
 | 01 재실행 | `if not exists` / `create or replace` 로 안전하게 다시 지나간다 | 그대로 재실행 |
 | `owner_mismatch` | 이미 다른 UUID 가 소유자로 등록됨 | 자동으로 바꾸지 않는다. 누가 등록했는지 확인 후 필요하면 `delete from private.app_owners;` 를 **스테이징에서만** 실행하고 01 재실행 |
 | 03 `ABORTED` | 변경 없음(롤백 완료) | 원인만 고쳐 다시 실행 |

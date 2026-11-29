@@ -7,6 +7,20 @@
 
 ## [Unreleased]
 
+### Fixed (2026-11-29, V1.2 SQL hotfix — 스테이징 `01_schema.sql` 첫 실행 실패 대응, `dev` 전용, 스테이징 재실행은 CEO)
+
+**증상**: CEO 가 `b-office-staging` 에서 `01_schema.sql` 을 실행했으나 `P0001 self_check: 정책 정의 불일치` (정책 25개 전체)로 중단. `02`·`03` 은 보류.
+
+**원인**: 자기점검이 `pg_policy.polqual::text` / `polwithcheck::text` 에서 `'is_owner'` 문자열을 찾았다. 이 두 컬럼은 **PostgreSQL 내부 노드 트리 문자열**(`{FUNCEXPR :funcid …}`)이라 SQL 글자가 남지 않는다 — 함수는 `funcid` 숫자로만, 식은 노드 구조로만 저장된다. 게다가 `INSERT` 정책(`polcmd='a'`)은 `polqual` 이 NULL 이고 `WITH CHECK` 만 갖는데, 이전 코드는 모든 정책에 `polqual` 조건을 요구했다.
+
+- `01_schema.sql` 12절·`03` S18 을 **`pg_catalog.pg_get_expr(polqual, polrelid)` / `pg_get_expr(polwithcheck, polrelid)`** 로 식을 되돌린 뒤 비교하도록 고쳤다. 문자열 부분 일치(`like`)를 쓰지 않는다.
+- **명령별 절 요구를 분리**했다: `select`('r')·`delete`('d') = USING 만, `insert`('a') = WITH CHECK 만, `update`('w') = 둘 다. 없는 절을 요구하지 않고, 있으면 안 되는 절이 있으면 실패한다.
+- `pg_get_expr` 출력의 **표기 차이만** 지우는 정규화를 넣고(소문자화 → 따옴표 → 스키마 한정 `private.`·`auth.` → 공백 → 서브쿼리 `select` → 컬럼 별칭 `asuid` → 괄호) 기대식과 **완전 일치**를 요구한다. 기대 정규형 `is_ownerandowner_id=uid` = `private.is_owner() and owner_id = (select auth.uid())`. 조건이 늘거나 `OR`·`NOT` 이 끼면 실패한다(완화 아님, 강화).
+- `polroles`(authenticated 단일)·`polpermissive`·`polcmd`·정책 25개 목록/개수를 함께 검증한다. 검사 항목은 삭제하지 않았다.
+- 실패 메시지에 **실제 정의**를 넣었다: `self_check: 정책 정의 불일치 <이름들> — 실제 정의: cmd=… USING=… CHECK=…`. 다음 실행에서 원인을 바로 읽을 수 있다.
+- `supabase/00_diagnose_rollback.sql` 신설 — **읽기 전용**(SELECT 만) 롤백 진단. `private` 스키마·`public` 7테이블·`task_status`·함수 11개·RLS 7·정책 25·트리거 7·시드 3행·행 수(`auth.users` 포함)를 표 한 장으로 보여 주고 첫 줄에 `ROLLED_BACK`/`APPLIED`/`PARTIAL` 판정을 낸다. 표가 없는 상태에서도 오류 없이 끝나도록 `query_to_xml(format(...))` 로 **존재하는 표만** 읽는다.
+- `docs/CEO_STAGING_SQL_GUIDE.md` 에 0절(진단) 과 실패 복구 절차를 추가.
+
 ### Changed (2026-11-29, V1.2 Pre-SQL 3차 — Cel CTO 2차 리뷰 TASK A~E 반영, `dev` 전용, 스테이징 미실행)
 
 **TASK A — 동시 이관 시 배치 선점**
