@@ -26,14 +26,38 @@ import os
 import ssl
 import sys
 import time
+import re
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 TIMEOUT = 25
 UA = "b-office-http-security-check/1.0"
 # 직접 쓰기 거부 검사는 어떤 업무와도 일치하지 않는 고유 id 1건만 대상으로 한다(F3).
 NO_SUCH_ID = "00000000-0000-0000-0000-000000000000"
+RUN_ID = "httpchk-" + str(int(time.time())) + "-" + uuid.uuid4().hex[:4]
+
+# V1.4(기계) RPC — 02_rpc.sql 의 실제 인자 이름(정확한 시그니처로 호출해야 판정이 성립한다)
+V14_RPC = {
+    "claim_approval": {"body": {"p_approval_id": NO_SUCH_ID,
+                                "p_idempotency_key": "httpchk-cli",
+                                "p_token_id": "http-check"},
+                       "args": ["p_approval_id", "p_idempotency_key", "p_token_id"]},
+    "reconcile_stale_executions": {"body": {"p_timeout_minutes": 15},
+                                   "args": ["p_timeout_minutes"]},
+}
+
+
+def mask(text: str) -> str:
+    """토큰·비밀번호·이메일·소유자 id 를 가린다(G7). 본문 길이는 줄이지 않는다."""
+    t = str(text or "")
+    t = re.sub(r"eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}", "[jwt-masked]", t)
+    t = re.sub(r"\bsb_secret_[A-Za-z0-9_\-]+", "sb_secret_[masked]", t)
+    t = re.sub(r'("?(?:access_token|refresh_token|token_id|password)"?\s*[:=]\s*"?)[^",}\s]*', r'\1[masked]', t)
+    t = re.sub(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9.\-]+\.[A-Za-z]{2,})", r"***@\1", t)
+    t = re.sub(r'("?(?:owner_id|user_id)"?\s*[:=]\s*"?)([0-9a-f]{8})[0-9a-f\-]{20,}', r"\1\2…", t)
+    return t
 
 
 class Result:
@@ -45,8 +69,8 @@ class Result:
         # 응답을 받지 못했으면( DNS·TLS·timeout ) 보안 실패가 아니라 검증 불가다.
         if status == "FAIL" and http is None:
             status = "ERROR"
-        item = {"id": cid, "area": area, "check": check, "expected": expected,
-                "status": status, "http": http, "detail": detail}
+        item = {"run_id": RUN_ID, "id": cid, "area": area, "check": check, "expected": expected,
+                "status": status, "http": http, "detail": mask(detail)}
         if data is not None:
             item["data"] = data
         self.items.append(item)
@@ -84,8 +108,8 @@ def request(url: str, method: str = "GET", headers: dict | None = None,
 
 
 def short(text: str, n: int = 220) -> str:
-    text = " ".join(text.split())
-    return text[:n] + ("…" if len(text) > n else "")
+    """저장용 detail 은 **자르지 않는다**(G7). 콘솔 표시만 main() 에서 줄인다."""
+    return text if text is not None else ""
 
 
 def json_body(text: str):
@@ -93,6 +117,55 @@ def json_body(text: str):
         return json.loads(text)
     except Exception:
         return None
+
+
+def full_body(status: int | None, text: str) -> str:
+    """응답 본문을 자르지 않고 남긴다(G7)."""
+    if status is None:
+        return "[응답 없음] " + text
+    t = (text or "").strip()
+    return t if t else "(빈 본문)"
+
+
+def code_of(parsed) -> str:
+    return str(parsed.get("code") or "") if isinstance(parsed, dict) else ""
+
+
+def is_conflict(status: int | None, parsed) -> bool:
+    """정상 충돌: 409 또는 (500 + code 40001). PostgREST 는 SQLSTATE 40* 를 HTTP 500 으로 보낸다."""
+    if status is None:
+        return False
+    code = code_of(parsed)
+    msg = str((parsed or {}).get("message") or "") if isinstance(parsed, dict) else ""
+    return code == "40001" or status == 409 or "version_conflict" in msg
+
+
+def judge_v14(name: str, status: int | None, text: str, parsed) -> tuple[str, str]:
+    """V1.4 RPC 판정 — 401/403(42501)만 차단으로 인정. 404 는 통과가 아니다(G4)."""
+    code = code_of(parsed)
+    msg = ""
+    if isinstance(parsed, dict):
+        msg = " ".join(str(parsed.get(k) or "") for k in ("message", "details", "hint"))
+    body = full_body(status, text)
+    if status is None:
+        return "ERROR", "[응답 없음] " + text
+    if status in (200, 204):
+        return "FAIL", f"함수가 실행되었습니다(HTTP {status}) — V1.4 권한이 열려 있습니다. body={body}"
+    if status in (401, 403) or code == "42501":
+        plain = "permission denied for function" in msg
+        return "PASS", f"HTTP {status} · code={code or '-'} · " + ("permission denied(실행 권한 0)" if plain else "인증 단계에서 거부") + f" · body={body}"
+    if status == 404 and code == "PGRST202":
+        m = re.search(r"with parameters? ([^,|]+)", msg)
+        searched = m.group(1).strip() if m else "?"
+        ok_args = all(a in searched for a in V14_RPC[name]["args"])
+        why = ("인자 이름은 02 정의와 같습니다(도구 시그니처 정상) — 함수 미배포 또는 역할 권한으로 캐시에서 빠진 경우입니다. "
+               "02/04 적용과 EXECUTE 권한을 확인하세요." if ok_args
+               else f"인자 이름이 02 정의와 다릅니다(도구 오류). 검색된 인자: {searched}")
+        return "FAIL", f"PGRST202 — 스키마 캐시에서 찾지 못했습니다. {why} · body={body}"
+    if status == 400:
+        return "FAIL", f"HTTP 400 — 함수가 실행된 뒤 인자 검증에서 거부되었습니다(권한이 열린 신호일 수 있음). body={body}"
+    return "INFO", f"HTTP {status} · 판정 불가 · code={code or '-'} · body={body}"
+
 
 
 def anon_suite(base: str, key: str | None, r: Result) -> None:
@@ -240,22 +313,12 @@ def owner_suite(base: str, key: str, jwt: str, r: Result, write_test: bool) -> N
     ok = st in (401, 403)
     r.add("C4", area, "테이블 직접 삭제(DELETE) 거부(합성 id 1건)", "401/403", "PASS" if ok else "FAIL", st, short(body))
 
-    st, body, _ = request(f"{base}/rest/v1/rpc/claim_approval", "POST", headers=H,
-                          body={"p_approval_id": "00000000-0000-0000-0000-000000000000",
-                                "p_lease_seconds": 60, "p_actor": "http-check"})
-    parsed = json_body(body) or {}
-    msg = json.dumps(parsed, ensure_ascii=False).lower()
-    ok = st in (401, 403) or "permission denied" in msg or "42501" in msg
-    r.add("C5", area, "V1.4 전용 RPC(claim_approval) 차단", "401/403 permission denied",
-          "PASS" if ok else "FAIL", st, short(body))
-
-    st, body, _ = request(f"{base}/rest/v1/rpc/reconcile_stale_executions", "POST", headers=H,
-                          body={"p_limit": 1})
-    parsed = json_body(body) or {}
-    msg = json.dumps(parsed, ensure_ascii=False).lower()
-    ok = st in (401, 403) or "permission denied" in msg or "42501" in msg
-    r.add("C6", area, "V1.4 전용 RPC(reconcile_stale_executions) 차단", "401/403 permission denied",
-          "PASS" if ok else "FAIL", st, short(body))
+    for cid, fn in (("C5", "claim_approval"), ("C6", "reconcile_stale_executions")):
+        st, body, _ = request(f"{base}/rest/v1/rpc/{fn}", "POST", headers=H, body=V14_RPC[fn]["body"])
+        parsed = json_body(body)
+        verdict, detail = judge_v14(fn, st, body, parsed)
+        r.add(cid, area, f"V1.4 전용 RPC({fn}) 차단(정확한 시그니처 {','.join(V14_RPC[fn]['args'])})",
+              "401/403 permission denied", verdict, st, detail)
 
     st, body, _ = request(f"{base}/rest/v1/rpc/upsert_setting", "POST", headers=H,
                           body={"p_key": "http.check", "p_value": {"ok": True}})
@@ -278,6 +341,43 @@ def owner_suite(base: str, key: str, jwt: str, r: Result, write_test: bool) -> N
     else:
         r.add("C9", area, "이관 RPC 실행(빈 합성 payload)", "쓰기 시험 옵션 필요", "SKIP", None,
               "--write-test 를 주면 실행한다(스테이징에만 쓴다)")
+
+
+def concurrency_suite(base: str, key: str, jwt: str, r: Result) -> None:
+    """K1 — 같은 version 동시 갱신. 200 1건 + 충돌 1건(409 또는 500·40001)만 통과."""
+    area = "동시성"
+    H = {"apikey": key, "Authorization": f"Bearer {jwt}"}
+    st, body, _ = request(f"{base}/rest/v1/settings?key=eq.http.check&select=key,version", headers=H)
+    rows = json_body(body)
+    if st != 200 or not isinstance(rows, list) or not rows:
+        r.add("K1", area, "같은 version 동시 갱신", "200 1건 + 충돌 1건", "SKIP", st,
+              "기준 행 없음(먼저 upsert_setting 으로 http.check 를 만든다) · body=" + full_body(st, body))
+        return
+    version = rows[0]["version"]
+
+    def race(n: int):
+        return request(f"{base}/rest/v1/rpc/upsert_setting", "POST", headers=H,
+                       body={"p_key": "http.check", "p_value": {"race": n}, "p_expected_version": version})
+
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        f1 = ex.submit(race, 1)
+        f2 = ex.submit(race, 2)
+        s1, b1, _ = f1.result()
+        s2, b2, _ = f2.result()
+    p1, p2 = json_body(b1), json_body(b2)
+    ok200 = [s for s in (s1, s2) if s == 200]
+    conf = sum(1 for s, p in ((s1, p1), (s2, p2)) if is_conflict(s, p))
+    hard = any(s is not None and s >= 500 and not is_conflict(s, p) for s, p in ((s1, p1), (s2, p2)))
+    verdict = "PASS" if (len(ok200) == 1 and conf == 1 and not hard) else "FAIL"
+    r.add("K1", area, "같은 version 동시 갱신", "200 1건 + 충돌 1건(409 또는 500·40001)", verdict,
+          f"{s1}/{s2}", f"A: HTTP {s1} code={code_of(p1) or '-'} body={full_body(s1, b1)}\nB: HTTP {s2} code={code_of(p2) or '-'} body={full_body(s2, b2)}")
+    r.add("K1-1", area, "K1 응답 해석(PostgREST 매핑)", "참고", "INFO", None,
+          f"SQLSTATE 40* → HTTP 500. 관측 A={s1}/{code_of(p1) or '-'} B={s2}/{code_of(p2) or '-'}")
+    st3, body3, _ = request(f"{base}/rest/v1/settings?key=eq.http.check&select=version", headers=H)
+    rows3 = json_body(body3)
+    after = rows3[0]["version"] if isinstance(rows3, list) and rows3 else None
+    r.add("K1-2", area, "충돌 뒤 version 증가는 1회", f"version={version + 1}", "PASS" if after == version + 1 else "FAIL",
+          st3, f"before={version} · after={after}")
 
 
 def other_suite(base: str, key: str, jwt: str, r: Result) -> None:
@@ -312,6 +412,7 @@ def main(argv: list[str]) -> int:
         key_suite(base, args.publishable_key, r)
         if args.owner_jwt:
             owner_suite(base, args.publishable_key, args.owner_jwt, r, args.write_test)
+            concurrency_suite(base, args.publishable_key, args.owner_jwt, r)
         else:
             r.add("C0", "소유자 세션", "소유자 로그인 후 항목", "owner JWT 필요", "SKIP", None,
                   "브라우저 테스트 패널(http_security_check.html)에서 대표 이메일로 로그인해 실행")
@@ -331,14 +432,18 @@ def main(argv: list[str]) -> int:
 
     for i in r.items:
         mark = {"PASS": "PASS", "FAIL": "FAIL", "SKIP": "SKIP", "INFO": "INFO", "ERROR": "ERR "}[i["status"]]
-        print(f"[{mark:4}] {i['id']:3} {i['check']} — {i['detail']}" + (f" (HTTP {i['http']})" if i['http'] else ""))
+        shown = i['detail'] if len(i['detail']) <= 300 else i['detail'][:300] + "…(전문은 JSON 에)"
+        print(f"[{mark:4}] {i['id']:3} {i['check']} — {shown}" + (f" (HTTP {i['http']})" if i['http'] else ""))
     s = r.summary()
     print(f"\n요약: {s['PASS']} PASS / {s['FAIL']} FAIL / {s['SKIP']} SKIP / {s['INFO']} INFO / {s['ERROR']} ERROR(응답 없음)")
     print("주의: SKIP 은 통과가 아니다. 미검증 항목은 보고서에 그대로 적는다.")
 
     if args.json:
-        payload = {"url": base, "generated_by": "http_security_check.py",
-                   "summary": s, "results": r.items}
+        payload = {"url": base, "generated_by": "http_security_check.py", "run_id": RUN_ID,
+                   "executed_at": __import__("datetime").datetime.now(
+                       __import__("datetime").timezone.utc).isoformat(),
+                   "summary": s, "results": r.items,
+                   "note": "이 실행(run)의 결과만 담습니다. secret 키·비밀번호·토큰은 포함되지 않으며 이메일·소유자 id 는 마스킹됩니다."}
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
         print("JSON:", args.json)

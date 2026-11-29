@@ -14,7 +14,7 @@
   *{box-sizing:border-box}
   body{margin:0;background:#eef1f7;color:var(--ink);
     font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif}
-  .wrap{max-width:1040px;margin:0 auto;padding:28px 18px 60px}
+  .wrap{max-width:1120px;margin:0 auto;padding:28px 18px 60px}
   header{display:flex;align-items:center;gap:12px;margin-bottom:6px}
   .logo{width:40px;height:40px;border-radius:12px;background:var(--accent);color:#fff;
     display:grid;place-items:center;font-weight:800;letter-spacing:-.5px}
@@ -29,7 +29,7 @@
   input[type=text],input[type=email],input[type=password]{width:100%;padding:11px 12px;border:1px solid #cfd6e3;
     border-radius:10px;font-size:14px;background:#fff;color:var(--ink)}
   input:focus{outline:2px solid #c7c9fb;border-color:var(--accent)}
-  .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}
   button{border:0;border-radius:10px;padding:11px 16px;font-size:13.5px;font-weight:700;cursor:pointer}
   button.primary{background:var(--accent);color:#fff}
   button.ghost{background:#eef0fe;color:#3538a8}
@@ -46,8 +46,15 @@
   .sum{font-weight:800;font-size:13.5px}
   .warnbox{background:var(--warnbg);border:1px solid #f3ddc2;color:#7a4a12;border-radius:12px;padding:12px 14px;
     font-size:12.5px;margin-bottom:16px}
-  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;word-break:break-all;color:var(--muted)}
-  @media(max-width:720px){.grid{grid-template-columns:1fr}}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;word-break:break-word;color:var(--muted)}
+  td.detail{white-space:pre-wrap;word-break:break-word;max-width:520px}
+  .runbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;
+    background:#0f172a;color:#e2e8f0;border-radius:12px;padding:10px 14px;margin-bottom:14px;font-size:12.5px}
+  .runbar b{color:#fff}
+  .runbar .mono{color:#c7d2fe}
+  .legend{display:flex;flex-wrap:wrap;gap:10px;font-size:11.5px;color:var(--muted);margin:6px 0 12px}
+  .legend span{display:inline-flex;align-items:center;gap:5px}
+  @media(max-width:720px){.grid{grid-template-columns:1fr} td.detail{max-width:none}}
 </style>
 </head>
 <body>
@@ -61,26 +68,33 @@
     테스트는 <b>합성 값</b>만 쓰며 업무 데이터를 만들거나 지우지 않습니다.
   </div>
 
+  <div class="runbar">
+    <div>이 실행(run) <b id="runLabel" class="mono">—</b> · 결과 <b id="runCount">0</b>건 — <span id="runNote">실행마다 새 run_id 가 붙고, 같은 영역을 다시 실행하면 그 영역의 이전 결과는 지워집니다(누적 없음).</span></div>
+    <div class="row" style="margin:0">
+      <button class="soft" id="btnNewRun" style="padding:7px 11px;font-size:12px">새 실행 시작</button>
+      <button class="soft" id="btnClear" style="padding:7px 11px;font-size:12px">결과 지우기</button>
+    </div>
+  </div>
+
   <section class="card">
     <h2>1. 연결 정보</h2>
     <p class="note">Supabase 대시보드 → Project Settings → API 에서 URL과 publishable 키를 확인합니다.</p>
     <div class="grid">
       <div><label for="url">Project URL</label>
-        <input id="url" type="text" placeholder="https://<ref>.supabase.co" autocomplete="off"></div>
+        <input id="url" type="text" placeholder="https://&lt;ref&gt;.supabase.co" autocomplete="off"></div>
       <div><label for="key">Publishable 키 (sb_publishable_…)</label>
         <input id="key" type="text" placeholder="sb_publishable_…" autocomplete="off" spellcheck="false"></div>
     </div>
     <div class="row">
       <button class="primary" id="btnAnon">익명 검사 실행</button>
       <button class="ghost" id="btnKey">키 검사 실행</button>
-      <button class="soft" id="btnClear">결과 지우기</button>
     </div>
     <div class="status" id="st1"></div>
   </section>
 
   <section class="card">
     <h2>2. 대표 계정 로그인 후 검사</h2>
-    <p class="note">로그인에 성공해야 소유자 조회·직접 쓰기 거부·V1.4 RPC 차단을 확인할 수 있습니다.
+    <p class="note">로그인에 성공해야 소유자 조회·직접 쓰기 거부·V1.4 RPC 차단·낙관적 잠금(K1)을 확인할 수 있습니다.
       비밀번호는 이 페이지 메모리에만 있고(두 번째 세션용), [로그아웃 확인]을 누르면 지웁니다.</p>
     <div class="grid">
       <div><label for="email">대표 이메일</label>
@@ -105,7 +119,7 @@
   </section>
 
   <section class="card">
-    <h2>3. 이관 배치 동시성 5종 (별도 세션)</h2>
+    <h2>3. 이관 동시성 — N1~N5 · N4(보호) · N9</h2>
     <p class="note">같은 대표 계정으로 <b>세션을 하나 더</b> 만들어(두 기기와 같은 조건) 실제 스테이징에서 경쟁을 재현합니다.
       모든 배치는 실행마다 고유 ID 를 쓰고, 같은 실행 안의 재시도만 같은 batch_id·payload 를 유지합니다.
       <b>합성 업무만</b> 만들며, 끝나면 아래 정리 단계가 소프트 삭제합니다.</p>
@@ -113,7 +127,7 @@
       <li><b>N1</b> 같은 배치·같은 payload 동시 실행 — 한쪽만 적용, 다른 쪽은 재실행(replay), 행 1개</li>
       <li><b>N2</b> 같은 배치·다른 payload 동시 실행 — 한쪽 적용, 다른 쪽 400(batch_payload_mismatch), 부분 쓰기 0</li>
       <li><b>N3</b> 다른 배치·같은 legacy_id 경쟁 — 행 1개, 합계 inserted=1</li>
-      <li><b>N4</b> 사용자 수정과 이관 동시 실행 — 행 1개 유지(중복·유실 없음), 최종 값 기록</li>
+      <li><b>N4</b> 사용자 수정 vs 이관 — 승인 version 대조(04). 세 경우를 각각 확인한다.</li>
       <li><b>N5</b> 실패 후 정상 재시도 — 잘못된 payload 400 뒤 같은 batch_id 로 200</li>
       <li><b>N9</b> 합성 데이터 정리 — 남긴 합성 업무를 delete_task 로 소프트 삭제하고 확인</li>
     </ul>
@@ -125,33 +139,28 @@
   </section>
 
   <section class="card">
-    <h2>4. 검증 항목 — 어디서 확인하나</h2>
-    <p class="note">이 패널은 HTTP 로 확인 가능한 항목을 실행한다. 앱 화면이 필요한 항목은 <code>docs/CEO_STAGING_TEST_GUIDE.md</code>의 같은 번호를 따른다.</p>
-    <div style="overflow:auto"><table>
-      <thead><tr><th style="width:36px">#</th><th>항목</th><th style="width:200px">확인 방법</th><th style="width:90px">도구</th></tr></thead>
-      <tbody>
-        <tr><td>1</td><td>실제 대표 로그인</td><td>대표 계정으로 로그인</td><td>L0</td></tr>
-        <tr><td>2</td><td>C1~C7 (조회·직접 쓰기 거부·V1.4 차단·허용 RPC)</td><td>로그인 후 자동</td><td>C1~C7</td></tr>
-        <tr><td>3</td><td>비소유자 차단</td><td>다른 계정 입력 후 RPC 호출</td><td>D1</td></tr>
-        <tr><td>4</td><td>읽기·쓰기 왕복</td><td>설정 1건 쓰고 다시 읽기</td><td>W1</td></tr>
-        <tr><td>5</td><td>동시성(낙관적 잠금)</td><td>같은 version 으로 동시 갱신 2건</td><td>K1</td></tr>
-        <tr><td>6</td><td>합성 이관</td><td>합성 배치 실행·재실행(replay)</td><td>M1</td></tr>
-        <tr><td>6-1</td><td>합성 데이터 정리</td><td>합성 업무 소프트 삭제 확인</td><td>M2</td></tr>
-        <tr><td>6-2</td><td>이관 배치 동시성 5종</td><td>별도 세션 2개 · 합성 배치</td><td>N1~N5, N9</td></tr>
-        <tr><td>7</td><td>승인 절차</td><td>앱 이전 검토 → 승인 → 반영</td><td>안내서 7</td></tr>
-        <tr><td>8</td><td>큐 경합</td><td>연속 수정·생성 직후 삭제</td><td>안내서 8</td></tr>
-        <tr><td>9</td><td>네트워크 장애·응답 유실</td><td>오프라인 전환·재접속</td><td>안내서 9</td></tr>
-        <tr><td>10</td><td>로그아웃·재로그인</td><td>로그아웃 후 세션 폐기 확인</td><td>L1~L3</td></tr>
-        <tr><td>11</td><td>모바일 Safari</td><td>iPhone 실기에서 5탭·7파트·이전 시트</td><td>안내서 11</td></tr>
-      </tbody>
-    </table></div>
+    <h2>4. 판정 기준 (엄격)</h2>
+    <div class="legend">
+      <span><span class="pill p-pass">PASS</span> 요구 조건을 실제 응답으로 확인</span>
+      <span><span class="pill p-fail">FAIL</span> 조건 불일치 — 원인을 실제 본문으로 기록</span>
+      <span><span class="pill p-skip">SKIP</span> 입력·조건이 없어 실행하지 못함(통과 아님)</span>
+      <span><span class="pill p-info">INFO</span> 판정과 별개인 참고 근거</span>
+      <span><span class="pill p-error">ERROR</span> 응답 없음(네트워크·DNS)</span>
+    </div>
+    <ul class="note" style="margin:0 0 8px 18px;padding:0">
+      <li><b>C5/C6</b> V1.4 RPC 는 <b>02_rpc.sql 의 정확한 인자 이름</b>으로 호출한다. 401/403(42501 permission denied)만 차단으로 인정한다.
+        404 PGRST202 는 <b>통과가 아니다</b> — 인자 이름이 틀렸는지(도구 오류) 함수가 없거나 스키마 캐시에서 빠졌는지 본문의 검색 인자로 구분해 FAIL 로 남긴다.</li>
+      <li><b>K1</b> 낙관적 잠금 충돌은 <b>409</b> 또는 <b>500 + code 40001</b> 만 정상 충돌로 본다(PostgREST 는 SQLSTATE 40* 를 HTTP 500 으로 매핑).
+        두 응답의 <b>전체 본문</b>을 자르지 않고 남기며, 다른 500 은 일시 장애로 FAIL 처리한다.</li>
+      <li><b>N4</b> 행 1개 유지 + 사용자 수정이 조용히 덮이지 않음 + 이관이 먼저 끝난 경우 사용자 수정이 <b>충돌 신호</b>를 받음을 모두 만족해야 PASS.</li>
+    </ul>
   </section>
 
   <section class="card">
     <h2>5. 결과</h2>
     <p class="note" id="sum">아직 실행하지 않았습니다. SKIP 은 통과가 아닙니다 — 보고서에 미검증으로 적습니다.</p>
     <div style="overflow:auto"><table>
-      <thead><tr><th style="width:52px">ID</th><th style="width:108px">영역</th><th>검사</th><th style="width:170px">기대</th><th style="width:64px">결과</th><th>실제</th></tr></thead>
+      <thead><tr><th style="width:62px">ID</th><th style="width:96px">영역</th><th>검사</th><th style="width:180px">기대</th><th style="width:64px">결과</th><th>실제</th></tr></thead>
       <tbody id="rows"><tr><td colspan="6" class="mono">—</td></tr></tbody>
     </table></div>
     <div class="row">
@@ -164,33 +173,833 @@
 <script>
 (function () {
   "use strict";
-  var results = [];
-  var session = null;   // {access_token, refresh_token, expires_at} — 메모리에만 둔다
-  var pwMemo = "";      // 두 번째 세션용 — 메모리에만 두고 로그아웃·재실행 시 지운다
-  var RUN = "";
-  var NO_SUCH_ID = "00000000-0000-0000-0000-000000000000";   // 어떤 업무와도 일치하지 않는 고유 UUID
 
-  /* 실행 단위 고유 ID — 같은 실행 안의 재시도만 같은 batch_id·payload 를 유지한다(F3). */
-  function runId(fresh) {
-    if (!RUN || fresh) RUN = "httpchk-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6);
-    $("runIdLabel").textContent = "run: " + RUN;
-    return RUN;
-  }
+  /* RPC_MANIFEST:BEGIN */
+  var RPC_MANIFEST = {
+  "generated_from": [
+    "01_schema.sql",
+    "02_rpc.sql",
+    "04_v12_import_concurrency_protection.sql"
+  ],
+  "note": "SQL 원문에서 생성한 RPC 서명·EXECUTE 권한 목록. 앱 코드가 아니라 DB 정의의 사본이다.",
+  "functions": [
+    {
+      "schema": "private",
+      "name": "assert_human_owner",
+      "arg_names": [],
+      "arg_types": [],
+      "required_args": [],
+      "defaults": {},
+      "out_params": [],
+      "signature": "private.assert_human_owner()",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "01_schema.sql"
+    },
+    {
+      "schema": "private",
+      "name": "assert_pickle_caller",
+      "arg_names": [],
+      "arg_types": [],
+      "required_args": [],
+      "defaults": {},
+      "out_params": [],
+      "signature": "private.assert_pickle_caller()",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "01_schema.sql"
+    },
+    {
+      "schema": "private",
+      "name": "caller_role",
+      "arg_names": [],
+      "arg_types": [],
+      "required_args": [],
+      "defaults": {},
+      "out_params": [],
+      "signature": "private.caller_role()",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "01_schema.sql"
+    },
+    {
+      "schema": "private",
+      "name": "import_setting",
+      "arg_names": [
+        "p_owner",
+        "p_key",
+        "p_value"
+      ],
+      "arg_types": [
+        "uuid",
+        "text",
+        "jsonb"
+      ],
+      "required_args": [
+        "p_owner",
+        "p_key",
+        "p_value"
+      ],
+      "defaults": {},
+      "out_params": [],
+      "signature": "private.import_setting(uuid,text,jsonb)",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "02_rpc.sql"
+    },
+    {
+      "schema": "private",
+      "name": "import_setting_guarded",
+      "arg_names": [
+        "p_owner",
+        "p_key",
+        "p_value",
+        "p_expected_version"
+      ],
+      "arg_types": [
+        "uuid",
+        "text",
+        "jsonb",
+        "integer"
+      ],
+      "required_args": [
+        "p_owner",
+        "p_key",
+        "p_value",
+        "p_expected_version"
+      ],
+      "defaults": {},
+      "out_params": [
+        "status",
+        "server_version"
+      ],
+      "signature": "private.import_setting_guarded(uuid,text,jsonb,integer)",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "04_v12_import_concurrency_protection.sql"
+    },
+    {
+      "schema": "private",
+      "name": "is_owner",
+      "arg_names": [],
+      "arg_types": [],
+      "required_args": [],
+      "defaults": {},
+      "out_params": [],
+      "signature": "private.is_owner()",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [
+        "authenticated"
+      ],
+      "revoked_from": [
+        "anon",
+        "public",
+        "service_role"
+      ],
+      "file": "01_schema.sql"
+    },
+    {
+      "schema": "private",
+      "name": "log_event",
+      "arg_names": [
+        "p_owner",
+        "p_actor",
+        "p_action",
+        "p_entity_type",
+        "p_entity_id",
+        "p_before",
+        "p_after",
+        "p_idempotency_key",
+        "p_request_id",
+        "p_channel",
+        "p_token_id"
+      ],
+      "arg_types": [
+        "uuid",
+        "text",
+        "text",
+        "text",
+        "text",
+        "jsonb",
+        "jsonb",
+        "text",
+        "text",
+        "text",
+        "text"
+      ],
+      "required_args": [
+        "p_owner",
+        "p_actor",
+        "p_action",
+        "p_entity_type",
+        "p_entity_id",
+        "p_before",
+        "p_after",
+        "p_idempotency_key",
+        "p_request_id",
+        "p_channel",
+        "p_token_id"
+      ],
+      "defaults": {},
+      "out_params": [],
+      "signature": "private.log_event(uuid,text,text,text,text,jsonb,jsonb,text,text,text,text)",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "01_schema.sql"
+    },
+    {
+      "schema": "private",
+      "name": "owner_id",
+      "arg_names": [],
+      "arg_types": [],
+      "required_args": [],
+      "defaults": {},
+      "out_params": [],
+      "signature": "private.owner_id()",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "01_schema.sql"
+    },
+    {
+      "schema": "private",
+      "name": "patch_date",
+      "arg_names": [
+        "p_patch",
+        "p_key",
+        "p_current"
+      ],
+      "arg_types": [
+        "jsonb",
+        "text",
+        "date"
+      ],
+      "required_args": [
+        "p_patch",
+        "p_key",
+        "p_current"
+      ],
+      "defaults": {},
+      "out_params": [],
+      "signature": "private.patch_date(jsonb,text,date)",
+      "security_definer": false,
+      "search_path_empty": true,
+      "execute_roles": [],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "01_schema.sql"
+    },
+    {
+      "schema": "private",
+      "name": "patch_text",
+      "arg_names": [
+        "p_patch",
+        "p_key",
+        "p_current"
+      ],
+      "arg_types": [
+        "jsonb",
+        "text",
+        "text"
+      ],
+      "required_args": [
+        "p_patch",
+        "p_key",
+        "p_current"
+      ],
+      "defaults": {},
+      "out_params": [],
+      "signature": "private.patch_text(jsonb,text,text)",
+      "security_definer": false,
+      "search_path_empty": true,
+      "execute_roles": [],
+      "revoked_from": [],
+      "file": "01_schema.sql"
+    },
+    {
+      "schema": "public",
+      "name": "approval_transition_guard",
+      "arg_names": [],
+      "arg_types": [],
+      "required_args": [],
+      "defaults": {},
+      "out_params": [],
+      "signature": "public.approval_transition_guard()",
+      "security_definer": false,
+      "search_path_empty": true,
+      "execute_roles": [],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "01_schema.sql"
+    },
+    {
+      "schema": "public",
+      "name": "claim_approval",
+      "arg_names": [
+        "p_approval_id",
+        "p_idempotency_key",
+        "p_token_id"
+      ],
+      "arg_types": [
+        "uuid",
+        "text",
+        "text"
+      ],
+      "required_args": [
+        "p_approval_id",
+        "p_idempotency_key",
+        "p_token_id"
+      ],
+      "defaults": {},
+      "out_params": [],
+      "signature": "public.claim_approval(uuid,text,text)",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "02_rpc.sql"
+    },
+    {
+      "schema": "public",
+      "name": "complete_approval",
+      "arg_names": [
+        "p_approval_id",
+        "p_execution_key",
+        "p_ok",
+        "p_result",
+        "p_token_id"
+      ],
+      "arg_types": [
+        "uuid",
+        "text",
+        "boolean",
+        "jsonb",
+        "text"
+      ],
+      "required_args": [
+        "p_approval_id",
+        "p_execution_key",
+        "p_ok",
+        "p_result",
+        "p_token_id"
+      ],
+      "defaults": {},
+      "out_params": [],
+      "signature": "public.complete_approval(uuid,text,boolean,jsonb,text)",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "02_rpc.sql"
+    },
+    {
+      "schema": "public",
+      "name": "create_approval",
+      "arg_names": [
+        "p_title",
+        "p_summary",
+        "p_request_body",
+        "p_risk_level",
+        "p_task_id",
+        "p_project_id",
+        "p_expires_at",
+        "p_idempotency_key"
+      ],
+      "arg_types": [
+        "text",
+        "text",
+        "jsonb",
+        "text",
+        "uuid",
+        "uuid",
+        "timestamptz",
+        "text"
+      ],
+      "required_args": [
+        "p_title"
+      ],
+      "defaults": {
+        "p_summary": null,
+        "p_request_body": null,
+        "p_risk_level": null,
+        "p_task_id": null,
+        "p_project_id": null,
+        "p_expires_at": null,
+        "p_idempotency_key": null
+      },
+      "out_params": [],
+      "signature": "public.create_approval(text,text,jsonb,text,uuid,uuid,timestamptz,text)",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [
+        "authenticated"
+      ],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "02_rpc.sql"
+    },
+    {
+      "schema": "public",
+      "name": "create_task",
+      "arg_names": [
+        "p_part_id",
+        "p_title",
+        "p_detail",
+        "p_due_date",
+        "p_idempotency_key"
+      ],
+      "arg_types": [
+        "text",
+        "text",
+        "text",
+        "date",
+        "text"
+      ],
+      "required_args": [
+        "p_part_id",
+        "p_title"
+      ],
+      "defaults": {
+        "p_detail": null,
+        "p_due_date": null,
+        "p_idempotency_key": null
+      },
+      "out_params": [],
+      "signature": "public.create_task(text,text,text,date,text)",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [
+        "authenticated"
+      ],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "02_rpc.sql"
+    },
+    {
+      "schema": "public",
+      "name": "decide_approval",
+      "arg_names": [
+        "p_approval_id",
+        "p_decision",
+        "p_note"
+      ],
+      "arg_types": [
+        "uuid",
+        "text",
+        "text"
+      ],
+      "required_args": [
+        "p_approval_id",
+        "p_decision"
+      ],
+      "defaults": {
+        "p_note": null
+      },
+      "out_params": [],
+      "signature": "public.decide_approval(uuid,text,text)",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [
+        "authenticated"
+      ],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "02_rpc.sql"
+    },
+    {
+      "schema": "public",
+      "name": "delete_task",
+      "arg_names": [
+        "p_id",
+        "p_expected_version"
+      ],
+      "arg_types": [
+        "uuid",
+        "integer"
+      ],
+      "required_args": [
+        "p_id",
+        "p_expected_version"
+      ],
+      "defaults": {},
+      "out_params": [],
+      "signature": "public.delete_task(uuid,integer)",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [
+        "authenticated"
+      ],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "02_rpc.sql"
+    },
+    {
+      "schema": "public",
+      "name": "import_local_backup",
+      "arg_names": [
+        "p_batch_id",
+        "p_payload"
+      ],
+      "arg_types": [
+        "text",
+        "jsonb"
+      ],
+      "required_args": [
+        "p_batch_id",
+        "p_payload"
+      ],
+      "defaults": {},
+      "out_params": [],
+      "signature": "public.import_local_backup(text,jsonb)",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [
+        "authenticated"
+      ],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "04_v12_import_concurrency_protection.sql"
+    },
+    {
+      "schema": "public",
+      "name": "reconcile_stale_executions",
+      "arg_names": [
+        "p_timeout_minutes"
+      ],
+      "arg_types": [
+        "integer"
+      ],
+      "required_args": [],
+      "defaults": {
+        "p_timeout_minutes": null
+      },
+      "out_params": [],
+      "signature": "public.reconcile_stale_executions(integer)",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "02_rpc.sql"
+    },
+    {
+      "schema": "public",
+      "name": "restore_task",
+      "arg_names": [
+        "p_id",
+        "p_expected_version"
+      ],
+      "arg_types": [
+        "uuid",
+        "integer"
+      ],
+      "required_args": [
+        "p_id",
+        "p_expected_version"
+      ],
+      "defaults": {},
+      "out_params": [],
+      "signature": "public.restore_task(uuid,integer)",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [
+        "authenticated"
+      ],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "02_rpc.sql"
+    },
+    {
+      "schema": "public",
+      "name": "task_guard",
+      "arg_names": [],
+      "arg_types": [],
+      "required_args": [],
+      "defaults": {},
+      "out_params": [],
+      "signature": "public.task_guard()",
+      "security_definer": false,
+      "search_path_empty": true,
+      "execute_roles": [],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "01_schema.sql"
+    },
+    {
+      "schema": "public",
+      "name": "touch_row",
+      "arg_names": [],
+      "arg_types": [],
+      "required_args": [],
+      "defaults": {},
+      "out_params": [],
+      "signature": "public.touch_row()",
+      "security_definer": false,
+      "search_path_empty": true,
+      "execute_roles": [],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "01_schema.sql"
+    },
+    {
+      "schema": "public",
+      "name": "update_task",
+      "arg_names": [
+        "p_id",
+        "p_expected_version",
+        "p_patch"
+      ],
+      "arg_types": [
+        "uuid",
+        "integer",
+        "jsonb"
+      ],
+      "required_args": [
+        "p_id",
+        "p_expected_version",
+        "p_patch"
+      ],
+      "defaults": {},
+      "out_params": [],
+      "signature": "public.update_task(uuid,integer,jsonb)",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [
+        "authenticated"
+      ],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "02_rpc.sql"
+    },
+    {
+      "schema": "public",
+      "name": "upsert_setting",
+      "arg_names": [
+        "p_key",
+        "p_value",
+        "p_expected_version"
+      ],
+      "arg_types": [
+        "text",
+        "jsonb",
+        "integer"
+      ],
+      "required_args": [
+        "p_key",
+        "p_value"
+      ],
+      "defaults": {
+        "p_expected_version": null
+      },
+      "out_params": [],
+      "signature": "public.upsert_setting(text,jsonb,integer)",
+      "security_definer": true,
+      "search_path_empty": true,
+      "execute_roles": [
+        "authenticated"
+      ],
+      "revoked_from": [
+        "anon",
+        "authenticated",
+        "public",
+        "service_role"
+      ],
+      "file": "02_rpc.sql"
+    }
+  ]
+};
+  /* RPC_MANIFEST:END */
+
+  var results = [];          // 이 실행(run)의 결과만 담는다 — 실행마다 새로 시작한다(G7)
+  var RUN = { id: "", started_at: "" };
+  var SECTION_RUN = {};      // section -> run id (같은 영역 재실행 시 이전 행 제거)
+  var session = null;        // {access_token, refresh_token, expires_at} — 메모리에만 둔다
+  var pwMemo = "";           // 두 번째 세션용 — 메모리에만 두고 로그아웃·재실행 시 지운다
+  var NO_SUCH_ID = "00000000-0000-0000-0000-000000000000";   // 어떤 업무와도 일치하지 않는 고유 UUID
 
   function $(id) { return document.getElementById(id); }
   function base() { return $("url").value.trim().replace(/\/+$/, ""); }
   function key() { return $("key").value.trim(); }
 
-  function add(id, area, check, expected, status, http, detail) {
-    if (status === "FAIL" && (http === 0 || http === null || http === undefined)) status = "ERROR";
-    results.push({ id: id, area: area, check: check, expected: expected,
-      status: status, http: http === undefined ? null : http, detail: detail || "" });
+  /* ---------- run 관리 ---------- */
+  function newRunId() {
+    return "httpchk-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6);
+  }
+  function newRun(silent) {
+    RUN = { id: newRunId(), started_at: new Date().toISOString() };
+    results = [];
+    SECTION_RUN = {};
+    $("runLabel").textContent = RUN.id;
+    $("runIdLabel").textContent = "run: " + RUN.id;
+    $("runCount").textContent = "0";
     render();
+    if (!silent) { $("st1").textContent = "새 실행을 시작했습니다 — 이전 실행 결과는 지웠습니다."; }
+    return RUN.id;
+  }
+  function sameRun(runId) {        // 기존 run id 를 그대로 쓰는 흐름(같은 배치 재시도)용
+    RUN = { id: runId, started_at: RUN.started_at || new Date().toISOString() };
+    $("runLabel").textContent = RUN.id;
+    $("runIdLabel").textContent = "run: " + RUN.id;
+    return RUN.id;
+  }
+  function ensureRun() { if (!RUN.id) newRun(true); return RUN.id; }
+
+  /* 한 영역을 실행할 때: 새 run_id 를 붙이고 **그 영역의 이전 결과만** 지운다.
+     → 같은 영역을 두 번 실행해도 결과가 누적되지 않고, 다른 영역(로그인/동시성)의 결과는 남는다. */
+  function beginSection(section) {
+    RUN = { id: newRunId(), started_at: new Date().toISOString() };
+    results = results.filter(function (r) { return r.section !== section; });
+    SECTION_RUN[section] = RUN.id;
+    $("runLabel").textContent = RUN.id;
+    $("runIdLabel").textContent = "run: " + RUN.id;
+    render();
+    return RUN.id;
+  }
+
+  function add(section, id, area, check, expected, status, http, detail, body) {
+    if (status === "FAIL" && (http === 0 || http === null || http === undefined)) status = "ERROR";
+    if (section) {
+      if (SECTION_RUN[section] && SECTION_RUN[section] !== RUN.id) {
+        results = results.filter(function (r) { return r.section !== section; });
+      }
+      SECTION_RUN[section] = RUN.id;
+    }
+    var rec = {
+      run_id: RUN.id, section: section || "", id: id, area: area, check: check,
+      expected: expected, status: status, http: (http === undefined ? null : http),
+      detail: maskText(detail == null ? "" : detail),
+      at: new Date().toISOString()
+    };
+    if (body !== undefined && body !== null) rec.body = maskText(typeof body === "string" ? body : JSON.stringify(body));
+    results.push(rec);
+    render();
+  }
+
+  /* ---------- 마스킹 (토큰·비밀번호·이메일·소유자 id) ---------- */
+  function maskText(value) {
+    var t = String(value == null ? "" : value);
+    t = t.replace(/eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}/g, "[jwt-masked]");
+    t = t.replace(/\bsb_secret_[A-Za-z0-9_\-]+/g, "sb_secret_[masked]");
+    t = t.replace(/\bsb_publishable_[A-Za-z0-9_\-]{6,}/g, "sb_publishable_[masked]");
+    t = t.replace(/"?(access_token|refresh_token|token_id|password|p_password)"?\s*[:=]\s*"?[^",}\s]*"?/gi,
+                  function (m, k) { return '"' + k + '":"[masked]"'; });
+    t = t.replace(/[A-Za-z0-9._%+\-]+@([A-Za-z0-9.\-]+\.[A-Za-z]{2,})/g, "***@$1");
+    t = t.replace(/("?(?:owner_id|user_id|uid)"?\s*[:=]\s*"?)([0-9a-f]{8})[0-9a-f\-]{20,}/gi, "$1$2…");
+    t = t.replace(/(Bearer\s+)[A-Za-z0-9._\-]+/g, "$1[masked]");
+    return t;
   }
 
   function render() {
     var tbody = $("rows");
     tbody.innerHTML = "";
+    $("runCount").textContent = String(results.length);
     if (!results.length) {
       var tr0 = document.createElement("tr");
       var td0 = document.createElement("td");
@@ -203,11 +1012,14 @@
     results.forEach(function (r) {
       c[r.status] = (c[r.status] || 0) + 1;
       var tr = document.createElement("tr");
+      tr.setAttribute("data-run", r.run_id);
+      tr.setAttribute("data-id", r.id);
       function cell(text, cls) {
         var td = document.createElement("td");
         td.textContent = text == null ? "" : text;
         if (cls) td.className = cls;
         tr.appendChild(td);
+        return td;
       }
       cell(r.id);
       cell(r.area);
@@ -218,11 +1030,19 @@
       pill.className = "pill p-" + r.status.toLowerCase();
       pill.textContent = r.status;
       td.appendChild(pill); tr.appendChild(td);
-      cell((r.http ? "HTTP " + r.http + " · " : "") + r.detail, "mono");
+      cell((r.http ? "HTTP " + r.http + " · " : "") + r.detail, "mono detail");
+      tr.title = "run_id: " + r.run_id + " · " + r.at;
       tbody.appendChild(tr);
     });
     $("sum").className = "sum";
-    $("sum").textContent = c.PASS + " PASS / " + c.FAIL + " FAIL / " + c.SKIP + " SKIP / " + c.INFO + " INFO / " + c.ERROR + " ERROR(응답 없음)";
+    $("sum").textContent = (RUN.id ? "run " + RUN.id + " · " : "") +
+      c.PASS + " PASS / " + c.FAIL + " FAIL / " + c.SKIP + " SKIP / " + c.INFO + " INFO / " + c.ERROR + " ERROR(응답 없음)";
+  }
+
+  function summarize() {
+    var c = { PASS: 0, FAIL: 0, SKIP: 0, INFO: 0, ERROR: 0 };
+    results.forEach(function (r) { c[r.status] = (c[r.status] || 0) + 1; });
+    return c;
   }
 
   function req(path, opts) {
@@ -246,7 +1066,27 @@
     });
   }
 
-  function short(t, n) { t = String(t || "").replace(/\s+/g, " "); return t.length > (n || 180) ? t.slice(0, n || 180) + "…" : t; }
+  /* 응답 본문은 절단하지 않는다(G7). */
+  function bodyOf(r) {
+    if (!r) return "(응답 없음)";
+    if (r.status === 0) return "[응답 없음] " + (r.text || "");
+    var t = (r.text || "").trim();
+    return t ? t : "(빈 본문)";
+  }
+  function codeOf(r) { return (r && r.data && r.data.code) ? String(r.data.code) : ""; }
+  function msgOf(r) {
+    var d = (r && r.data) || {};
+    return String(d.message || "") + (d.details ? " | " + d.details : "") + (d.hint ? " | " + d.hint : "");
+  }
+  function isConflict(r) {
+    if (!r) return false;
+    if (codeOf(r) === "40001") return true;
+    if (r.status === 409) return true;
+    return /version_conflict|serialization failure/i.test(msgOf(r));
+  }
+  function isDenied(r) {
+    return !!r && (r.status === 401 || r.status === 403 || codeOf(r) === "42501");
+  }
 
   function guard() {
     if (!base() || !key()) { $("st1").textContent = "Project URL 과 publishable 키를 먼저 넣어 주세요."; return false; }
@@ -272,9 +1112,66 @@
     }).catch(function () { return null; });
   }
 
-  /* ---------- 합성 데이터 정리(F3) ---------- */
+  /* ---------- RPC 매니페스트 근거 ---------- */
+  function manifestEntry(name) {
+    var list = (RPC_MANIFEST && RPC_MANIFEST.functions) || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].name === name && list[i].schema === "public") return list[i];
+    }
+    return null;
+  }
+  function manifestLine(name) {
+    var m = manifestEntry(name);
+    if (!m) return { text: name + ": 02/04 SQL 매니페스트에 없음", granted: null, req: [] };
+    var granted = (m.execute_roles || []);
+    return {
+      text: m.signature + " · EXECUTE 부여 역할 " + (granted.length ? "[" + granted.join(", ") + "]" : "[없음]") +
+        " · REVOKE 대상 " + ((m.revoked_from || []).length ? (m.revoked_from || []).join(", ") : "(명시 없음)") +
+        " · " + m.file,
+      granted: granted,
+      req: m.required_args || []
+    };
+  }
+
+  /* V1.4(기계) RPC 판정 — 401/403(42501)만 '실행 차단'으로 인정한다. 404 는 통과가 아니다. */
+  function judgeV14(r, name) {
+    var m = manifestEntry(name);
+    var searched = null;
+    var mm = /with parameters? ([^,|]+)/i.exec(msgOf(r));
+    if (mm) searched = mm[1].trim();
+    if (!r || r.status === 0) {
+      return { status: "ERROR", detail: "[응답 없음] " + (r ? r.text : "") };
+    }
+    if (r.status === 200 || r.status === 204) {
+      return { status: "FAIL", detail: "함수가 실행되었습니다(HTTP " + r.status + ") — V1.4 권한이 열려 있습니다. body=" + bodyOf(r) };
+    }
+    if (isDenied(r)) {
+      var plain = /permission denied for function/i.test(msgOf(r)) || codeOf(r) === "42501";
+      return {
+        status: "PASS",
+        detail: "HTTP " + r.status + " · code=" + (codeOf(r) || "-") +
+          (plain ? " · permission denied(실행 권한 0)" : " · 인증 단계에서 거부") + " · body=" + bodyOf(r)
+      };
+    }
+    if (r.status === 404 && codeOf(r) === "PGRST202") {
+      var argOk = m && searched && (m.required_args || []).every(function (a) { return searched.indexOf(a) >= 0; });
+      return {
+        status: "FAIL",
+        detail: "PGRST202 — 스키마 캐시에서 함수를 찾지 못했습니다. " +
+          (argOk ? "인자 이름은 02 정의와 같습니다(도구 시그니처 정상). 함수 미배포이거나 역할 권한으로 캐시에서 빠진 경우입니다 — 04/02 적용 여부와 EXECUTE 권한을 확인하세요. "
+                 : "인자 이름이 02 정의와 다릅니다(도구 오류). 검색된 인자: " + (searched || "?") + " / 필요한 인자: " + ((m && m.required_args) || []).join(",") + " ") +
+          "· body=" + bodyOf(r)
+      };
+    }
+    if (r.status === 400) {
+      return { status: "FAIL", detail: "HTTP 400 — 함수가 실행된 뒤 인자 검증에서 거부되었습니다(권한이 열린 신호일 수 있음). body=" + bodyOf(r) };
+    }
+    return { status: "INFO", detail: "HTTP " + r.status + " · 판정 불가 · code=" + (codeOf(r) || "-") + " · body=" + bodyOf(r) };
+  }
+
+  /* ---------- 합성 데이터 정리 ---------- */
   function cleanupLegacy(tok, legacyIds) {
-    var out = { tried: 0, deleted: 0, left: [] };
+    var out = { tried: 0, deleted: 0, left: [], ok: true, detail: "" };
     var chain = Promise.resolve();
     legacyIds.forEach(function (legacy) {
       chain = chain.then(function () {
@@ -289,7 +1186,7 @@
                 return req("/rest/v1/rpc/delete_task", { method: "POST", token: tok,
                   body: { p_id: row.id, p_expected_version: row.version } }).then(function (x) {
                   if (x.status === 200) out.deleted++;
-                  else out.left.push(legacy + ":" + x.status);
+                  else out.left.push(legacy + ":HTTP " + x.status + " " + bodyOf(x));
                 });
               });
             });
@@ -298,119 +1195,159 @@
       });
     });
     return chain.then(function () {
-      if (out.tried && out.left.length === 0) return { ok: true, detail: "삭제 " + out.deleted + "/" + out.tried };
-      if (!out.tried) return { ok: true, detail: "정리할 합성 행 없음(이미 삭제됨)" };
-      return { ok: false, detail: "남은 행 " + out.left.join(", ") + " — 스테이징에서 직접 정리 필요" };
+      out.ok = out.left.length === 0;
+      out.detail = "삭제 " + out.deleted + "/" + out.tried + (out.left.length ? " · 남음 " + out.left.join(" | ") : " · 남은 합성 행 0");
+      return out;
     });
   }
 
+  /* =========================================================
+     1) 익명 검사
+     ========================================================= */
   function anonChecks() {
     if (!guard()) return Promise.resolve();
-    results = []; render();
-    $("st1").textContent = "익명 검사 중…"; setBusy(true);
+    var sec = "anon";
+    beginSection(sec);
+    setBusy(true);
+    $("st1").textContent = "익명 검사 중…";
     var chain = Promise.resolve();
     function step(fn) { chain = chain.then(fn); }
+
     step(function () {
-      return req("/rest/v1/tasks?select=id&limit=1", {}).then(function (r) {
-        add("A1", "익명", "키 없이 REST 업무 조회", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+      return req("/rest/v1/tasks?select=id&limit=1").then(function (r) {
+        add(sec, "A1", "익명", "키 없이 REST 업무 조회", "401/403", isDenied(r) ? "PASS" : "FAIL", r.status, bodyOf(r));
       });
     });
     step(function () {
-      return req("/rest/v1/", {}).then(function (r) {
-        add("A2", "익명", "키 없이 OpenAPI 접근", "401/403/404", [401, 403, 404].indexOf(r.status) >= 0 ? "PASS" : "FAIL", r.status, short(r.text));
+      return req("/rest/v1/").then(function (r) {
+        var ok = isDenied(r) || r.status === 404 || /secret api key/i.test(r.text || "");
+        add(sec, "A2", "익명", "키 없이 OpenAPI 접근", "401/403/404 또는 secret 키 요구", ok ? "PASS" : "FAIL", r.status, bodyOf(r));
       });
     });
     step(function () {
       return req("/rest/v1/rpc/import_local_backup", { method: "POST", body: { p_batch_id: "httpcheck-anon", p_payload: { tasks: [] } } }).then(function (r) {
-        add("A3", "익명", "키 없이 쓰기 RPC", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+        add(sec, "A3", "익명", "키 없이 쓰기 RPC 호출", "401/403", isDenied(r) ? "PASS" : "FAIL", r.status, bodyOf(r));
       });
     });
     step(function () {
-      return fetch(base() + "/rest/v1/tasks?select=id", { headers: { "apikey": key(), "Authorization": "Bearer invalid-anon-token" } })
-        .then(function (res) { return res.text().then(function (t) { return { status: res.status, text: t }; }); })
-        .catch(function (e) { return { status: 0, text: String(e) }; })
-        .then(function (r) {
-          add("A4", "익명", "위조 Bearer 토큰으로 조회", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+      return req("/rest/v1/tasks?select=id", { headers: { "Authorization": "Bearer invalid-anon-token" } }).then(function (r) {
+        add(sec, "A4", "익명", "위조 Bearer 토큰으로 조회", "401/403", isDenied(r) ? "PASS" : "FAIL", r.status, bodyOf(r));
+      });
+    });
+    step(function () {
+      return fetch(base() + "/auth/v1/signup", { method: "POST", headers: { "apikey": key(), "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "http-check@example.com", password: "not-a-real-password-123" }) })
+        .then(function (res) { return res.text().then(function (t) {
+          var ok = res.status === 401 || res.status === 403 || res.status === 422 || res.status === 429;
+          add(sec, "A5", "익명", "키 없이 공개 회원가입 시도", "401/403/422 거부", ok ? "PASS" : "FAIL", res.status, t);
+        }); });
+    });
+    step(function () {
+      return fetch(base() + "/auth/v1/settings", { headers: { "apikey": key() } }).then(function (res) {
+        return res.text().then(function (t) {
+          var d = null; try { d = JSON.parse(t); } catch (e) {}
+          if (res.status === 200 && d) {
+            add(sec, "A6", "익명", "Auth 설정(가입 차단 확인)", "disable_signup=true",
+              d.disable_signup === true ? "PASS" : "FAIL", res.status,
+              "disable_signup=" + JSON.stringify(d.disable_signup) + " · anonymous_users=" + JSON.stringify((d.external || {}).anonymous_users));
+          } else {
+            add(sec, "A6", "익명", "Auth 설정(가입 차단 확인)", "200", "SKIP", res.status, t);
+          }
         });
-    });
-    step(function () {
-      return req("/auth/v1/signup", { method: "POST", body: { email: "http-check@example.com", password: "not-a-real-password-123" } }).then(function (r) {
-        add("A5", "익명", "키 없이 공개 회원가입", "401/403/422", [401, 403, 422, 429].indexOf(r.status) >= 0 ? "PASS" : "FAIL", r.status, short(r.text));
-      });
-    });
-    step(function () {
-      return req("/auth/v1/settings", {}).then(function (r) {
-        if (r.status === 200 && r.data) {
-          add("A6", "익명", "Auth 설정(가입 차단)", "disable_signup=true", r.data.disable_signup === true ? "PASS" : "FAIL", r.status, "disable_signup=" + r.data.disable_signup);
-        } else {
-          add("A6", "익명", "Auth 설정(가입 차단)", "200", "SKIP", r.status, short(r.text));
-        }
       });
     });
     return chain.then(function () { $("st1").textContent = "익명 검사 완료"; setBusy(false); });
   }
 
+  /* =========================================================
+     2) 키 검사
+     ========================================================= */
   function keyChecks() {
     if (!guard()) return Promise.resolve();
-    $("st1").textContent = "키 검사 중…"; setBusy(true);
+    var sec = "key";
+    beginSection(sec);
+    setBusy(true);
+    $("st1").textContent = "키 검사 중…";
+    var H = { "apikey": key() };
     var chain = Promise.resolve();
     function step(fn) { chain = chain.then(fn); }
-    var API = { "apikey": key() };
 
     step(function () {
-      return req("/auth/v1/settings", {}).then(function (r) {
+      return req("/auth/v1/settings").then(function (r) {
         var d = r.data || {};
-        if (r.status !== 200) {
-          add("B1", "키", "공개 회원가입 차단", "disable_signup=true", "SKIP", r.status, short(r.text));
-          add("B2", "키", "익명 로그인 차단", "anonymous_users != true", "SKIP", r.status, short(r.text));
-          return;
+        if (r.status === 200) {
+          add(sec, "B1", "키", "공개 회원가입 차단(disable_signup)", "true", d.disable_signup === true ? "PASS" : "FAIL", r.status, bodyOf(r));
+          add(sec, "B2", "키", "익명 로그인 차단", "anonymous_users != true",
+            ((d.external || {}).anonymous_users !== true) ? "PASS" : "FAIL", r.status, bodyOf(r));
+          var ext = d.external || {};
+          add(sec, "B3", "키", "Email 로그인 ON + Confirm email ON", "email=true, autoconfirm=false",
+            (ext.email === true && d.mailer_autoconfirm !== true) ? "PASS" : "FAIL", r.status, bodyOf(r));
+        } else {
+          ["B1", "B2", "B3"].forEach(function (id) {
+            add(sec, id, "키", "Auth 설정 확인", "200", r.status === 0 ? "ERROR" : "SKIP", r.status, bodyOf(r));
+          });
         }
-        add("B1", "키", "공개 회원가입 차단", "disable_signup=true", d.disable_signup === true ? "PASS" : "FAIL", r.status, "disable_signup=" + d.disable_signup);
-        var ext = d.external || {};
-        add("B2", "키", "익명 로그인 차단", "anonymous_users != true", ext.anonymous_users === true ? "FAIL" : "PASS", r.status, "anonymous_users=" + ext.anonymous_users);
-        add("B3", "키", "Email ON + Confirm email ON", "email=true, autoconfirm=false", (ext.email === true && d.mailer_autoconfirm !== true) ? "PASS" : "FAIL", r.status, "email=" + ext.email + ", autoconfirm=" + d.mailer_autoconfirm);
       });
     });
     step(function () {
       return req("/rest/v1/tasks?select=id&limit=1").then(function (r) {
-        add("B4", "키", "키만으로 업무 조회(로그인 없이)", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+        add(sec, "B4", "키", "publishable 키만으로(로그인 없이) 테이블 조회", "401/403", isDenied(r) ? "PASS" : "FAIL", r.status, bodyOf(r));
       });
     });
     step(function () {
       return req("/rest/v1/").then(function (r) {
-        if (r.status !== 200 || !r.data) { add("B5", "키", "OpenAPI에 private 없음", "200", "SKIP", r.status, short(r.text)); return; }
-        var defs = Object.keys(r.data.definitions || {});
-        var priv = defs.filter(function (d) { return d === "app_owners" || d === "migration_batches"; });
-        add("B5", "키", "OpenAPI에 private 테이블 없음", "private 0건", (defs.length > 0 && priv.length === 0) ? "PASS" : "FAIL", r.status, "definitions=" + defs.length + ", private=" + priv.join(","));
+        if (r.status === 200 && r.data) {
+          var defs = Object.keys(r.data.definitions || {});
+          var priv = defs.filter(function (d) { return d === "app_owners" || d === "migration_batches"; });
+          add(sec, "B5", "키", "OpenAPI 노출 스키마에 private 테이블 없음", "private 정의 0건, public 정의 존재",
+            (priv.length === 0 && defs.length > 0) ? "PASS" : "FAIL", r.status, "definitions=" + JSON.stringify(defs));
+        } else if (isDenied(r) && /secret api key/i.test(r.text || "")) {
+          add(sec, "B5", "키", "publishable 키로 OpenAPI/스키마 목록 비노출", "401 (secret 키 전용)", "PASS", r.status, bodyOf(r));
+        } else {
+          add(sec, "B5", "키", "OpenAPI/스키마 목록 비노출", "401/200", r.status === 0 ? "ERROR" : "SKIP", r.status, bodyOf(r));
+        }
       });
     });
     step(function () {
-      return req("/rest/v1/app_owners?select=*&limit=1").then(function (r) {
-        add("B6", "키", "private 테이블 직접 조회", "404/406", (r.status === 404 || r.status === 406 || (r.status === 400 && /PGRST/.test(r.text))) ? "PASS" : "FAIL", r.status, short(r.text));
+      return req("/rest/v1/app_owners?select=*&limit=1", { headers: H }).then(function (r) {
+        var ok = r.status === 404 || r.status === 406 || (r.status === 400 && /PGRST/.test(codeOf(r)));
+        add(sec, "B6", "키", "private 테이블 이름 직접 조회", "404/406(PGRST) 거부", ok ? "PASS" : "FAIL", r.status, bodyOf(r));
       });
     });
     step(function () {
       return req("/rest/v1/app_owners?select=*&limit=1", { headers: { "Accept-Profile": "private" } }).then(function (r) {
-        if (r.error) { add("B7", "키", "Accept-Profile: private", "404/406", "SKIP", 0, "브라우저 CORS로 막힘 — CLI에서 확인"); return; }
-        add("B7", "키", "Accept-Profile: private", "404/406", (r.status === 404 || r.status === 406 || (r.status === 400 && /PGRST/.test(r.text))) ? "PASS" : "FAIL", r.status, short(r.text));
+        var ok = r.status === 404 || r.status === 406 || (r.status === 400 && /PGRST/.test(codeOf(r)));
+        add(sec, "B7", "키", "Accept-Profile: private 로 스키마 전환", "404/406(PGRST) 거부", ok ? "PASS" : "FAIL", r.status, bodyOf(r));
+        add(sec, "B9", "키", "Data API 노출 스키마 = public 단독", "406 + 'only … exposed: public'",
+          /only the following schemas are exposed: public/i.test(r.text || "") ? "PASS" : (r.status === 0 ? "ERROR" : "FAIL"), r.status, bodyOf(r));
       });
     });
     step(function () {
-      return req("/auth/v1/signup", { method: "POST", body: { email: "http-check@example.com", password: "not-a-real-password-123" } }).then(function (r) {
-        var msg = short(r.text, 400).toLowerCase();
-        var ok = (r.status === 422 || r.status === 403) && (msg.indexOf("signup") >= 0 || msg.indexOf("not allowed") >= 0 || msg.indexOf("disabled") >= 0);
-        add("B8", "키", "키로 공개 회원가입 시도", "422 Signups not allowed", ok ? "PASS" : "FAIL", r.status, short(r.text));
-      });
+      return fetch(base() + "/auth/v1/signup", { method: "POST", headers: { "apikey": key(), "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "http-check@example.com", password: "not-a-real-password-123" }) })
+        .then(function (res) { return res.text().then(function (t) {
+          var d = null; try { d = JSON.parse(t); } catch (e) {}
+          var m = (t || "").toLowerCase();
+          var ok = (res.status === 401 || res.status === 403 || res.status === 422 || res.status === 429) &&
+                   (m.indexOf("signup") >= 0 || m.indexOf("not allowed") >= 0 || m.indexOf("disabled") >= 0);
+          add(sec, "B8", "키", "키로 공개 회원가입 시도", "422 Signups not allowed", ok ? "PASS" : "FAIL", res.status, t);
+        }); });
     });
     return chain.then(function () { $("st1").textContent = "키 검사 완료"; setBusy(false); });
   }
 
+  /* =========================================================
+     3) 로그인 후 검사 (L0 · C1~C8 · W1 · K1 · D1 · M1/M2)
+     ========================================================= */
   function loginChecks() {
     if (!guard()) return Promise.resolve();
+    var sec = "login";
     var email = $("email").value.trim(), pw = $("pw").value;
     if (!email || !pw) { $("st2").textContent = "대표 이메일과 비밀번호를 넣어 주세요."; return Promise.resolve(); }
+    beginSection(sec);
     pwMemo = pw;                          // 두 번째 세션용으로만 메모리에 보관(저장 안 함)
     $("st2").textContent = "로그인 중…"; setBusy(true);
+
     return fetch(base() + "/auth/v1/token?grant_type=password", {
       method: "POST",
       headers: { "apikey": key(), "Content-Type": "application/json" },
@@ -420,14 +1357,14 @@
         var d = null; try { d = JSON.parse(t); } catch (e) {}
         if (!res.ok || !d || !d.access_token) {
           var msg = d && (d.error_description || d.msg || d.error) || ("HTTP " + res.status);
-          add("L0", "로그인", "대표 계정 로그인", "200 + access_token", "FAIL", res.status, short(msg));
-          $("st2").textContent = "로그인 실패: " + short(msg, 120);
+          add(sec, "L0", "로그인", "대표 계정 로그인", "200 + access_token", "FAIL", res.status, msg);
+          $("st2").textContent = "로그인 실패: " + maskText(msg, 120);
           return false;
         }
         session = { access_token: d.access_token, refresh_token: d.refresh_token,
           expires_at: Date.now() + (d.expires_in || 3600) * 1000, email: email };
-        add("L0", "로그인", "대표 계정 로그인", "200 + access_token", "PASS", res.status,
-          "user=" + ((d.user && d.user.id) ? "ok" : "?") + ", expires_in=" + d.expires_in);
+        add(sec, "L0", "로그인", "대표 계정 로그인", "200 + access_token", "PASS", res.status,
+          "user=" + ((d.user && d.user.id) ? "ok" : "?") + ", expires_in=" + d.expires_in + ", token_type=" + (d.token_type || "-"));
         return true;
       });
     }).then(function (ok) {
@@ -438,123 +1375,146 @@
 
       step(function () {
         return req("/rest/v1/tasks?select=id,part_id,title,version&limit=5", { token: tok }).then(function (r) {
-          add("C1", "소유자", "업무 조회", "200 + 배열", (r.status === 200 && Array.isArray(r.data)) ? "PASS" : "FAIL", r.status, Array.isArray(r.data) ? r.data.length + " rows" : short(r.text));
+          add(sec, "C1", "소유자", "업무 조회", "200 + 배열",
+            (r.status === 200 && Array.isArray(r.data)) ? "PASS" : "FAIL", r.status,
+            (Array.isArray(r.data) ? r.data.length + " rows" : bodyOf(r)));
         });
       });
       step(function () {
-        /* 표적을 합성 값으로 고정한다 — 권한 설정이 틀렸더라도 다른 업무에 영향이 없도록(F3). */
         return req("/rest/v1/tasks", { method: "POST", token: tok, headers: { "Prefer": "return=representation" },
-          body: { part_id: "CHIEF", title: "http-check direct insert " + runId() } }).then(function (r) {
+          body: { part_id: "CHIEF", title: "http-check direct insert " + RUN.id } }).then(function (r) {
           var made = (r.status === 200 || r.status === 201) && Array.isArray(r.data) && r.data[0];
           if (!made) {
-            add("C2", "소유자", "직접 INSERT 거부", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+            add(sec, "C2", "소유자", "직접 INSERT 거부", "401/403", isDenied(r) ? "PASS" : "FAIL", r.status, bodyOf(r));
             return;
           }
-          /* 권한이 뚫려 실제로 만들어진 경우: 즉시 삭제를 시도하고, 남으면 id 를 알려 준다. */
           return req("/rest/v1/rpc/delete_task", { method: "POST", token: tok,
             body: { p_id: made.id, p_expected_version: made.version } }).then(function (d) {
-            add("C2", "소유자", "직접 INSERT 거부", "401/403", "FAIL", r.status,
-              "합성 행 생성됨 id=" + made.id + " · 정리 " + (d.status === 200 ? "완료" : "실패(" + d.status + ")"));
+            add(sec, "C2", "소유자", "직접 INSERT 거부", "401/403", "FAIL", r.status,
+              "합성 행이 생성되었습니다 id=" + made.id + " · 정리 " + (d.status === 200 ? "완료" : "실패(HTTP " + d.status + ")") + " · body=" + bodyOf(r));
           });
         });
       });
       step(function () {
-        /* 존재하지 않는 고유 UUID 1건만 대상으로 한다 — CHIEF 전체 PATCH 금지(F3). */
         return req("/rest/v1/tasks?id=eq." + NO_SUCH_ID, { method: "PATCH", token: tok,
           headers: { "Prefer": "return=representation" }, body: { title: "http-check direct update" } }).then(function (r) {
-          add("C3", "소유자", "직접 UPDATE 거부(합성 id 1건)", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+          add(sec, "C3", "소유자", "직접 UPDATE 거부(합성 id 1건)", "401/403", isDenied(r) ? "PASS" : "FAIL", r.status, bodyOf(r));
         });
       });
       step(function () {
         return req("/rest/v1/tasks?id=eq." + NO_SUCH_ID, { method: "DELETE", token: tok }).then(function (r) {
-          add("C4", "소유자", "직접 DELETE 거부(합성 id 1건)", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+          add(sec, "C4", "소유자", "직접 DELETE 거부(합성 id 1건)", "401/403", isDenied(r) ? "PASS" : "FAIL", r.status, bodyOf(r));
         });
       });
+      /* C5 — claim_approval: 02_rpc.sql 의 정확한 인자 이름으로 호출한다(G4) */
       step(function () {
-        return req("/rest/v1/rpc/claim_approval", { method: "POST", token: tok, body: { p_approval_id: "00000000-0000-0000-0000-000000000000", p_lease_seconds: 60, p_actor: "http-check" } }).then(function (r) {
-          var msg = (r.text || "").toLowerCase();
-          var ok = r.status === 401 || r.status === 403 || msg.indexOf("permission denied") >= 0 || msg.indexOf("42501") >= 0;
-          add("C5", "소유자", "V1.4 RPC claim_approval 차단", "401/403", ok ? "PASS" : "FAIL", r.status, short(r.text));
+        return req("/rest/v1/rpc/claim_approval", { method: "POST", token: tok, body: {
+          p_approval_id: NO_SUCH_ID,
+          p_idempotency_key: "httpchk-" + RUN.id,
+          p_token_id: "http-check"
+        } }).then(function (r) {
+          var j = judgeV14(r, "claim_approval");
+          add(sec, "C5", "V1.4 RPC", "claim_approval 차단(정확한 시그니처)", "401/403 · 42501 permission denied", j.status, r.status, j.detail);
+          var ml = manifestLine("claim_approval");
+          add(sec, "C5E", "V1.4 근거", "claim_approval 정의·EXECUTE 권한(SQL 매니페스트)", "EXECUTE 부여 역할 없음",
+            ml.granted && ml.granted.length === 0 ? "INFO" : "FAIL", null,
+            ml.text + " · 호출 인자: " + JSON.stringify(["p_approval_id", "p_idempotency_key", "p_token_id"]) +
+            " · 02 §3(4) 자기점검: V1.4 RPC 실행 권한 0 을 SQL 로 확인");
         });
       });
+      /* C6 — reconcile_stale_executions: p_timeout_minutes 하나(기본값 15) */
       step(function () {
-        return req("/rest/v1/rpc/reconcile_stale_executions", { method: "POST", token: tok, body: { p_limit: 1 } }).then(function (r) {
-          var msg = (r.text || "").toLowerCase();
-          var ok = r.status === 401 || r.status === 403 || msg.indexOf("permission denied") >= 0 || msg.indexOf("42501") >= 0;
-          add("C6", "소유자", "V1.4 RPC reconcile 차단", "401/403", ok ? "PASS" : "FAIL", r.status, short(r.text));
+        return req("/rest/v1/rpc/reconcile_stale_executions", { method: "POST", token: tok,
+          body: { p_timeout_minutes: 15 } }).then(function (r) {
+          var j = judgeV14(r, "reconcile_stale_executions");
+          add(sec, "C6", "V1.4 RPC", "reconcile 차단(정확한 시그니처)", "401/403 · 42501 permission denied", j.status, r.status, j.detail);
+          var ml = manifestLine("reconcile_stale_executions");
+          add(sec, "C6E", "V1.4 근거", "reconcile_stale_executions 정의·EXECUTE 권한(SQL 매니페스트)", "EXECUTE 부여 역할 없음",
+            ml.granted && ml.granted.length === 0 ? "INFO" : "FAIL", null, ml.text + " · 호출 인자: " + JSON.stringify(["p_timeout_minutes"]));
         });
       });
       step(function () {
         return req("/rest/v1/rpc/upsert_setting", { method: "POST", token: tok, body: { p_key: "http.check", p_value: { ok: true } } }).then(function (r) {
-          add("C7", "소유자", "허용 RPC 실행(upsert_setting)", "200", r.status === 200 ? "PASS" : "FAIL", r.status, short(r.text));
+          add(sec, "C7", "소유자", "허용 RPC 실행(upsert_setting)", "200", r.status === 200 ? "PASS" : "FAIL", r.status, bodyOf(r));
         });
       });
       step(function () {
         return req("/rest/v1/rpc/update_task", { method: "POST", token: tok, body: { p_id: null, p_expected_version: 1, p_patch: {} } }).then(function (r) {
           var d = r.data || {};
           var ok = r.status === 400 && (d.code === "22023" || /invalid_id/.test(r.text || ""));
-          var notOwner = r.status === 403 || d.code === "42501";
-          add("C8", "소유자", "소유자 확인(쓰기 없는 RPC 프로브)", "400 · 22023", notOwner ? "FAIL" : (ok ? "PASS" : "SKIP"), r.status, short(r.text));
+          var notOwner = isDenied(r);
+          add(sec, "C8", "소유자", "소유자 확인(쓰기 없는 RPC 프로브)", "400 · 22023", notOwner ? "FAIL" : (ok ? "PASS" : "SKIP"), r.status, bodyOf(r));
         });
       });
       step(function () {
         var probe = { at: new Date().toISOString() };
         return req("/rest/v1/rpc/upsert_setting", { method: "POST", token: tok, body: { p_key: "http.check", p_value: probe } })
           .then(function (r) {
-            if (r.status !== 200) { add("W1", "읽기·쓰기", "설정 쓰기→읽기", "200 + 값 일치", "FAIL", r.status, short(r.text)); return; }
+            if (r.status !== 200) { add(sec, "W1", "읽기·쓰기", "설정 쓰기→읽기", "200 + 값 일치", "FAIL", r.status, bodyOf(r)); return; }
             return req("/rest/v1/settings?key=eq.http.check&select=key,value,version", { token: tok }).then(function (r2) {
               var row = r2.data && r2.data[0];
               var same = row && row.value && row.value.at === probe.at;
-              add("W1", "읽기·쓰기", "설정 쓰기→읽기", "200 + 값 일치", same ? "PASS" : "FAIL", r2.status,
-                row ? ("version=" + row.version) : short(r2.text));
+              add(sec, "W1", "읽기·쓰기", "설정 쓰기→읽기", "200 + 값 일치", same ? "PASS" : "FAIL", r2.status,
+                "version=" + (row && row.version) + " · body=" + bodyOf(r2));
             });
           });
       });
+      /* K1 — 같은 version 동시 갱신. 409 또는 (500 + 40001) 만 정상 충돌(G5) */
       step(function () {
         return req("/rest/v1/settings?key=eq.http.check&select=key,version", { token: tok }).then(function (r) {
           var v = r.data && r.data[0] && r.data[0].version;
-          if (!v) { add("K1", "동시성", "같은 version 동시 갱신", "200 1 · 409 1", "SKIP", r.status, "기준 행 없음(W1 먼저)"); return; }
+          if (!v) { add(sec, "K1", "동시성", "같은 version 동시 갱신", "200 1건 + 충돌 1건", "SKIP", r.status, "기준 행 없음(W1 먼저) · body=" + bodyOf(r)); return; }
           function race(n) {
             return req("/rest/v1/rpc/upsert_setting", { method: "POST", token: tok,
               body: { p_key: "http.check", p_value: { race: n }, p_expected_version: v } });
           }
           return Promise.all([race(1), race(2)]).then(function (rs) {
-            var okN = rs.filter(function (x) { return x.status === 200; }).length;
-            var confN = rs.filter(function (x) { return x.status === 409 || (x.data && x.data.code === "40001"); }).length;
-            add("K1", "동시성", "같은 version 동시 갱신", "200 1건 · 409 1건",
-              (okN === 1 && confN === 1) ? "PASS" : "FAIL", rs.map(function (x) { return x.status; }).join("/"),
-              short(rs.map(function (x) { return x.text; }).join(" | "), 220));
+            var a = rs[0], b = rs[1];
+            var codes = [codeOf(a), codeOf(b)];
+            var ok200 = rs.filter(function (x) { return x.status === 200; }).length === 1;
+            var conflicts = rs.filter(isConflict).length === 1;
+            var hardErr = rs.some(function (x) { return x.status >= 500 && !isConflict(x); });
+            var pass = ok200 && conflicts && !hardErr;
+            add(sec, "K1", "동시성", "같은 version 동시 갱신", "200 1건 + 충돌 1건(409 또는 500·40001)", pass ? "PASS" : "FAIL",
+              a.status + "/" + b.status,
+              "A: HTTP " + a.status + " code=" + (codes[0] || "-") + " body=" + bodyOf(a) +
+              "\nB: HTTP " + b.status + " code=" + (codes[1] || "-") + " body=" + bodyOf(b));
+            add(sec, "K1-1", "동시성", "K1 응답 해석(PostgREST 매핑)", "참고", "INFO", null,
+              "SQLSTATE 40* → HTTP 500 (PostgREST 매핑). 500 + code 40001 은 정상 충돌, 그 밖의 500 은 일시 장애다. " +
+              "관측: " + rs.map(function (x, i) { return (i ? "B" : "A") + "=" + x.status + "/" + (codeOf(x) || "-"); }).join(", "));
+            return req("/rest/v1/settings?key=eq.http.check&select=version", { token: tok }).then(function (r3) {
+              var nv = r3.data && r3.data[0] && r3.data[0].version;
+              add(sec, "K1-2", "동시성", "충돌 뒤 version 증가는 1회", "version=" + (v + 1),
+                (nv === v + 1) ? "PASS" : "FAIL", r3.status, "before=" + v + " · after=" + nv + " · body=" + bodyOf(r3));
+            });
           });
         });
       });
       step(function () {
         var oe = $("otherEmail").value.trim(), opw = $("otherPw").value;
-        if (!oe || !opw) { add("D1", "비소유자", "비소유자 RPC 차단", "403 · 42501", "SKIP", null, "다른 계정을 입력하면 검사합니다"); return; }
+        if (!oe || !opw) { add(sec, "D1", "비소유자", "비소유자 RPC 차단", "403 · 42501", "SKIP", null, "다른 계정을 입력하면 검사합니다"); return; }
         return fetch(base() + "/auth/v1/token?grant_type=password", {
           method: "POST", headers: { "apikey": key(), "Content-Type": "application/json" },
           body: JSON.stringify({ email: oe, password: opw })
         }).then(function (res) { return res.text().then(function (t) { return { status: res.status, text: t, data: (function () { try { return JSON.parse(t); } catch (e) { return null; } })() }; }); })
           .then(function (r) {
-            if (!r.data || !r.data.access_token) { add("D1", "비소유자", "비소유자 로그인", "200", "FAIL", r.status, short(r.text)); return; }
+            if (!r.data || !r.data.access_token) { add(sec, "D1", "비소유자", "비소유자 로그인", "200", "FAIL", r.status, bodyOf(r)); return; }
             return req("/rest/v1/rpc/update_task", { method: "POST", token: r.data.access_token,
               body: { p_id: null, p_expected_version: 1, p_patch: {} } }).then(function (x) {
-              var d = x.data || {};
-              var notOwner = x.status === 403 || d.code === "42501";
-              add("D1", "비소유자", "비소유자 RPC 차단", "403 · 42501", notOwner ? "PASS" : "FAIL", x.status, short(x.text));
+              add(sec, "D1", "비소유자", "비소유자 RPC 차단", "403 · 42501", isDenied(x) ? "PASS" : "FAIL", x.status, bodyOf(x));
             });
           });
       });
       step(function () {
         if (!$("synthetic").checked) {
-          add("M1", "합성 이관", "합성 배치 실행·재실행", "inserted=2 · replayed=true", "SKIP", null, "체크하면 실행(합성 업무 2건 생성)");
+          add(sec, "M1", "합성 이관", "합성 배치 실행·재실행", "inserted=2 · replayed=true", "SKIP", null, "체크하면 실행(합성 업무 2건 생성)");
           return;
         }
-        var id = runId(true);
-        var batch = id + "-m1";
-        var leg1 = id + "-m1-1", leg2 = id + "-m1-2";
+        var batch = RUN.id + "-m1";
+        var leg1 = RUN.id + "-m1-1", leg2 = RUN.id + "-m1-2";
         var payload = { schema_version: 1, tasks: [
-            { legacy_id: leg1, part_id: "CHIEF", title: "합성 점검 업무 1 " + id, due_raw: null, due_date: null, status: "open", done_source: "http-check", metadata: {} },
-            { legacy_id: leg2, part_id: "LAB", title: "합성 점검 업무 2 " + id, due_raw: null, due_date: null, status: "open", done_source: "http-check", metadata: {} }
+            { legacy_id: leg1, part_id: "CHIEF", title: "합성 점검 업무 1 " + RUN.id, due_raw: null, due_date: null, status: "open", done_source: "http-check", metadata: {} },
+            { legacy_id: leg2, part_id: "LAB", title: "합성 점검 업무 2 " + RUN.id, due_raw: null, due_date: null, status: "open", done_source: "http-check", metadata: {} }
           ], memos: {}, links: {}, motion: true };
         function send() {
           return req("/rest/v1/rpc/import_local_backup", { method: "POST", token: tok,
@@ -564,10 +1524,11 @@
           return send().then(function (r2) {
             var ok = r1.status === 200 && r1.data && r1.data.inserted === 2 &&
                      r2.status === 200 && r2.data && r2.data.replayed === true;
-            add("M1", "합성 이관", "합성 배치 실행·재실행(batch " + batch + ")", "inserted=2 · replayed=true", ok ? "PASS" : "FAIL",
-              r1.status + "/" + r2.status, short(JSON.stringify(r1.data) + " | " + JSON.stringify(r2.data), 220));
+            add(sec, "M1", "합성 이관", "합성 배치 실행·재실행(batch " + batch + ")", "inserted=2 · replayed=true",
+              ok ? "PASS" : "FAIL", r1.status + "/" + r2.status,
+              "1회차: HTTP " + r1.status + " body=" + bodyOf(r1) + "\n2회차: HTTP " + r2.status + " body=" + bodyOf(r2));
             return cleanupLegacy(tok, [leg1, leg2]).then(function (c) {
-              add("M2", "합성 이관", "합성 업무 정리(delete_task)", "소프트 삭제 확인", c.ok ? "PASS" : "FAIL", 200, c.detail);
+              add(sec, "M2", "합성 이관", "합성 업무 정리(delete_task)", "소프트 삭제 확인", c.ok ? "PASS" : "FAIL", 200, c.detail);
             });
           });
         });
@@ -578,26 +1539,36 @@
       $("st2").textContent = "로그인 검사 완료 (비밀번호 입력값은 지웠습니다)";
       setBusy(false);
     }).catch(function (e) {
-      $("st2").textContent = "검사 중 오류: " + e;
+      $("st2").textContent = "검사 중 오류: " + maskText(String(e));
       setBusy(false);
     });
   }
 
-  /* ---------- 이관 배치 동시성 5종(F4) — 별도 인증 세션·합성 데이터 ---------- */
+  /* =========================================================
+     4) 이관 동시성 — N1~N5 · N4(A/B/C) · N9
+     ========================================================= */
   function rpc(token, fn, body) {
     return req("/rest/v1/rpc/" + fn, { method: "POST", token: token, body: body });
   }
-
-  function importPayload(legacy, title) {
-    return { schema_version: 1, tasks: [{
-      legacy_id: legacy, part_id: "CHIEF", title: title, due_raw: null, due_date: null,
-      status: "open", done_source: "http-concurrency", metadata: {}
-    }], memos: {}, links: {}, motion: true };
+  function importPayload(legacy, title, expectedVersion) {
+    var task = { legacy_id: legacy, part_id: "CHIEF", title: title, due_raw: null, due_date: null,
+      status: "open", done_source: "http-concurrency", metadata: {} };
+    if (expectedVersion) task.expected_version = expectedVersion;
+    return { schema_version: 1, tasks: [task], memos: {}, links: {}, motion: true };
   }
-
   function rowsOf(token, legacy) {
     return req("/rest/v1/tasks?legacy_id=eq." + encodeURIComponent(legacy) + "&select=id,title,status,version,deleted_at", { token: token })
       .then(function (r) { return Array.isArray(r.data) ? r.data : []; });
+  }
+  function importNote(r) {
+    var d = r.data || {};
+    if (r.status !== 200) return "HTTP " + r.status + " code=" + (codeOf(r) || "-") + " body=" + bodyOf(r);
+    return "HTTP 200 inserted=" + (d.inserted || 0) + " updated=" + (d.updated || 0) + " unchanged=" + (d.unchanged || 0) +
+      " protected=" + (d.protected || 0) + " version_conflict=" + (d.version_conflict || 0) +
+      (Array.isArray(d.conflicts) && d.conflicts.length ? " conflicts=" + JSON.stringify(d.conflicts) : "");
+  }
+  function updateNote(r) {
+    return "HTTP " + r.status + " code=" + (codeOf(r) || "-") + (r.status === 200 ? " version=" + ((r.data || {}).version) : "");
   }
 
   function concurrencyChecks() {
@@ -610,22 +1581,24 @@
     }
     setBusy(true);
     $("st3").textContent = "세션 준비 중…";
-    RUN = "";                            // 실행마다 고유 id(F3)
-    var id = runId();
+    var sec = "conc";
+    var id = beginSection(sec);          // 동시성은 자체 run_id — 이전 동시성 결과만 지운다(G7)
     var leg = [];
-    function done(tok) { return cleanupLegacy(tok, leg).then(function (c) {
-      add("N9", "배치 동시성", "합성 데이터 정리", "소프트 삭제 확인", c.ok ? "PASS" : "FAIL", 200, c.detail);
-      $("st3").textContent = "동시성 5종 완료 — 합성 업무는 정리했습니다";
-      $("pw").value = "";
-      setBusy(false);
-    }); }
+    function done(tok) {
+      return cleanupLegacy(tok, leg).then(function (c) {
+        add(sec, "N9", "배치 동시성", "합성 데이터 정리", "소프트 삭제 확인", c.ok ? "PASS" : "FAIL", 200, c.detail);
+        $("st3").textContent = "동시성 5종 완료 — 합성 업무는 정리했습니다";
+        $("pw").value = "";
+        setBusy(false);
+      });
+    }
     var pA = session ? Promise.resolve(session.access_token) : loginAs(email, pw);
     return pA.then(function (tokA) {
-      if (!tokA) { add("N0", "배치 동시성", "세션 A 로그인", "200 + access_token", "FAIL", null, "로그인 실패"); setBusy(false); return; }
+      if (!tokA) { add(sec, "N0", "배치 동시성", "세션 A 로그인", "200 + access_token", "FAIL", null, "로그인 실패"); setBusy(false); return; }
       if (!session) session = { access_token: tokA, expires_at: Date.now() + 3600000, email: email };
       return loginAs(email, pw).then(function (tokB) {
-        if (!tokB) { add("N0", "배치 동시성", "세션 B 로그인", "200 + access_token", "FAIL", null, "두 번째 세션 실패"); setBusy(false); return; }
-        add("N0", "배치 동시성", "독립 세션 2개 준비", "200 + access_token ×2", "PASS", 200, "run=" + id + " · 같은 계정, 다른 세션");
+        if (!tokB) { add(sec, "N0", "배치 동시성", "세션 B 로그인", "200 + access_token", "FAIL", null, "두 번째 세션 실패"); setBusy(false); return; }
+        add(sec, "N0", "배치 동시성", "독립 세션 2개 준비", "200 + access_token ×2", "PASS", 200, "run=" + id + " · 같은 계정, 다른 세션");
 
         /* N1 같은 배치·같은 payload */
         var b1 = id + "-n1", l1 = id + "-n1-task";
@@ -639,9 +1612,9 @@
           var one = rep.filter(function (x) { return x === false; }).length === 1 &&
                     rep.filter(function (x) { return x === true; }).length === 1;
           return rowsOf(tokA, l1).then(function (rows) {
-            add("N1", "배치 동시성", "같은 배치·같은 payload 동시 실행", "200·200 · 최초 1 · 재실행 1 · 행 1개",
+            add(sec, "N1", "배치 동시성", "같은 배치·같은 payload 동시 실행", "200·200 · 최초 1 · 재실행 1 · 행 1개",
               (okStatus && one && rows.length === 1) ? "PASS" : "FAIL", st.join("/"),
-              short("replayed=" + JSON.stringify(rep) + " · rows=" + rows.length));
+              "replayed=" + JSON.stringify(rep) + " · rows=" + rows.length + " · A: " + bodyOf(rs[0]) + " · B: " + bodyOf(rs[1]));
           });
         }).then(function () {
           /* N2 같은 배치·다른 payload */
@@ -652,11 +1625,12 @@
             rpc(tokB, "import_local_backup", { p_batch_id: b2, p_payload: importPayload(l2, "합성 N2-B " + id) })
           ]).then(function (rs) {
             var st = rs.map(function (r) { return r.status; }).sort();
-            var msg = JSON.stringify(rs.map(function (r) { return r.data; }));
+            var mismatch = rs.some(function (r) { return /batch_payload_mismatch/.test(bodyOf(r)); });
             return rowsOf(tokA, l2).then(function (rows) {
-              var ok = st[0] === 200 && st[1] === 400 && /batch_payload_mismatch/.test(msg) && rows.length === 1;
-              add("N2", "배치 동시성", "같은 배치·다른 payload 동시 실행", "200·400 mismatch · 행 1개",
-                ok ? "PASS" : "FAIL", st.join("/"), short(msg + " · rows=" + rows.length, 200));
+              var ok = st[0] === 200 && st[1] === 400 && mismatch && rows.length === 1;
+              add(sec, "N2", "배치 동시성", "같은 배치·다른 payload 동시 실행", "200·400 mismatch · 행 1개",
+                ok ? "PASS" : "FAIL", st.join("/"),
+                "rows=" + rows.length + " · A: " + bodyOf(rs[0]) + " · B: " + bodyOf(rs[1]));
             });
           });
         }).then(function () {
@@ -671,40 +1645,12 @@
             var ins = rs.reduce(function (n, r) { return n + ((r.data && r.data.inserted) || 0); }, 0);
             return rowsOf(tokA, l3).then(function (rows) {
               var ok = st[0] === 200 && st[1] === 200 && rows.length === 1 && ins === 1;
-              add("N3", "배치 동시성", "다른 배치·같은 legacy_id 경쟁", "200·200 · 행 1개 · inserted 합계 1",
-                ok ? "PASS" : "FAIL", st.join("/"), short("inserted=" + ins + " · rows=" + rows.length));
+              add(sec, "N3", "배치 동시성", "다른 배치·같은 legacy_id 경쟁", "200·200 · 행 1개 · inserted 합계 1",
+                ok ? "PASS" : "FAIL", st.join("/"), "inserted=" + ins + " · rows=" + rows.length);
             });
           });
         }).then(function () {
-          /* N4 사용자 수정과 이관 동시 실행 */
-          var l4 = id + "-n4-task", b4a = id + "-n4a", b4b = id + "-n4b";
-          leg.push(l4);
-          return rpc(tokA, "import_local_backup", { p_batch_id: b4a, p_payload: importPayload(l4, "합성 N4 초기 " + id) })
-            .then(function () { return rowsOf(tokA, l4); })
-            .then(function (rows) {
-              if (!rows.length) {
-                add("N4", "배치 동시성", "사용자 수정과 이관 동시 실행", "행 1개 유지", "SKIP", null, "기준 행 없음");
-                return;
-              }
-              var base = rows[0];
-              return Promise.all([
-                rpc(tokA, "update_task", { p_id: base.id, p_expected_version: base.version,
-                  p_patch: { title: "사용자 수정 " + id } }),
-                rpc(tokB, "import_local_backup", { p_batch_id: b4b, p_payload: importPayload(l4, "이관 덮어쓰기 " + id) })
-              ]).then(function (rs) {
-                var upd = rs[0], imp = rs[1];
-                return rowsOf(tokA, l4).then(function (after) {
-                  var ok = after.length === 1 && (upd.status === 200 || upd.status === 409) && imp.status === 200;
-                  add("N4", "배치 동시성", "사용자 수정과 이관 동시 실행", "행 1개 유지 · 양쪽 응답 정상(200/409·200)",
-                    ok ? "PASS" : "FAIL", upd.status + "/" + imp.status,
-                    short("최종값=" + (after[0] && after[0].title) + " · version=" + (after[0] && after[0].version) +
-                      " · rows=" + after.length));
-                  /* 이관은 version 을 보지 않으므로 사용자 수정이 덮일 수 있다 — 결과를 INFO 로 남긴다. */
-                  add("N4-1", "배치 동시성", "N4 최종 값(참고)", "마지막 커밋이 이김", "INFO", 200,
-                    short("update=" + upd.status + " · import=" + imp.status + " · 최종=" + (after[0] && after[0].title)));
-                });
-              });
-            });
+          return n4Cases(tokA, tokB, id, leg, sec);
         }).then(function () {
           /* N5 실패 후 정상 재시도 */
           var l5 = id + "-n5-task", b5 = id + "-n5";
@@ -714,38 +1660,130 @@
             return rpc(tokA, "import_local_backup", { p_batch_id: b5, p_payload: importPayload(l5, "합성 N5 재시도 " + id) })
               .then(function (r2) {
                 var ok = r1.status === 400 && r2.status === 200 && r2.data && r2.data.inserted === 1;
-                add("N5", "배치 동시성", "실패 후 같은 배치로 정상 재시도", "400 → 200 inserted=1",
-                  ok ? "PASS" : "FAIL", r1.status + "/" + r2.status, short(JSON.stringify(r2.data)));
+                add(sec, "N5", "배치 동시성", "실패 후 같은 배치로 정상 재시도", "400 → 200 inserted=1",
+                  ok ? "PASS" : "FAIL", r1.status + "/" + r2.status,
+                  "1회차: " + bodyOf(r1) + "\n2회차: " + bodyOf(r2));
               });
           });
         }).then(function () { return done(tokA); });
       });
     }).catch(function (e) {
-      add("N0", "배치 동시성", "동시성 실행", "오류 없음", "ERROR", null, String(e));
-      $("st3").textContent = "동시성 실행 중 오류: " + e;
+      add(sec, "N0", "배치 동시성", "동시성 실행", "오류 없음", "ERROR", null, String(e));
+      $("st3").textContent = "동시성 실행 중 오류: " + String(e);
       setBusy(false);
     });
   }
 
+  /* N4 — 사용자 수정 vs 이관. 세 경우를 각각 확인하고 하나의 통과 조건으로 묶는다(G6). */
+  function n4Cases(tokA, tokB, id, leg, sec) {
+    var la = id + "-n4a", lb = id + "-n4b", lc = id + "-n4c";
+    leg.push(la, lb, lc);
+    var notes = [];
+    var checks = { rowsOne: true, userFirstProtected: false, importFirstConflict: false, concurrentSafe: false };
+    var finals = {};
+
+    function baseRow(legacy, batch) {
+      return rpc(tokA, "import_local_backup", { p_batch_id: batch, p_payload: importPayload(legacy, "합성 N4 초기 " + id) })
+        .then(function (r) { return rowsOf(tokA, legacy); })
+        .then(function (rows) { return rows.length ? rows[0] : null; });
+    }
+
+    /* (A) 사용자 수정이 먼저 성공 → 이관은 덮지 않는다 */
+    return baseRow(la, id + "-n4a-init").then(function (rowA) {
+      if (!rowA) { notes.push("A: 기준 행 없음"); return null; }
+      return rpc(tokA, "update_task", { p_id: rowA.id, p_expected_version: rowA.version,
+        p_patch: { title: "사용자 수정 " + id } }).then(function (u) {
+        return rpc(tokB, "import_local_backup", { p_batch_id: id + "-n4a-imp",
+          p_payload: importPayload(la, "이관 덮어쓰기 " + id, rowA.version) }).then(function (imp) {
+          return rowsOf(tokA, la).then(function (after) {
+            finals.A = { title: after[0] && after[0].title, version: after[0] && after[0].version, rows: after.length };
+            checks.rowsOne = checks.rowsOne && after.length === 1;
+            var kept = after.length === 1 && after[0].title === "사용자 수정 " + id;
+            var signalled = (imp.data && ((imp.data.version_conflict || 0) > 0 || (imp.data.protected || 0) > 0)) ||
+                            isConflict(imp);
+            checks.userFirstProtected = kept && signalled;
+            notes.push("A(수정 먼저): update=" + updateNote(u) + " · import=" + importNote(imp) +
+              " · 최종=" + (after[0] && after[0].title) + "/v" + (after[0] && after[0].version));
+          });
+        });
+      });
+    }).then(function () {
+      /* (B) 이관이 먼저 성공 → 사용자 수정은 충돌 신호를 받는다(조용한 유실 없음) */
+      return baseRow(lb, id + "-n4b-init").then(function (rowB) {
+        if (!rowB) { notes.push("B: 기준 행 없음"); return null; }
+        return rpc(tokB, "import_local_backup", { p_batch_id: id + "-n4b-imp",
+          p_payload: importPayload(lb, "이관 먼저 " + id, rowB.version) }).then(function (imp) {
+          return rpc(tokA, "update_task", { p_id: rowB.id, p_expected_version: rowB.version,
+            p_patch: { title: "사용자 수정 B " + id } }).then(function (u) {
+            return rowsOf(tokA, lb).then(function (after) {
+              finals.B = { title: after[0] && after[0].title, version: after[0] && after[0].version, rows: after.length };
+              checks.rowsOne = checks.rowsOne && after.length === 1;
+              checks.importFirstConflict = isConflict(u) && after.length === 1;
+              notes.push("B(이관 먼저): import=" + importNote(imp) + " · update=" + updateNote(u) +
+                " · 최종=" + (after[0] && after[0].title) + "/v" + (after[0] && after[0].version));
+            });
+          });
+        });
+      });
+    }).then(function () {
+      /* (C) 동시 실행 — 행 1개, 조용한 덮어쓰기 없음 */
+      return baseRow(lc, id + "-n4c-init").then(function (rowC) {
+        if (!rowC) { notes.push("C: 기준 행 없음"); return null; }
+        return Promise.all([
+          rpc(tokA, "update_task", { p_id: rowC.id, p_expected_version: rowC.version, p_patch: { title: "사용자 동시 " + id } }),
+          rpc(tokB, "import_local_backup", { p_batch_id: id + "-n4c-imp",
+            p_payload: importPayload(lc, "이관 동시 " + id, rowC.version) })
+        ]).then(function (rs) {
+          var u = rs[0], imp = rs[1];
+          return rowsOf(tokA, lc).then(function (after) {
+            finals.C = { title: after[0] && after[0].title, version: after[0] && after[0].version, rows: after.length };
+            checks.rowsOne = checks.rowsOne && after.length === 1;
+            var updateWon = u.status === 200;
+            var importWon = imp.status === 200 && (imp.data && (imp.data.updated || 0) > 0);
+            var silentOverwrite = updateWon && after[0] && after[0].title !== "사용자 동시 " + id;
+            var lostWithoutSignal = !updateWon && !isConflict(u) && u.status !== 0 && u.status < 500;
+            checks.concurrentSafe = after.length === 1 && !silentOverwrite && (updateWon || isConflict(u) || isDenied(u));
+            notes.push("C(동시): update=" + updateNote(u) + " · import=" + importNote(imp) +
+              " · 최종=" + (after[0] && after[0].title) + "/v" + (after[0] && after[0].version) +
+              (importWon ? " · 이관 먼저 반영" : "") + (lostWithoutSignal ? " · ⚠ 수정이 신호 없이 사라짐" : ""));
+          });
+        });
+      });
+    }).then(function () {
+      var pass = checks.rowsOne && checks.userFirstProtected && checks.importFirstConflict && checks.concurrentSafe;
+      add(sec, "N4", "배치 동시성", "사용자 수정 vs 이관 (A 수정먼저 · B 이관먼저 · C 동시)",
+        "행 1개 유지 · 수정 보호 · 이관 먼저면 수정이 충돌 신호", pass ? "PASS" : "FAIL", null,
+        notes.join("\n") + "\n판정: " + JSON.stringify(checks));
+      add(sec, "N4-1", "배치 동시성", "N4 최종 값(참고)", "A=사용자 값 유지, B=이관 값+수정 충돌",
+        "INFO", 200, "A=" + JSON.stringify(finals.A) + " · B=" + JSON.stringify(finals.B) + " · C=" + JSON.stringify(finals.C));
+    });
+  }
+
+  /* =========================================================
+     5) 로그아웃 확인
+     ========================================================= */
   function logoutChecks() {
     if (!session) { $("st2").textContent = "먼저 로그인 검사를 실행해 주세요."; return Promise.resolve(); }
+    var sec = "logout";
+    beginSection(sec);
     var tok = session.access_token, rt = session.refresh_token;
     return fetch(base() + "/auth/v1/logout", { method: "POST", headers: { "apikey": key(), "Authorization": "Bearer " + tok } })
       .then(function (res) {
-        add("L1", "로그아웃", "로그아웃 요청", "204/200", (res.status === 204 || res.status === 200) ? "PASS" : "FAIL", res.status, "");
+        add(sec, "L1", "로그아웃", "로그아웃 요청", "204/200", (res.status === 204 || res.status === 200) ? "PASS" : "FAIL", res.status, "");
         return fetch(base() + "/auth/v1/token?grant_type=refresh_token", {
           method: "POST", headers: { "apikey": key(), "Content-Type": "application/json" },
           body: JSON.stringify({ refresh_token: rt })
         });
       }).then(function (res) {
         return res.text().then(function (t) {
-          add("L2", "로그아웃", "로그아웃 후 refresh token 사용", "400/401 거부", (res.status === 400 || res.status === 401) ? "PASS" : "FAIL", res.status, short(t));
+          add(sec, "L2", "로그아웃", "로그아웃 후 refresh token 사용", "400/401 거부",
+            (res.status === 400 || res.status === 401) ? "PASS" : "FAIL", res.status, t);
           return fetch(base() + "/rest/v1/tasks?select=id&limit=1", { headers: { "apikey": key(), "Authorization": "Bearer " + tok } });
         });
       }).then(function (res) {
         return res.text().then(function (t) {
-          // access token 은 만료 전까지 서버에서 유효하다(설계상 한계). 클라이언트는 세션을 즉시 지운다.
-          add("L3", "로그아웃", "로그아웃 후 기존 access token", "만료 전까지 유효(참고)", "INFO", res.status, "HTTP " + res.status + " — " + short(t, 100));
+          add(sec, "L3", "로그아웃", "로그아웃 후 기존 access token", "만료 전까지 유효(참고)", "INFO", res.status,
+            "access token 은 만료 전까지 서버에서 유효합니다(설계상 한계 — 클라이언트는 세션을 즉시 지웁니다). body=" + t);
         });
       }).then(function () {
         session = null;
@@ -754,9 +1792,20 @@
       });
   }
 
+  /* =========================================================
+     내보내기
+     ========================================================= */
+  function payloadJson() {
+    return {
+      url: base(), run_id: RUN.id || null, started_at: RUN.started_at || null,
+      executed_at: new Date().toISOString(), summary: summarize(), results: results,
+      panel: { version: "v1.2-g1-g7", manifest: (RPC_MANIFEST && RPC_MANIFEST.generated_from) || [] },
+      note: "이 실행(run)의 결과만 담습니다. secret 키·비밀번호·토큰은 포함되지 않으며, 이메일·소유자 id 는 마스킹됩니다."
+    };
+  }
+
   function copyJson() {
-    var payload = { url: base(), run_id: RUN || null, summary: summarize(), results: results, note: "secret 키·비밀번호는 포함되지 않습니다" };
-    var text = JSON.stringify(payload, null, 2);
+    var text = JSON.stringify(payloadJson(), null, 2);
     function fallback() {
       var ta = document.createElement("textarea");
       ta.value = text; document.body.appendChild(ta); ta.select();
@@ -768,14 +1817,8 @@
     } else fallback();
   }
 
-  function summarize() {
-    var c = { PASS: 0, FAIL: 0, SKIP: 0, INFO: 0, ERROR: 0 };
-    results.forEach(function (r) { c[r.status] = (c[r.status] || 0) + 1; });
-    return c;
-  }
-
   function download() {
-    var blob = new Blob([JSON.stringify({ url: base(), run_id: RUN || null, executed_at: new Date().toISOString(), summary: summarize(), results: results }, null, 2)], { type: "application/json" });
+    var blob = new Blob([JSON.stringify(payloadJson(), null, 2)], { type: "application/json" });
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = "b-office-http-security.json";
@@ -790,10 +1833,18 @@
   $("btnLogout").addEventListener("click", logoutChecks);
   $("btnJson").addEventListener("click", copyJson);
   $("btnDl").addEventListener("click", download);
-  $("btnClear").addEventListener("click", function () { results = []; render(); $("st1").textContent = ""; });
+  $("btnNewRun").addEventListener("click", function () { newRun(false); });
+  $("btnClear").addEventListener("click", function () { results = []; SECTION_RUN = {}; render(); $("st1").textContent = ""; });
 
-  // URL만 미리 채운다(키는 저장하지 않는다)
-  if (!location.search) return;
+  /* 테스트·검수용 훅(비밀 없음) */
+  window.__httpPanel = {
+    add: add, newRun: newRun, results: function () { return results; },
+    judgeV14: judgeV14, manifestLine: manifestLine, maskText: maskText,
+    bodyOf: bodyOf, isConflict: isConflict, isDenied: isDenied, codeOf: codeOf,
+    runId: function () { return RUN.id; }, payload: payloadJson
+  };
+
+  newRun(true);
 })();
 </script>
 </body>

@@ -152,9 +152,12 @@ def main(argv):
     batch_a, batch_b = "concdrv-a-" + stamp, "concdrv-b-" + stamp
     leg_a, leg_b = "concdrv-a-" + stamp, "concdrv-b-" + stamp
 
-    def payload(legacy, title):
-        return {"schema_version": 1, "tasks": [{"legacy_id": legacy, "part_id": "CHIEF", "title": title,
-                                                "status": "open", "due_raw": "", "done_source": "concurrency-driver"}]}
+    def payload(legacy, title, expected_version=None):
+        task = {"legacy_id": legacy, "part_id": "CHIEF", "title": title,
+                "status": "open", "due_raw": "", "done_source": "concurrency-driver"}
+        if expected_version is not None:
+            task["expected_version"] = expected_version
+        return {"schema_version": 1, "tasks": [task]}
 
     # A. 같은 배치·같은 payload
     res = concurrent(lambda i: c.rpc("import_local_backup", {"p_batch_id": batch_a, "p_payload": payload(leg_a, "동시성 드라이버 A " + stamp)}))
@@ -201,27 +204,63 @@ def main(argv):
                                            "p_payload": payload("concdrv-d-" + stamp, "동시성 드라이버 D " + stamp)})
     check("D2", "같은 배치로 정상 재시도", st2 == 200 and (d2 or {}).get("inserted") == 1, [st2, d2])
 
-    # E. 사용자 수정과 이관 동시 실행 (version 을 보지 않는 이관의 한계를 실측한다)
+    extra_legs = []
+    # E. 사용자 수정 vs 이관 (G6) — 수정 먼저 / 이관 먼저 / 동시
     leg_e = "concdrv-e-" + stamp
-    st_e0, d_e0 = c.rpc("import_local_backup", {"p_batch_id": "concdrv-e0-" + stamp,
-                                                "p_payload": payload(leg_e, "동시성 드라이버 E 초기 " + stamp)})
+    st_e0, _ = c.rpc("import_local_backup", {"p_batch_id": "concdrv-e0-" + stamp,
+                                             "p_payload": payload(leg_e, "동시성 드라이버 E 초기 " + stamp)})
     row_e = next(iter(c.tasks(leg_e)), None)
     check("E1", "기준 행 준비", st_e0 == 200 and bool(row_e), [st_e0, row_e and row_e.get("version")])
     if row_e:
-        res = concurrent(lambda i: (
-            c.rpc("update_task", {"p_id": row_e["id"], "p_expected_version": row_e["version"],
-                                   "p_patch": {"title": "사용자 수정 " + stamp}}) if i == 0
-            else c.rpc("import_local_backup", {"p_batch_id": "concdrv-e1-" + stamp,
-                                               "p_payload": payload(leg_e, "이관 덮어쓰기 " + stamp)})))
-        upd, imp = res
-        check("E2", "사용자 수정 응답 정상(200/409)", upd[0] in (200, 409), upd[0])
-        check("E3", "이관 응답 정상(200)", imp[0] == 200, imp[0])
+        base_v = row_e["version"]
+        # (A) 수정 먼저 → 이관은 덮지 않는다
+        st_u, _ = c.rpc("update_task", {"p_id": row_e["id"], "p_expected_version": base_v,
+                                        "p_patch": {"title": "사용자 수정 " + stamp}})
+        st_i, d_i = c.rpc("import_local_backup", {"p_batch_id": "concdrv-ea-" + stamp,
+                                                 "p_payload": payload(leg_e, "이관 값 " + stamp, base_v)})
         after = c.tasks(leg_e)
-        check("E4", "같은 legacy_id 행 1개 유지", len(after) == 1, len(after))
-        check("E5", "부분 쓰기 없음(version >= 2)", bool(after) and after[0]["version"] >= 2, after)
-        if after:
-            print("  참고: E 최종 값 =", after[0].get("title"), "· version =", after[0].get("version"),
-                  "(이관은 version 을 보지 않아 사용자 수정이 덮일 수 있음 — 결과 기록용)")
+        kept = bool(after) and after[0]["title"] == "사용자 수정 " + stamp
+        signalled = (d_i or {}).get("version_conflict", 0) > 0 or (d_i or {}).get("protected", 0) > 0
+        check("E2", "수정 먼저: 사용자 값 보존·이관이 신호를 남김", st_u == 200 and st_i == 200 and kept and signalled,
+              [st_u, st_i, d_i, after and after[0].get("title")])
+
+        # (B) 이관 먼저 → 사용자 수정은 충돌(409 또는 500·40001)
+        leg_e2 = "concdrv-e2-" + stamp
+        c.rpc("import_local_backup", {"p_batch_id": "concdrv-e2a-" + stamp,
+                                      "p_payload": payload(leg_e2, "이관 기준 " + stamp)})
+        row_e2 = next(iter(c.tasks(leg_e2)), None)
+        base2 = row_e2["version"] if row_e2 else None
+        st_i2, _ = c.rpc("import_local_backup", {"p_batch_id": "concdrv-e2b-" + stamp,
+                                                "p_payload": payload(leg_e2, "이관 먼저 " + stamp, base2)})
+        st_u2, d_u2 = c.rpc("update_task", {"p_id": row_e2["id"], "p_expected_version": base2,
+                                            "p_patch": {"title": "사용자 수정 B " + stamp}})
+        after2 = c.tasks(leg_e2)
+        conflict_signal = st_u2 in (409, 500) and (d_u2 or {}).get("code") == "40001"
+        check("E3", "이관 먼저: 사용자 수정이 충돌 신호(409/500·40001)",
+              st_i2 == 200 and conflict_signal and len(after2) == 1, [st_i2, st_u2, d_u2])
+
+        # (C) 동시 실행 → 행 1개, 조용한 덮어쓰기 없음
+        leg_e3 = "concdrv-e3-" + stamp
+        c.rpc("import_local_backup", {"p_batch_id": "concdrv-e3a-" + stamp,
+                                      "p_payload": payload(leg_e3, "동시 기준 " + stamp)})
+        row_e3 = next(iter(c.tasks(leg_e3)), None)
+        base3 = row_e3["version"] if row_e3 else 1
+        res = concurrent(lambda i: (
+            c.rpc("update_task", {"p_id": row_e3["id"], "p_expected_version": base3,
+                                  "p_patch": {"title": "사용자 동시 " + stamp}}) if i == 0
+            else c.rpc("import_local_backup", {"p_batch_id": "concdrv-e3b-" + stamp,
+                                               "p_payload": payload(leg_e3, "이관 동시 " + stamp, base3)})))
+        upd, imp = res
+        after3 = c.tasks(leg_e3)
+        update_won = upd[0] == 200
+        silent = update_won and after3 and after3[0]["title"] != "사용자 동시 " + stamp
+        check("E4", "동시: 같은 legacy_id 행 1개 유지", len(after3) == 1, len(after3))
+        check("E5", "동시: 사용자 수정이 조용히 덮이지 않음", not silent,
+              [upd[0], imp[0], after3 and after3[0].get("title")])
+        check("E6", "동시: 수정이 실패하면 충돌 신호를 받음",
+              update_won or (upd[0] in (409, 500) and (upd[1] or {}).get("code") == "40001"),
+              [upd[0], upd[1]])
+        extra_legs.extend([leg_e2, leg_e3])
 
     # 감사 로그(선택)
     st, logs = c.req("/rest/v1/activity_logs?entity_id=eq." + urllib.parse.quote(batch_a) + "&select=action")
@@ -231,7 +270,7 @@ def main(argv):
         check("G1", "감사 로그 확인(SKIP — SQL 필요)", True, f"HTTP {st} — 클라이언트 조회 불가, verify_import_concurrency.sh 로 확인")
 
     # 정리 및 정리 확인
-    left = cleanup(c, [leg_a, leg_b, "concdrv-c-" + stamp2, "concdrv-d-" + stamp, leg_e])
+    left = cleanup(c, [leg_a, leg_b, "concdrv-c-" + stamp2, "concdrv-d-" + stamp, leg_e] + extra_legs)
     check("F1", "합성 업무 정리 확인(남은 행 0)", len(left) == 0, left)
     print("\n정리: 합성 업무는 소프트 삭제했습니다. 장부·감사 로그는 남으므로 아래를 스테이징에서 실행하세요.")
     print(f"  delete from public.activity_logs where entity_id like 'concdrv-%{stamp[:12]}%';")

@@ -212,7 +212,9 @@ def main() -> int:
                   body: JSON.stringify({p_id:id, p_expected_version:1, p_patch:{status:'open'}})
                 }); return {status:r.status, body: await r.json()};
             }""", [rid])
-            check("V10", "버전 충돌 40001", rc["status"] == 409 and rc["body"].get("code") == "40001", rc)
+            # PostgREST 는 SQLSTATE 40* 를 HTTP 500 으로 보낸다 — 409 또는 (500 + code 40001) 이 정상 충돌이다.
+            check("V10", "버전 충돌 40001",
+                  rc["status"] in (409, 500) and rc["body"].get("code") == "40001", rc)
 
             # V11 로컬 동기화: 서버의 모든 이관 행이 로컬에 dbId 로 매핑된다
             page.evaluate("() => { window.__bOffice.syncAll(); }")

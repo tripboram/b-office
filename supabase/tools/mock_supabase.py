@@ -12,6 +12,11 @@ B. Office V1.2 — 테스트용 Supabase 모사 서버 (테스트 전용, 운영
   · 실제 스테이징·운영 DB 에 연결하지 않는다.
   · `import_local_backup` 의 보호 규칙(legacy_id 중복, user_edited, soft delete, batch replay)을
     테스트에 필요한 만큼만 구현한 것이며, 실제 plpgsql 함수와 동일하다고 주장하지 않는다.
+  · 04 증분 마이그레이션(G6)과 같은 규칙을 흉내 낸다:
+    tasks[].expected_version / setting_versions 로 version 을 대조하고, 불일치는 덮지 않고
+    summary.conflicts 로 돌려준다.
+  · PostgREST 의 상태 코드 매핑을 따른다: SQLSTATE 40* (40001 포함) → HTTP 500,
+    42501 → authenticated 403 / anon 401, P0002 → 404. `PGRST_CODE_MAP=False` 면 40001→409 로 되돌린다.
 
 실행
   python3 supabase/tools/mock_supabase.py --port 8899
@@ -39,6 +44,14 @@ PASSWORD = "test-password-123"
 API_KEY = "sb_publishable_test_key_for_local_mock"
 
 LOCK = threading.RLock()
+# PostgREST 는 SQLSTATE 40* 를 HTTP 500 으로 보낸다(문서: 40* → 500). 실제 스테이징과 같은 모양으로 흉내 낸다.
+PGRST_CODE_MAP = True
+
+
+def conflict_status() -> int:
+    """version 충돌(40001)의 HTTP 상태 — PostgREST 매핑(500) 또는 고전 매핑(409)."""
+    return 500 if PGRST_CODE_MAP else 409
+
 STORE = {
     "users": {
         "owner@example.com": {"id": OWNER_ID, "email": "owner@example.com"},
@@ -154,7 +167,8 @@ def upsert_setting(owner: str, key: str, value: dict, expected=None):
         row = next((s for s in STORE["settings"] if s["_owner"] == owner and s["key"] == key), None)
         if row:
             if expected is not None and row["version"] != expected:
-                return err(409, "40001", f"version_conflict: expected {expected}, current {row['version']}")
+                return err(conflict_status(), "40001",
+                           f"version_conflict: expected {expected}, current {row['version']}")
             if row["value"] == value and row.get("user_edited"):
                 return 200, setting_public(row)
             row["value"] = value
@@ -170,24 +184,30 @@ def upsert_setting(owner: str, key: str, value: dict, expected=None):
         return 200, setting_public(row)
 
 
-def import_setting(owner: str, key: str, value: dict):
-    """private.import_setting 과 같은 규칙: 대표가 쓴 설정(user_edited)은 보호하고,
-    값이 같으면 version 을 올리지 않는다(RPC 후속 저장의 기대 version 이 흔들리지 않게)."""
+def import_setting(owner: str, key: str, value: dict, expected=None):
+    """private.import_setting_guarded(04) 와 같은 규칙:
+    · expected version 이 오면 현재 version 과 같을 때만 쓴다(다르면 conflict — 보존)
+    · 대표가 쓴 설정(user_edited)은 보호, 값이 같으면 version 을 올리지 않는다.
+    반환: (status, server_version)"""
     with LOCK:
         row = next((s for s in STORE["settings"] if s["_owner"] == owner and s["key"] == key), None)
         if row is None:
-            STORE["settings"].append({"id": new_id(), "_owner": owner, "key": key, "value": value,
-                                      "version": 1, "created_at": now(), "updated_at": now(),
-                                      "user_edited": False, "user_modified_at": None})
-            return "inserted"
+            row = {"id": new_id(), "_owner": owner, "key": key, "value": value,
+                   "version": 1, "created_at": now(), "updated_at": now(),
+                   "user_edited": False, "user_modified_at": None}
+            STORE["settings"].append(row)
+            return "inserted", row["version"]
+        if expected is not None and row["version"] != expected:
+            return "conflict", row["version"]
         if row.get("user_edited"):
-            return "protected"
+            return "protected", row["version"]
         if row["value"] == value:
-            return "unchanged"
+            return "unchanged", row["version"]
         row["value"] = value
         row["version"] += 1
         row["updated_at"] = now()
-        return "updated"
+        return "updated", row["version"]
+
 
 
 def import_backup(owner: str, batch_id: str, payload: dict):
@@ -202,9 +222,11 @@ def import_backup(owner: str, batch_id: str, payload: dict):
             b["replay_count"] += 1
             return 200, {"batch_id": batch_id, "replayed": True, "inserted": b["inserted"],
                          "updated": b["updated"], "protected": b["protected"],
-                         "skipped_deleted": b["skipped"], "tasks_in": b["tasks_in"]}
+                         "skipped_deleted": b["skipped"], "tasks_in": b["tasks_in"],
+                         "version_conflict": 0, "conflicts": []}
         counts = {"tasks_in": 0, "inserted": 0, "updated": 0, "unchanged": 0,
-                  "protected": 0, "skipped_deleted": 0, "settings_written": 0}
+                  "protected": 0, "skipped_deleted": 0, "settings_written": 0,
+                  "version_conflict": 0, "conflicts": []}
         # 실제 함수와 같이 **모든 항목을 먼저 검증**한다(하나라도 틀리면 부분 쓰기 0).
         for item in payload.get("tasks", []):
             legacy = (item.get("legacy_id") or "").strip()
@@ -212,6 +234,13 @@ def import_backup(owner: str, batch_id: str, payload: dict):
             title = item.get("title")
             if not legacy or not title or part not in ("CHIEF", "BUSINESS", "BRAND", "MEDIA", "FINANCE", "LIFE", "LAB"):
                 return err(400, "22023", "invalid_task")
+            if item.get("expected_version") is not None:
+                try:
+                    exp_chk = int(item["expected_version"])
+                except Exception:
+                    return err(400, "22023", "invalid_task expected_version")
+                if exp_chk < 0:
+                    return err(400, "22023", "invalid_task expected_version")
             due = item.get("due_date")
             if due:
                 try:
@@ -219,6 +248,15 @@ def import_backup(owner: str, batch_id: str, payload: dict):
                     datetime.date.fromisoformat(due)
                 except Exception:
                     return err(400, "22023", "invalid_task due_date")
+        sv = payload.get("setting_versions")
+        if sv is not None and not isinstance(sv, dict):
+            return err(400, "22023", "invalid_payload setting_versions")
+        for k2, v2 in (sv or {}).items():
+            try:
+                if int(v2) < 1:
+                    raise ValueError
+            except Exception:
+                return err(400, "22023", "invalid_payload setting_versions")
         for item in payload.get("tasks", []):
             counts["tasks_in"] += 1
             legacy = (item.get("legacy_id") or "").strip()
@@ -245,6 +283,13 @@ def import_backup(owner: str, batch_id: str, payload: dict):
             if row.get("deleted_at"):
                 counts["skipped_deleted"] += 1
                 continue
+            exp = item.get("expected_version")
+            if exp is not None and row["version"] != int(exp):
+                # 04(G6) — 승인 뒤 서버가 바뀐 행은 덮지 않고 충돌로 돌려준다
+                counts["version_conflict"] += 1
+                counts["conflicts"].append({"type": "task", "legacy_id": legacy, "id": row["id"],
+                                            "expected_version": int(exp), "server_version": row["version"]})
+                continue
             if row.get("user_edited") or row.get("source") == "web":
                 counts["protected"] += 1
                 continue
@@ -263,14 +308,33 @@ def import_backup(owner: str, batch_id: str, payload: dict):
             row["version"] += 1
             row["updated_at"] = now()
             counts["updated"] += 1
+        def want_ver(key):
+            return int(sv[key]) if (sv and key in sv) else None
+
         for key, val in (payload.get("memos") or {}).items():
-            st = import_setting(owner, "memo." + key, {"text": val})
-            if st in ("inserted", "updated"):
+            st, cur = import_setting(owner, "memo." + key, {"text": val}, want_ver("memo." + key))
+            if st == "conflict":
+                counts["version_conflict"] += 1
+                counts["conflicts"].append({"type": "setting", "key": "memo." + key,
+                                            "expected_version": int(sv["memo." + key]), "server_version": cur})
+            elif st in ("inserted", "updated"):
                 counts["settings_written"] += 1
         if payload.get("motion") is not None:
-            import_setting(owner, "ui.motion", {"enabled": bool(payload["motion"])})
+            st, cur = import_setting(owner, "ui.motion", {"enabled": bool(payload["motion"])}, want_ver("ui.motion"))
+            if st == "conflict":
+                counts["version_conflict"] += 1
+                counts["conflicts"].append({"type": "setting", "key": "ui.motion",
+                                            "expected_version": int(sv["ui.motion"]), "server_version": cur})
+            elif st in ("inserted", "updated"):
+                counts["settings_written"] += 1
         for k, v in (payload.get("links") or {}).items():
-            import_setting(owner, "links." + k, {"url": v})
+            st, cur = import_setting(owner, "links." + k, {"url": v}, want_ver("links." + k))
+            if st == "conflict":
+                counts["version_conflict"] += 1
+                counts["conflicts"].append({"type": "setting", "key": "links." + k,
+                                            "expected_version": int(sv["links." + k]), "server_version": cur})
+            elif st in ("inserted", "updated"):
+                counts["settings_written"] += 1
         STORE["batches"][bkey] = {"hash": h, "inserted": counts["inserted"], "updated": counts["updated"],
                                   "protected": counts["protected"], "skipped": counts["skipped_deleted"],
                                   "tasks_in": counts["tasks_in"], "replay_count": 0}
@@ -564,7 +628,25 @@ class Handler(BaseHTTPRequestHandler):
             # 배포되지 않은 상태를 흉내 낸다(클라이언트는 기존 RPC 확인으로 넘어간다).
             return self._send(404, {"code": "PGRST202", "message": "Could not find the function public.whoami"})
         if fn in ("claim_approval", "complete_approval", "reconcile_stale_executions"):
-            return self._send(403, {"code": "42501", "message": "permission denied for function " + fn})
+            # PostgREST: 스키마 캐시에서 인자 이름이 맞는 함수를 찾은 뒤에야 DB 권한을 본다.
+            #   → 인자 이름이 틀리면 404 PGRST202(못 찾음), 맞으면 42501(403). (01/02 의 REVOKE 상태)
+            sigs = {
+                "claim_approval": {"p_approval_id", "p_idempotency_key", "p_token_id"},
+                "complete_approval": {"p_approval_id", "p_execution_key", "p_ok", "p_result", "p_token_id"},
+                "reconcile_stale_executions": {"p_timeout_minutes"},
+            }[fn]
+            extra = {"reconcile_stale_executions": {"p_timeout_minutes": 15}}.get(fn, {})
+            # 기본값이 있는 인자는 생략해도 된다.
+            required = sigs - set(extra)
+            given = set((body or {}).keys())
+            if not required.issubset(given):
+                searched = ", ".join(sorted(given | required))
+                return self._send(404, {"code": "PGRST202",
+                                        "message": f"Could not find the function public.{fn} with parameters {searched} in the schema cache",
+                                        "details": f"Searched for the function public.{fn} with parameters {searched} or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache.",
+                                        "hint": None})
+            return self._send(403, {"code": "42501", "message": "permission denied for function " + fn,
+                                    "details": None, "hint": None})
         if not owner:
             return self._send(401, {"code": "42501", "message": "permission denied"})
         # private.app_owners 에 없는 사용자 = 실서버의 assert_human_owner() 실패
@@ -599,7 +681,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(404, {"code": "P0002", "message": "not_found"})
                 exp = body.get("p_expected_version")
                 if exp is None or row["version"] != exp:
-                    return self._send(409, {"code": "40001",
+                    return self._send(conflict_status(), {"code": "40001",
                                             "message": f"version_conflict: expected {exp}, current {row['version']}"})
                 patch = body.get("p_patch") or {}
                 for k in ("title", "detail", "status", "priority", "assignee", "due_date"):
@@ -622,7 +704,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not row or row["_owner"] != owner or row.get("deleted_at"):
                     return self._send(404, {"code": "P0002", "message": "not_found"})
                 if row["version"] != body.get("p_expected_version"):
-                    return self._send(409, {"code": "40001", "message": "version_conflict"})
+                    return self._send(conflict_status(), {"code": "40001", "message": "version_conflict"})
                 row["deleted_at"] = now()
                 row["version"] += 1
                 row["user_edited"] = True
