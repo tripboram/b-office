@@ -548,6 +548,22 @@ def run_checks(rep: Report) -> None:
     rep.check("H4-6", "롤백 뒤 verify — STATE=ROLLED_BACK", r.returncode == 0 and "ROLLED_BACK" in r.stdout,
               r.stdout[-300:])
 
+    # 재실행 안전(멱등): 04 두 번, 롤백 두 번
+    r1 = psql_file(SUPABASE / "04_v12_import_concurrency_protection.sql", db)
+    md5_a = sql_one("select md5(pg_get_functiondef('public.import_local_backup(text,jsonb)'::regprocedure))", db)
+    r2 = psql_file(SUPABASE / "04_v12_import_concurrency_protection.sql", db)
+    md5_b = sql_one("select md5(pg_get_functiondef('public.import_local_backup(text,jsonb)'::regprocedure))", db)
+    rep.check("H4-8", "04 재적용 멱등(두 번 적용해도 정의 동일)",
+              r1.returncode == 0 and r2.returncode == 0 and md5_a == md5_b,
+              {"rc": [r1.returncode, r2.returncode], "same": md5_a == md5_b})
+
+    rb1 = psql_file(SUPABASE / "04_v12_import_concurrency_protection_rollback.sql", db)
+    rb2 = psql_file(SUPABASE / "04_v12_import_concurrency_protection_rollback.sql", db)
+    rep.check("H4-9", "롤백 재실행 멱등(두 번 모두 성공)",
+              rb1.returncode == 0 and rb2.returncode == 0
+              and "h_rollback_check: ok" in (rb1.stderr or "") and "h_rollback_check: ok" in (rb2.stderr or ""),
+              {"rc": [rb1.returncode, rb2.returncode]})
+
     # 롤백 자체의 원자성: 실패를 주입하면 아무것도 바뀌지 않는다(04 적용 상태 유지)
     r = psql_file(SUPABASE / "04_v12_import_concurrency_protection.sql", db)
     md5_04 = sql_one("select md5(pg_get_functiondef('public.import_local_backup(text,jsonb)'::regprocedure))", db)

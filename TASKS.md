@@ -18,7 +18,7 @@
 | H2 | 신규 업무 동시 생성 — version_conflict + conflicts[] 상세(승자 id·version), 행 소실 충돌, 복원 금지 유지 | ✅ | `04_…sql` 6-a, `index.html` `registerImportConflicts`·`resolveMissingMig` |
 | H3 | 서버 수준 필수 version 강제 + 테스트 일괄 갱신 | ✅ | `04_…sql` (2-b), `http_security_check.html`(N10~N12), `migration_dryrun.py`(V12~V14), `concurrency_driver.py`(C4·C5), `mock_supabase.py`, `browser_test_v12.py`, `browser_test_g1_g7.py` |
 | H4 | 적용·롤백 단일 트랜잭션 + 전/후 확인 쿼리·절차 | ✅ | `04_…sql`/`04_…_rollback.sql` BEGIN…COMMIT + 자기점검, `04_…_verify.sql` 신설, `docs/CEO_STAGING_SQL_GUIDE.md` 3-3 |
-| — | 실DB 검증(로컬 PostgreSQL 16.2, 스테이징 아님) | ✅ **33/33 PASS** | `supabase/tools/local_pg_verify.py` |
+| — | 실DB 검증(로컬 PostgreSQL 16.2, 스테이징 아님) | ✅ **35/35 PASS** | `supabase/tools/local_pg_verify.py` |
 | — | 회귀·G1~G7 테스트 | ✅ **219/219 · 98/98 PASS** | `browser_test_v12.py`, `browser_test_g1_g7.py` |
 | — | 이관 드라이런 | ✅ 28/28 | `migration_dryrun.py` |
 | — | 정적 검사 · 음성 시험 · 드리프트 | ✅ ERROR 0 · 3/3 · 04 일치 | `sql_static_check.py`, `negative_tests.py`, `build_04_sql.py --check` |
