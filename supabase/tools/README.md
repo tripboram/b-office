@@ -17,6 +17,40 @@ B_OFFICE_STAGING_OK=1 supabase/tools/verify_import_concurrency.sh \
 - 이 스크립트만 **실제 행을 커밋**한다(합성 업무 1 + 장부 1). `--cleanup` 으로 그 실행이 만든 행만 지운다.
 - 종료 코드 0 = PASS, 1 = FAIL, 2 = 사용법·환경 오류.
 
+## `04` 증분 SQL 과 롤백 — 생성기·드리프트 검사 (G6)
+
+`04_v12_import_concurrency_protection.sql` 은 `02_rpc.sql` 의 `import_local_backup` 정의를 그대로 가져와
+version 대조만 더한 **증분 마이그레이션**이다. 손으로 고치지 않고 생성기로 만든다(롤백은 02 원문을 바이트 그대로 복원).
+
+```bash
+python3 supabase/tools/build_04_sql.py           # 04 + 롤백 재생성
+python3 supabase/tools/build_04_sql.py --check   # 02 와 어긋나면 exit 1
+```
+
+## RPC 서명·권한 매니페스트 — 검사 패널의 근거 자료 (G4)
+
+```bash
+python3 supabase/tools/build_rpc_manifest.py           # supabase/tools/rpc_manifest.json 생성
+python3 supabase/tools/build_rpc_manifest.py --check   # SQL 과 어긋나면 exit 1
+python3 supabase/tools/sync_panel_manifest.py          # 패널 HTML 에 내장
+python3 supabase/tools/sync_panel_manifest.py --check  # 패널 내장본 드리프트 검사
+```
+
+매니페스트는 각 함수의 **스키마·이름·인자 이름·시그니처·EXECUTE 부여 역할**을 담는다.
+패널의 C5/C6 는 이 매니페스트로 `404 PGRST202` 를 "인자 이름 오류"와 "함수 미배포/캐시"로 나누고,
+`401/403(42501)` 만 차단으로 인정한다(404 를 통과로 보지 않는다).
+
+## 브라우저 검증 (로컬 테스트 대역)
+
+```bash
+python3 supabase/tools/browser_test_v12.py     # 기존 회귀 216항목
+python3 supabase/tools/browser_test_g1_g7.py   # G1~G7 98항목 (레이아웃·오프라인·패널·동시성)
+python3 supabase/tools/migration_dryrun.py     # 이관 드라이런 23항목
+```
+
+`browser_test_g1_g7.py` 는 390×844 · 375×812 에서 **가로 스크롤 0**(문서 폭 + 모든 요소의 우측 경계)을 측정하고,
+`500 + code 40001` 충돌 분류, 이관 승인 version 대조(A/B/C), 패널 결과의 run 분리·마스킹을 함께 확인한다.
+
 ## 음성 시험 — 검사기가 실제로 잡는지 확인
 
 ```bash

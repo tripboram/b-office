@@ -343,6 +343,8 @@ FORBIDDEN  Resource not accessible by integration
 |---|---|---|
 | `supabase/01_schema.sql` | 스키마·enum·인덱스·트리거·RLS·권한·`private` 헬퍼·시드 + 적용 자기점검 | 1회(재실행 안전) |
 | `supabase/02_rpc.sql` | RPC 11개(사람용 8 · V1.4용 3은 **정의만, 실행 권한 0**) + 권한 + 자기점검 | 1회(재실행 안전) |
+| `supabase/04_v12_import_concurrency_protection.sql` | **증분(2026-11-29, G6)** — 01~03 재실행 없이 함수만 교체. `import_local_backup` 이 payload 의 `expected_version`/`setting_versions` 를 행 잠금 뒤 대조해 승인 뒤 서버 변경을 **덮지 않고** `conflicts[]` 로 돌려준다 | 1회(재실행 안전) |
+| `supabase/04_v12_import_concurrency_protection_rollback.sql` | 04 되돌리기 — 02 의 `import_local_backup` 정의를 **바이트 그대로** 복원하고 `private.import_setting_guarded` 를 제거 | 필요 시 |
 | `supabase/03_verify_security_and_concurrency.sql` | 스테이징 전용 검증 **53개 검사**(S20·B26·C06·Z01). 검증 본문 전체가 **단일 트랜잭션이고 항상 롤백**된다(sentinel 예외) — 실행 흔적 0, 롤백 뒤 Z01 이 네 테이블의 행 수·내용·version 해시 불변을 증명한다 | 검증할 때마다 |
 | `supabase/tools/sql_static_check.py` | 재현 가능한 정적 검사(구문·plpgsql·생성 순서·`ON CONFLICT`·컬럼) | SQL 변경 시마다 |
 | `supabase/tools/verify_import_concurrency.sh` | 별도 psql 세션 2개의 동시 이관 시험(같은 batch 동일/상이 payload, 재시도, 장부·감사 로그) | 스테이징에서 1회(DB 직결) |
@@ -355,6 +357,7 @@ FORBIDDEN  Resource not accessible by integration
 - **권한 모델**: 도메인 7개 테이블은 `authenticated`에게 **select만** 준다(6.4 A안). 쓰기는 전부 `security definer` RPC. `activity_logs`는 select 외 전면 차단.
 - **`private` 스키마**: 테이블·함수 권한은 회수하되 **USAGE만 `authenticated`에 부여**한다. RLS 정책이 `private.is_owner()`를 호출할 때 스키마 USAGE가 없으면 조회 자체가 권한 오류가 되기 때문이다(설계 3.3의 "미부여"에서 변경).
 - **검증 한계**: 이 단계에서는 파서(libpg_query PG18.6)·plpgsql 본문·생성 순서·컬럼 대조·`ON CONFLICT` 추론 대조까지만 했다. RLS 실제 차단·트리거·`SET ROLE`·`auth.uid()`는 스테이징에서 `03` 스크립트로 확인한다. 이 작업 환경에는 **실행 가능한 PostgreSQL 서버가 없다** — 번들 16.2 바이너리는 있으나 컨테이너에 `/etc/passwd` 가 없어 `getpwuid(1000)` 이 실패하고 비특권 user namespace 도 막혀 `initdb`/`postgres` 를 띄울 수 없다. 상세는 `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` 11·15절.
+- **이관 version 대조(G6)**: `expected_version` 은 "승인(미리보기) 당시의 행 version"이고 `0` 은 "미리보기에 없던 신규"다. 이관은 `SELECT … FOR UPDATE` 로 행을 잠근 뒤 현재 version 과 다르면 **쓰지 않고** `version_conflict`/`conflicts[{type, legacy_id|key, id, expected_version, server_version}]` 로 돌려준다. 앱은 그 항목을 충돌 검토로 띄우고 대표가 [승인한 값 유지] 또는 [서버 값 사용]을 고른다. 값이 없으면 02 와 똑같이 동작한다(하위 호환). 04 생성물은 손으로 고치지 않고 `build_04_sql.py`(롤백 포함)로 만든다.
 - **이관 보호의 기준은 `user_edited`** 다(`source` 아님). 이관 배치는 사용자가 고친 행·삭제한 행을 덮어쓰거나 되살리지 않고, 같은 `batch_id` 에 다른 내용이 오면 `private.migration_batches` 의 `payload_hash` 로 거부한다(설계 11.4).
 - **배치 선점은 도메인 쓰기보다 앞**이다. `import_local_backup` 은 advisory lock + `insert … on conflict do nothing` 으로 장부 행을 먼저 만들고(1행=선점), 그 다음 hash 를 확인한다. 재실행은 `replay_count` 만 올리고 `tasks`·`settings` 에 쓰지 않는다. 내용 비교에서 `migration_batch` 는 제외하므로 새 `batch_id` + 같은 내용은 `version` 을 올리지 않는다(TASK A·B).
 - **검증 스크립트는 데이터를 바꾸지 않는다.** `03` 은 본문 전체를 한 트랜잭션으로 돌리고 항상 롤백하며, 롤백 **뒤에** 기존 데이터 불변(Z01)을 계산해 보여 준다. Supabase SQL Editor 는 마지막 결과 집합만 표시하므로 최상위 `ROLLBACK;` 대신 sentinel 예외를 쓴다(TASK C).
@@ -371,7 +374,8 @@ FORBIDDEN  Resource not accessible by integration
 | 연결 설정 | `CLOUD_DEFAULT` 에 스테이징 URL·**publishable 키**를 기본값으로 둔다(둘 다 공개 가능). 로그인 화면의 “연결 설정”에서 바꿀 수 있고 `localStorage[b-office-cloud-config-v1]` 에 저장된다. secret 키는 넣지 않는다 |
 | 업무 동기화 | 읽기는 PostgREST `GET /rest/v1/tasks` 를 `limit=1000&offset` 으로 페이지네이션하고 `Prefer: count=exact` 의 `Content-Range` 총계와 대조한다. 총계가 다르면 **부분 조회로 간주해 병합·삭제 반영을 중단**한다. 쓰기는 `create_task`·`update_task`·`delete_task` RPC 만 쓴다(직접 테이블 쓰기 없음) |
 | 설정 동기화 | `ui.motion`·`links.chatgpt`·`links.hixfield`·`memo.<PART>` 7개를 `upsert_setting` 으로 쓴다. 값이 같으면 서버가 version 을 올리지 않는다 |
-| 저장 상태 | 상단 칩: 저장 중 · 저장됨 · 오프라인 · 동기화 실패 · 충돌 + 마지막 동기화 시각 |
+| 저장 상태 | 상단 칩 5상태: `기기에 저장됨` · `서버 전송 중(전송 대기 n건)` · `동기화 완료` · `오프라인 · 기기에 저장` · `확인 필요(충돌)/오류`. 옆의 `LIVE` 배지는 **네트워크·서버 연결**만 뜻하고 오프라인이면 `OFFLINE`, 온라인인데 서버 실패면 `연결 오류`다(G3) |
+| 첫 화면(G1) | 새 브라우저는 업무 0건으로 시작한다. 첫 `pullAll()` 전에는 목록 대신 로딩을 그리고, 서버 0건이면 `저장된 업무가 없습니다` + **[기본 체크리스트 예시 추가]** 만 둔다(자동 업로드 없음). 예시는 버튼을 눌렀을 때만 생성·전송한다 |
 | 오프라인 | 변경은 로컬에 먼저 반영하고 `localStorage[b-office-sync-queue-v1]` 큐에 쌓는다. 네트워크 실패·5xx 는 큐를 유지하고, `online` 이벤트·60초 주기·수동 클릭에서 재시도한다 |
 | 충돌 | `version` 낙관적 잠금(40001). 충돌 시 서버 행을 다시 읽어 **내 값 / 서버 값**을 모달에 나란히 보여 주고, 선택에 따라 재시도하거나 서버 값을 채택한다. 확인 전에는 그 항목을 병합에서 제외해 덮어쓰지 않는다 |
 | 이관 | “JSON 불러오기”는 기존 백업 포맷을 그대로 읽고, 로그인 상태면 같은 내용을 `import_local_backup` payload 로 변환해 서버에도 반영한다. 중복 후보(같은 id 또는 같은 파트·제목)를 먼저 알려 준다 |

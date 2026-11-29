@@ -7,6 +7,59 @@
 
 ## [Unreleased]
 
+### Fixed (2026-11-29, V1.2 G1~G7 — Cel CTO 「실제 환경 검수 결과 및 최종 수정 지시서」 반영, `dev` 전용)
+
+**G1 — 초기 체크리스트가 사라지던 문제 (`index.html`)**
+- 원인: 최초 로그인 직후 `pullAll()` 전에 기본 예시 업무(파트당 5개)가 실제 저장된 업무처럼 그려졌고,
+  서버에 1건만 있으면 병합에서 예시가 지워졌다.
+- 수정: 새 브라우저에서는 업무를 **비워서** 시작하고, 첫 `pullAll()` 이 끝날 때까지 목록 대신 **로딩 상태**를 보여 준다.
+  서버에 업무가 0건이면 `저장된 업무가 없습니다` + **[기본 체크리스트 예시 추가]** 버튼만 두고 **자동 업로드하지 않는다**.
+  예시는 그 버튼을 눌렀을 때만 만들어지고 그때 서버로 보낸다. 기존 브라우저의 저장된 업무는 그대로 유지한다(읽기 호환).
+
+**G2 — iPhone Safari 레이아웃 (`index.html`)**
+- 모바일에서 가로 스크롤·잘림을 만들 수 있던 구조를 고쳤다: flex/grid 자식 `min-width:0`, 긴 한글·URL 줄바꿈,
+  `grid-template-columns` 의 `minmax(min(…,100%),1fr)` 화, 좁은 화면의 헤더 간격·고정폭(`time` 숨김), `html{overflow-x:clip}` 안전망.
+- `390×844`·`375×812` 에서 문서 폭과 **모든 요소의 우측 경계**를 측정해 넘침 0건을 확인한다(`browser_test_g1_g7.py`).
+  캐릭터·일러스트·7파트·5탭은 그대로다.
+
+**G3 — 오프라인 표시 (`index.html`)**
+- `LIVE` 배지는 이제 **네트워크·서버 연결**만 뜻한다. 오프라인이면 `OFFLINE`(주황)으로 바뀌고, 온라인인데 서버가 응답하지 못하면 `연결 오류`(빨강)다.
+- 저장 표시는 다섯 상태를 구분한다: `오프라인 · 기기에 저장` / `기기에 저장됨` / `서버 전송 중(전송 대기 n건)` / `동기화 완료` / `확인 필요(충돌)·오류`.
+  전송이 모두 끝나면 `동기화 완료`로 마감하고, 온라인 상태의 서버 실패를 `오프라인`으로 잘못 표시하지 않는다.
+
+**G4 — C5/C6 HTTP 검사 (`http_security_check.html`·`.py`)**
+- 실제 404 `PGRST202` 의 원인은 **인자 이름 불일치**였다. 패널·CLI 가 `p_lease_seconds`/`p_actor`, `p_limit` 로 호출했지만
+  `02_rpc.sql` 의 정의는 `claim_approval(p_approval_id, p_idempotency_key, p_token_id)`, `reconcile_stale_executions(p_timeout_minutes)` 다.
+- 정확한 시그니처로 호출하고, **401/403(42501 permission denied)만 차단으로 인정**한다. `404` 는 통과가 아니며
+  본문의 검색 인자로 "도구 인자 오류"와 "함수 미배포/스키마 캐시"를 구분해 FAIL 로 남긴다.
+- `supabase/tools/rpc_manifest.json`(SQL 원문에서 생성)을 패널에 내장해 서명·EXECUTE 권한을 근거 행(`C5E`·`C6E`)으로 보여 준다.
+
+**G5 — K1 HTTP 500 (`index.html`·`http_security_check.html`)**
+- PostgREST 는 SQLSTATE `40*`(40001 version 충돌 포함)를 **HTTP 500** 으로 매핑한다. 앱의 `classify()` 가 `status >= 500` 을 먼저
+  재시도로 처리해 **진짜 충돌이 영원히 재시도**되고 사용자의 수정이 조용히 사라질 수 있었다.
+- 응답 본문의 `code === '40001'`(또는 version_conflict 메시지)을 먼저 확인해 `conflict` 로 분류하고, 그 밖의 5xx 만 일시 장애로 재시도한다.
+- 패널 K1 은 두 응답의 **전체 본문·SQLSTATE** 를 자르지 않고 남기고, `409` 또는 `500 + code 40001` 만 정상 충돌로 판정한다
+  (`K1-1` 매핑 해석, `K1-2` version 1회 증가 확인).
+
+**G6 — 이관 vs 사용자 수정 동시성 (`supabase/04_v12_import_concurrency_protection.sql` + 롤백 + 앱/테스트)**
+- `01~03` 재설치 없이 함수만 교체하는 증분 마이그레이션을 추가했다. `private.import_setting_guarded` 를 새로 두고
+  `public.import_local_backup` 이 payload 의 `tasks[].expected_version`(신규는 0)·`setting_versions` 를 **행 잠금 뒤 원자적으로 대조**한다.
+  불일치는 덮지 않고 `version_conflict`/`conflicts[]` 로 돌려준다(배치 멱등성·`legacy_id` 중복 방지 유지, 하위 호환).
+- 앱은 미리보기 당시 version 을 payload 에 싣고, `conflicts` 로 돌아온 항목을 **충돌 검토**로 띄운다(장부가 먼저 마감되지 않게 고정).
+- `04_v12_import_concurrency_protection_rollback.sql` 은 02 의 함수 정의를 바이트 그대로 복원한다(`build_04_sql.py --check` 로 드리프트 검사).
+- 패널/드라이버 N4 를 **A 수정 먼저 · B 이관 먼저 · C 동시** 세 경우로 나눠 데이터 보호를 별도 통과 조건으로 판정한다.
+
+**G7 — 검사 도구 (`http_security_check.html`·`.py`)**
+- 실행(영역)마다 새 `run_id` 를 붙이고 **같은 영역의 이전 결과를 지운다**(누적·중복 제거). 모든 행에 `run_id` 를 기록한다.
+- 응답 본문을 **절단하지 않고** 보존하며, 토큰·비밀번호·이메일·소유자 id 는 마스킹한다.
+- `PASS/FAIL/SKIP/INFO/ERROR` 를 엄격히 구분하고(424 를 PASS 로 세지 않음), JSON 에 `run_id`·`executed_at`·매니페스트 출처를 담는다.
+
+**도구·검증**
+- `browser_test_g1_g7.py` 신규(**98항목**): G1 로딩·빈 상태·명시적 예시, G2 두 뷰포트 측정, G3 오프라인·5상태, G4 시그니처·판정,
+  G5 500/40001, G6 A/B/C·승인 후 변경, G7 실행 분리·마스킹.
+- 기존 회귀 `browser_test_v12.py` **216/216**, 이관 드라이런 **23/23**, 동시성 드라이버 **20/20**, 정적 검사 ERROR 0, 음성 시험 3/3.
+- `mock_supabase.py` 가 PostgREST 매핑(40001→500)과 04 규칙(expected_version·conflicts)을 그대로 흉내 내도록 맞췄다.
+
 ### Fixed (2026-11-29, V1.2 F1~F4 필수 보완 — Cel CTO 최종 안정화 검수 반영, `dev` 전용)
 
 **F1 — 이전 완료 처리·후속 저장 보호 (`index.html`)**

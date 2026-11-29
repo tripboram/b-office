@@ -2,11 +2,33 @@
 
 상태 범례: ✅ 완료 · 🟡 완료(검토 대기) · 🔄 진행 중 · ⬜ 대기 · ⛔ 보류 · ⚠️ 미검증
 
-기준 브랜치: `dev` (V1.2 설계 반영) · 운영 태그: `v1.1.0`(`743f5bc`) · 최종 갱신: 2026-11-29
+기준 브랜치: `dev` (V1.2 G1~G7 반영) · 운영 태그: `v1.1.0`(`743f5bc`) · 최종 갱신: 2026-11-29
 구성: **CEO**(대표) · **CHIEF & COO** Bella(벨라) · **CTO & CSO** Celeste(셀레스테, Cel)
 
 ---
 
+
+## V1.2 — G1~G7 결함 수정 · 증분 SQL (2026-11-29, Cel CTO 「실제 환경 검수 결과 및 최종 수정 지시서」 반영)
+
+기준: `dev @ 2125b46` → 이번 커밋. **`main` 병합·운영 배포 없음**, `01~03` 재설치 없음(04 증분만), 실제 데이터 이전·운영 DB 생성 없음.
+
+| # | 지시 | 결과 | 근거 |
+|---|---|---|---|
+| G1 | 초기 체크리스트 사라짐 — 로딩 상태, 서버 0건 자동 업로드 금지, 명시적 예시 버튼 | ✅ | `index.html` `defaults()`·`boot`/`loadingTasks`·`seedSamples`, 검사 8항목 |
+| G2 | iPhone 레이아웃 — 390×844·375×812 가로 스크롤 0 | ✅ | `index.html` CSS(min-width:0·minmax·overflow-x:clip·좁은 헤더), 측정 검사 22항목 |
+| G3 | 오프라인 표시 — LIVE↔OFFLINE, 저장 5상태 | ✅ | `index.html` `renderLive`·`setSync`·`syncLabel`, 검사 11항목 |
+| G4 | C5/C6 404 원인 규명·정확한 시그니처·엄격 판정 | ✅ | `http_security_check.html`/`.py`, `rpc_manifest.json`, 검사 8항목 |
+| G5 | K1 500+40001 충돌 분류·전문 보존 | ✅ | `classify()`/`isVersionConflict`, 패널 `K1`/`K1-1`/`K1-2`, 검사 8항목 |
+| G6 | N4 이관 동시성 보호 — 증분 SQL + 롤백 + 프런트/테스트 | ✅ | `supabase/04_v12_import_concurrency_protection.sql`(+rollback), `build_04_sql.py`, 검사 12항목 |
+| G7 | 검사 도구 — 실행별 분리·run_id·전문·마스킹·엄격 상태 | ✅ | `http_security_check.html`/`.py`, 검사 6항목 |
+| — | 회귀·실패 주입 테스트 | ✅ **216/216 PASS** | `supabase/tools/browser_test_v12.py` |
+| — | G1~G7 전용 테스트 | ✅ **98/98 PASS** | `supabase/tools/browser_test_g1_g7.py` |
+| — | 이관 드라이런 · 동시성 드라이버 | ✅ 23/23 · 20/20 | `migration_dryrun.py`, `concurrency_driver.py` |
+| — | 정적 검사(01·02·04) · 음성 시험 | ✅ ERROR 0 · 3/3 | `sql_static_check.py`, `negative_tests.py` |
+| — | 제출물 | ✅ | `documents/b-office-v1.2-g1-g7-report.md`, `…-review-bundle.zip`, `…-staging-https-bundle.zip` |
+
+- 미검증(그대로 남긴 것): 실제 스테이징에 **04 SQL 실행**, 실제 대표 계정 로그인 후 C5/C6·K1·N4 실행, iPhone 실기 Safari.
+- 결정 필요(CTO): 04 증분 SQL 을 스테이징에 적용할지(적용 전에는 N4 보호가 동작하지 않는다).
 
 ## V1.2 — F1~F4 필수 보완 (2026-11-29, Cel CTO 최종 안정화 검수 반영)
 

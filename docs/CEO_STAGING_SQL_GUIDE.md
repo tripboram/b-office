@@ -81,7 +81,7 @@ c_owner text := '<CEO_TEST_USER_UUID>';   -- ← 실행할 때만 대표 계정 
 
 ---
 
-## 3. 실행 순서 (반드시 01 → 02 → 03)
+## 3. 실행 순서 (01 → 02 → 03, 그리고 증분 04)
 
 각 파일은 **SQL Editor 에 전체를 붙여 넣고 한 번에 실행**한다. 중간에 문장을 나눠 실행하지 않는다(파일이 서로를 전제로 하고, 03 은 전체가 한 트랜잭션이다).
 
@@ -102,7 +102,16 @@ c_owner text := '<CEO_TEST_USER_UUID>';   -- ← 실행할 때만 대표 계정 
   ```
 - 실패 시: `missing_object: ...` 면 01 이 먼저 적용됐는지 확인한다.
 
-### 3-3) `03_verify_security_and_concurrency.sql`
+### 3-3) `04_v12_import_concurrency_protection.sql`  ← **V1.2 G6 (증분, 선택이지만 배포 전 필수 확인)**
+
+- 01~03 이 적용된 상태에서 **함수만 교체**한다. 테이블·데이터·기존 01~03 을 다시 실행하지 않는다.
+- 기대 결과: 마지막에 `g6_self_check: ok — 04 증분 마이그레이션 적용됨(설정/업무 이관 version 대조, 충돌 보존)` NOTICE.
+- 하는 일: `public.import_local_backup` 이 payload 의 `expected_version`/`setting_versions` 를 **행 잠금 뒤 원자적으로 대조**한다.
+  승인(미리보기) 뒤 서버가 바뀐 항목은 **덮지 않고** `version_conflict`/`conflicts` 로 돌려준다.
+- 되돌리기: `04_v12_import_concurrency_protection_rollback.sql` (02 의 원래 함수 정의를 그대로 복원, `private.import_setting_guarded` 제거).
+- 생성기·드리프트 검사: `python3 supabase/tools/build_04_sql.py --check` (02 와 어긋나면 exit 1).
+
+### 3-4) `03_verify_security_and_concurrency.sql`
 - 기대 결과: **마지막 SELECT 결과 표**
   - 첫 줄: `0 FAIL / 0 SKIP / 53 PASS` (권장) — SKIP 이 있으면 그 줄이 "SKIP 은 통과가 아니다"라고 표시한다.
   - 마지막 줄: `Z01 PASS — ROLLBACK 후 기존 데이터 불변(...)`
