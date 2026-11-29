@@ -560,6 +560,13 @@
     border:1px solid #dbe3ee; background:#f7f9fc; font-size:12.5px; color:#334155;
   }
   .migbar span.t{flex:1 1 240px; min-width:0}
+  .tabbar{
+    display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+    margin:0 0 12px; padding:11px 13px; border-radius:14px;
+    border:1px solid #c7d2fe; background:#eef1fe; font-size:12.5px; color:#3538a8;
+  }
+  .tabbar span.t{flex:1 1 240px; min-width:0}
+  body.tab-passive .addbar, body.tab-passive #mMemo{background:#f4f5f9}
   .mig-sec{margin:14px 0 6px; padding-top:10px; border-top:1px solid var(--line-soft)}
   .mig-sec h4{margin:0 0 4px; font-size:12.5px}
   .mig-sec .hint{margin:0 0 6px; font-size:11.5px; color:var(--muted)}
@@ -626,6 +633,12 @@
     <button class="btn small" id="syncBarOpen" type="button">확인</button>
   </div>
   <div class="warnbar" id="storageWarn" role="alert" hidden></div>
+
+  <div class="tabbar" id="tabLockBar" role="status" hidden>
+    <span class="t" id="tabLockText"></span>
+    <button class="btn small primary" id="tabLockTake" type="button">이 창에서 편집</button>
+    <button class="btn small ghost" id="tabLockReload" type="button">새로고침</button>
+  </div>
 
   <div class="migbar" id="migrationBanner" hidden>
     <span class="t" id="migrationBannerText"></span>
@@ -1338,6 +1351,125 @@
   }
   function scopedKey(prefix) { return prefix + (scopeId() || "unbound"); }
 
+  /* =========================================================
+     단일 활성 쓰기 탭 잠금 (F4)
+     같은 프로필의 여러 탭이 같은 큐·상태 키를 덮어쓰지 않도록, 한 탭만 쓰기(활성)가 된다.
+     잠금은 localStorage lease + BroadcastChannel 로 유지한다(다른 탭은 보기 전용).
+     ========================================================= */
+  var K_TABLOCK = "b-office-v1:tablock:";
+  var TAB_LEASE_MS = 10000, TAB_TICK_MS = 3000;
+  var tab = { id: null, active: false, chan: null, timer: null, started: false, claimedOnce: false };
+
+  function tabLockKey() { return scopedKey(K_TABLOCK); }
+
+  function tabLockRead() {
+    try {
+      var raw = localStorage.getItem(tabLockKey());
+      var o = raw ? JSON.parse(raw) : null;
+      return (o && o.id && typeof o.at === "number") ? o : null;
+    } catch (e) { return null; }
+  }
+
+  function tabLockWrite() {
+    try { localStorage.setItem(tabLockKey(), JSON.stringify({ id: tab.id, at: Date.now() })); return true; }
+    catch (e) { return false; }
+  }
+
+  function tabAnnounce(type) {
+    if (!tab.chan) return;
+    try { tab.chan.postMessage({ type: type, id: tab.id, at: Date.now() }); } catch (e) {}
+  }
+
+  function tabLockClaim(force) {
+    if (!tab.id) return false;
+    var cur = tabLockRead();
+    var mine = !!cur && cur.id === tab.id;
+    var free = !cur || mine || (Date.now() - cur.at) > TAB_LEASE_MS;
+    if (!free && !force) return false;
+    tabLockWrite();
+    var wasActive = tab.active;
+    tab.active = true;
+    tabAnnounce("claim");
+    /* 다른 탭에서 넘겨받은 경우: 최신 서버 상태를 다시 읽은 뒤 쓰게 한다. */
+    if (!wasActive && tab.claimedOnce) {
+      setTimeout(function () { if (tab.active) syncAll({ auto: true }); }, 0);
+    }
+    tab.claimedOnce = true;
+    renderTabLock();
+    return true;
+  }
+
+  function tabLockRelease() {
+    if (!tab.active) return;
+    var cur = tabLockRead();
+    if (cur && cur.id === tab.id) { try { localStorage.removeItem(tabLockKey()); } catch (e) {} }
+    tab.active = false;
+    tabAnnounce("release");
+    renderTabLock();
+  }
+
+  function renderTabLock() {
+    var bar = $("tabLockBar");
+    if (!bar) return;
+    var passive = !!(cloud.ownerVerified && !tab.active);
+    bar.hidden = !passive;
+    document.body.classList.toggle("tab-passive", passive);
+    var t = $("tabLockText");
+    if (t && passive) {
+      t.textContent = "다른 창에서 이 보드를 편집 중입니다. 이 창은 보기 전용이라 업무·메모 변경을 저장하지 않습니다.";
+    }
+  }
+
+  function requireWriteTab() {
+    if (!cloud.ownerVerified || tab.active) return true;
+    renderTabLock();
+    toast("다른 창에서 편집 중입니다. 이 창에서 편집하려면 위의 ‘이 창에서 편집’을 누르세요.");
+    return false;
+  }
+
+  function startTabLock() {
+    if (tab.started || !scopeId()) return;
+    tab.started = true;
+    tab.id = uid("tab");
+    try {
+      tab.chan = (typeof BroadcastChannel === "function")
+        ? new BroadcastChannel("b-office-tablock:" + scopeId()) : null;
+    } catch (e) { tab.chan = null; }
+    if (tab.chan) {
+      tab.chan.onmessage = function (ev) {
+        var d = (ev && ev.data) || {};
+        if (!d || d.id === tab.id) return;
+        if (d.type === "claim") { tab.active = false; renderTabLock(); return; }
+        if (d.type === "release") {
+          setTimeout(function () { tabLockClaim(false); }, 120);
+        }
+      };
+    }
+    window.addEventListener("storage", function (ev) {
+      if (ev.key !== tabLockKey()) return;
+      if (!tab.active) tabLockClaim(false);
+    });
+    window.addEventListener("beforeunload", function () { tabLockRelease(); });
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible" && !tab.active) tabLockClaim(false);
+    });
+    tabLockClaim(false);
+    tab.timer = setInterval(function () {
+      if (tab.active) { tabLockWrite(); return; }
+      tabLockClaim(false);
+    }, TAB_TICK_MS);
+    renderTabLock();
+  }
+
+  function stopTabLock() {
+    tabLockRelease();
+    if (tab.timer) { clearInterval(tab.timer); tab.timer = null; }
+    if (tab.chan) { try { tab.chan.close(); } catch (e) {} tab.chan = null; }
+    tab.started = false;
+    renderTabLock();
+  }
+
+
   function loadScopedState() {
     if (!scopeId()) return { state: defaults(), existed: false };
     try {
@@ -1356,6 +1488,7 @@
 
   function save() {
     if (!state) return false;
+    if (cloud.ownerVerified && !tab.active) return false;   // 보기 전용 탭은 다른 탭의 저장을 덮어쓰지 않는다(F4)
     try {
       localStorage.setItem(scopedKey(K_STATE), JSON.stringify(state));
       var note = $("savedNote");
@@ -1594,6 +1727,7 @@
 
   function enqueue(op) {
     if (!cloud.session || !scopeId()) return;
+    if (cloud.ownerVerified && !tab.active) { renderTabLock(); return; }   // 쓰기는 활성 탭만(F4)
     op.at = new Date().toISOString();
     if (!op.opId) op.opId = uid("op");
     var inflightId = cloud.inflight ? cloud.inflight.opId : null;
@@ -1838,12 +1972,15 @@
 
   function conflictedTask(t) {
     return cloud.conflicts.some(function (c) {
-      return (c.kind === "task" || c.kind === "delete") && (c.dbId === t.dbId || c.localId === t.id);
+      return (c.kind === "task" || c.kind === "delete" || c.kind === "migration-task" || c.kind === "migration-delete") &&
+        (c.dbId === t.dbId || c.localId === t.id);
     });
   }
 
   function conflictedSetting(key) {
-    return cloud.conflicts.some(function (c) { return c.kind === "setting" && c.key === key; });
+    return cloud.conflicts.some(function (c) {
+      return (c.kind === "setting" || c.kind === "migration-setting") && c.key === key;
+    });
   }
 
   function fetchTask(dbId) {
@@ -1868,6 +2005,7 @@
   /* ---------- 큐 비우기 — opId 단위 제거 (TASK B2) ---------- */
   function flushQueue() {
     if (cloud.flushPromise) return cloud.flushPromise;                 // 중복 실행 방지
+    if (cloud.ownerVerified && !tab.active) return Promise.resolve();  // 보기 전용 탭은 큐를 비우지 않는다(F4)
     if (!cloud.session || !cloud.ownerVerified) return Promise.resolve();
     if (!navigator.onLine) { setSync("offline"); return Promise.resolve(); }
     if (!cloud.queue.length) return Promise.resolve();
@@ -1934,6 +2072,7 @@
 
   function saveConflicts() {
     if (!scopeId()) return;
+    if (cloud.ownerVerified && !tab.active) return;
     try { localStorage.setItem(scopedKey(K_CONFLICT), JSON.stringify(cloud.conflicts)); } catch (e) {}
   }
 
@@ -1949,6 +2088,7 @@
 
   function saveFailures() {
     if (!scopeId()) return;
+    if (cloud.ownerVerified && !tab.active) return;
     try { localStorage.setItem(scopedKey(K_FAILED), JSON.stringify(cloud.failures)); } catch (e) {}
   }
 
@@ -1958,6 +2098,8 @@
     cloud.conflicts = cloud.conflicts.filter(function (x) {
       if (c.kind === "task" || c.kind === "delete") return !((x.kind === "task" || x.kind === "delete") && x.dbId === c.dbId);
       if (c.kind === "setting") return !(x.kind === "setting" && x.key === c.key);
+      if (c.kind === "migration-task" || c.kind === "migration-delete") return !(x.kind === c.kind && x.dbId === c.dbId);
+      if (c.kind === "migration-setting") return !(x.kind === c.kind && x.key === c.key);
       return x.id !== c.id;
     });
     cloud.conflicts.push(c);
@@ -1977,20 +2119,23 @@
     return JSON.stringify(value);
   }
 
+  function conflictIsSetting(c) { return c.kind === "setting" || c.kind === "migration-setting"; }
+  function conflictIsDelete(c) { return c.kind === "delete" || c.kind === "migration-delete"; }
+  function conflictIsMigration(c) { return c.kind.indexOf("migration-") === 0; }
+
   function conflictLocal(c) {
     if (c.kind === "task") {
       var t = findTask(c.partId, c.localId);
       return t ? { text: t.text, due: t.due, done: t.done } : {};
     }
     if (c.kind === "delete") return c.snapshot || { text: "(이 기기에서 삭제함)" };
-    return { value: readSettingLocal(c.key) };
+    if (c.kind === "migration-task") return { text: (c.item && c.item.text) || "", due: (c.item && c.item.due) || "", done: !!(c.item && c.item.done) };
+    if (c.kind === "migration-delete") return c.snapshot || { text: "(서버에서 삭제하기로 승인함)" };
+    return { value: (c.kind === "migration-setting") ? c.value : readSettingLocal(c.key) };
   }
 
   function conflictRemote(c) {
-    if (c.kind === "task") {
-      return { text: c.remote.title, due: remoteDue(c.remote), done: c.remote.status === "done" };
-    }
-    if (c.kind === "delete") {
+    if (c.kind === "task" || c.kind === "delete" || c.kind === "migration-task" || c.kind === "migration-delete") {
       return { text: c.remote.title, due: remoteDue(c.remote), done: c.remote.status === "done" };
     }
     return { value: c.remote.value };
@@ -2009,27 +2154,31 @@
     }
     cloud.conflicts.forEach(function (c) {
       var lv = conflictLocal(c), rv = conflictRemote(c);
+      var isSet = conflictIsSetting(c), isDel = conflictIsDelete(c), isMig = conflictIsMigration(c);
       var item = el("div", "conflict-item");
       item.setAttribute("data-conflict", c.id);
-      item.appendChild(el("h5", null, c.kind === "setting" ? settingLabel(c.key) : lv.text));
-      item.appendChild(el("div", "cf-key", c.kind === "setting" ? "설정 · " + settingLabel(c.key)
-        : c.kind === "delete" ? "이 기기에서는 지웠지만 서버에서 내용이 바뀌었습니다" : "다른 기기에서 먼저 수정됨"));
+      if (isMig) item.setAttribute("data-mig-conflict", c.kind);
+      item.appendChild(el("h5", null, isSet ? settingLabel(c.key) : lv.text));
+      item.appendChild(el("div", "cf-key", isSet ? "설정 · " + settingLabel(c.key)
+        : isMig && isDel ? "이전 승인으로 삭제하기로 했지만, 그 뒤 서버 내용이 바뀌었습니다"
+        : isMig ? "이전 승인 항목 · 승인 후 다른 기기에서 먼저 수정됨"
+        : isDel ? "이 기기에서는 지웠지만 서버에서 내용이 바뀌었습니다" : "다른 기기에서 먼저 수정됨"));
       var cols = el("div", "conflict-cols");
       var lbox = el("div", "conflict-box");
-      lbox.appendChild(el("b", null, c.kind === "delete" ? "이 기기(삭제함)" : "내 값"));
-      lbox.appendChild(el("span", null, c.kind === "setting" ? settingText(c.key, lv.value)
+      lbox.appendChild(el("b", null, isDel ? (isMig ? "이전 승인(삭제)" : "이 기기(삭제함)") : "내 값"));
+      lbox.appendChild(el("span", null, isSet ? settingText(c.key, lv.value)
         : (lv.text || "") + (lv.due ? " · " + lv.due : "") + " · " + (lv.done ? "완료" : "미완료")));
       var rbox = el("div", "conflict-box");
       rbox.appendChild(el("b", null, "서버 값"));
-      rbox.appendChild(el("span", null, c.kind === "setting" ? settingText(c.key, rv.value)
+      rbox.appendChild(el("span", null, isSet ? settingText(c.key, rv.value)
         : (rv.text || "") + (rv.due ? " · " + rv.due : "") + " · " + (rv.done ? "완료" : "미완료")));
       cols.appendChild(lbox); cols.appendChild(rbox);
       item.appendChild(cols);
       var acts = el("div", "conflict-actions");
-      var mine = el("button", "btn small primary", c.kind === "delete" ? "그래도 삭제" : "내 값 유지");
+      var mine = el("button", "btn small primary", isDel ? "그래도 삭제" : (isMig ? "승인한 값 유지" : "내 값 유지"));
       mine.type = "button";
       mine.addEventListener("click", function () { resolveConflict(c.id, "mine"); });
-      var server = el("button", "btn small", c.kind === "delete" ? "서버 값 유지" : "서버 값 사용");
+      var server = el("button", "btn small", isDel ? "서버 값 유지" : "서버 값 사용");
       server.type = "button";
       server.addEventListener("click", function () { resolveConflict(c.id, "server"); });
       acts.appendChild(mine); acts.appendChild(server);
@@ -2068,10 +2217,118 @@
     return key;
   }
 
+  function findLocalByDbId(dbId) {
+    var hit = null;
+    if (!state || !dbId) return null;
+    Object.keys(state.parts).forEach(function (pid) {
+      state.parts[pid].tasks.forEach(function (t) { if (t.dbId === dbId) hit = t; });
+    });
+    return hit;
+  }
+
+  /* 이전 승인 후속 항목의 충돌 처리(F2). “승인한 값”은 지금 서버 version 으로만 다시 쓴다. */
+  function resolveMigrationConflict(c, choice) {
+    var rec = loadPendingMigration();
+    if (!rec) return Promise.resolve();
+    var t = token();
+    if (c.kind === "migration-task") {
+      if (choice === "server") {
+        var lt = findLocalByDbId(c.dbId);
+        if (lt) applyRemoteToTask(lt, c.remote);
+        else restoreFromRemote(c.remote);
+        migSetItemState(rec, "task", c.dbId, "server", { message: "서버 값 사용" });
+        savePendingMigration(rec); save(); renderAll();
+        return Promise.resolve(true);
+      }
+      return api("/rest/v1/rpc/update_task", { method: "POST", token: t, body: {
+        p_id: c.dbId, p_expected_version: c.remote.version,
+        p_patch: { title: c.item.text, status: c.item.done ? "done" : "open",
+          due_date: parseDue(c.item.due),
+          metadata: Object.assign({}, c.remote.metadata || {},
+            { due_raw: c.item.due || null, local_id: c.item.id }) }
+      } }).then(function (r) {
+        var cl = classify(r);
+        if (cl === "ok") {
+          migSetItemState(rec, "task", c.dbId, "done", { version: r.data && r.data.version });
+        } else if (cl === "conflict") {
+          return fetchTask(c.dbId).then(function (fresh) {
+            if (fresh && !fresh.deleted_at) c.remote = fresh;
+          });
+        } else {
+          migSetItemState(rec, "task", c.dbId, "failed", { message: briefErr(r), status: r.status });
+        }
+        savePendingMigration(rec);
+        return cl === "ok";
+      });
+    }
+    if (c.kind === "migration-setting") {
+      if (choice === "server") {
+        writeSettingLocal(c.key, c.remote.value);
+        state.meta.settingVersions[c.key] = c.remote.version;
+        migSetItemState(rec, "setting", c.key, "server", { message: "서버 값 사용" });
+        savePendingMigration(rec); save(); renderAll();
+        return Promise.resolve(true);
+      }
+      return api("/rest/v1/rpc/upsert_setting", { method: "POST", token: t, body: {
+        p_key: c.key, p_value: c.value, p_expected_version: c.remote.version } }).then(function (r) {
+        var cl = classify(r);
+        if (cl === "ok") {
+          migSetItemState(rec, "setting", c.key, "done", { version: r.data && r.data.version });
+        } else if (cl !== "conflict") {
+          migSetItemState(rec, "setting", c.key, "failed", { message: briefErr(r), status: r.status });
+        }
+        savePendingMigration(rec);
+        return cl === "ok";
+      });
+    }
+    // migration-delete
+    if (choice === "server") {
+      var lt2 = findLocalByDbId(c.dbId);
+      if (lt2) applyRemoteToTask(lt2, c.remote);
+      else restoreFromRemote(c.remote);
+      migSetItemState(rec, "delete", c.dbId, "server", { message: "서버 값 유지" });
+      savePendingMigration(rec); save(); renderAll();
+      return Promise.resolve(true);
+    }
+    return api("/rest/v1/rpc/delete_task", { method: "POST", token: t, body: {
+      p_id: c.dbId, p_expected_version: c.remote.version } }).then(function (r) {
+      var cl = classify(r);
+      if (cl === "ok" || cl === "missing") {
+        migSetItemState(rec, "delete", c.dbId, "done", {});
+        removeLocalByDbId(c.dbId);
+      } else if (cl === "conflict") {
+        return fetchTask(c.dbId).then(function (fresh) {
+          if (fresh && !fresh.deleted_at) c.remote = fresh;
+        });
+      } else {
+        migSetItemState(rec, "delete", c.dbId, "failed", { message: briefErr(r), status: r.status });
+      }
+      savePendingMigration(rec);
+      return cl === "ok" || cl === "missing";
+    });
+  }
+
   function resolveConflict(id, choice) {
     var c = null, idx = -1;
     for (var i = 0; i < cloud.conflicts.length; i++) { if (cloud.conflicts[i].id === id) { c = cloud.conflicts[i]; idx = i; break; } }
     if (!c) return;
+    if (conflictIsMigration(c)) {
+      if (!requireWriteTab()) return;
+      resolveMigrationConflict(c, choice).then(function (ok) {
+        var rec = loadPendingMigration();
+        var kind = c.kind === "migration-task" ? "task" : c.kind === "migration-setting" ? "setting" : "delete";
+        var now = rec ? migItemState(rec, kind, c.dbId || c.key) : "";
+        if (ok || now === "done" || now === "server") {
+          var i2 = cloud.conflicts.findIndex(function (x) { return x.id === c.id; });
+          if (i2 >= 0) cloud.conflicts.splice(i2, 1);
+          saveConflicts();
+        }
+        renderConflicts(); save(); renderAll(); updateMigrationBanner();
+        if (!cloud.conflicts.length && !cloud.failures.length) closeConflict();
+        if (rec && rec.import && rec.import.done) runMigrationFollowup();
+      });
+      return;
+    }
     var rv = conflictRemote(c);
     if (c.kind === "task") {
       var t = findTask(c.partId, c.localId);
@@ -2683,7 +2940,8 @@
     var bs = $("bootScreen"); if (bs) bs.hidden = true;
     var loaded = loadScopedState();
     state = loaded.state;
-    if (cloud.ownerVerified) {
+    startTabLock();                                    // 쓰기 탭 잠금을 먼저 잡는다(F4)
+    if (cloud.ownerVerified && tab.active) {
       state.meta.ownerVerifiedAt = new Date().toISOString();
       state.meta.ownerUid = cloud.scope.uid;
       save();
@@ -2697,7 +2955,14 @@
     updateMigrationBanner();
     setSync(navigator.onLine ? "saving" : "offline");
     renderConflicts();
-    if (cloud.ownerVerified) syncAll();
+    if (cloud.ownerVerified) {
+      if (tab.active) {
+        syncAll().then(function () { resumeMigrationIfPending(); });
+      } else {
+        syncAll();                                    // 보기 전용 탭은 읽기만
+        resumeMigrationIfPending();
+      }
+    }
   }
 
   /* ---------- 로그아웃 ---------- */
@@ -2742,6 +3007,7 @@
     var ref = cloud.scope && cloud.scope.ref;
     var uid_ = cloud.scope && cloud.scope.uid;
     function finish() {
+      stopTabLock();
       if (wipe && ref && uid_) {
         [K_STATE, K_QUEUE, K_CONFLICT, K_FAILED, K_MIGRATION].forEach(function (p) {
           try { localStorage.removeItem(p + ref + ":" + uid_); } catch (e) {}
@@ -2765,7 +3031,7 @@
      데이터 이전 — 미리보기·검증·승인 (TASK A)
      ========================================================= */
   var mig = { open: false, source: null, label: "", preview: null, batchId: null,
-    decisions: { tasks: {}, missing: {}, settings: {} }, forced: [], forcedSettings: [] };
+    decisions: { tasks: {}, missing: {}, settings: {} }, forced: [], forcedSettings: [], deletes: [] };
 
   function legacySnapshot() {
     try {
@@ -2792,18 +3058,39 @@
   function updateMigrationBanner() {
     var bar = $("migrationBanner");
     if (!bar) return;
+    var t = $("migrationBannerText");
+    var btn = $("migrationBannerOpen");
+    var rec = state ? loadPendingMigration() : null;
+    if (rec && rec.import && rec.import.done === true) {
+      var c = migFollowupCounts(rec);
+      bar.hidden = false;
+      bar.setAttribute("data-state", "followup");
+      if (t) t.textContent = "이전 승인 후속 확인 · 반영 " + c.done + "/" + c.total + "건" +
+        (c.conflict ? " · 충돌 " + c.conflict : "") + (c.failed ? " · 실패 " + c.failed : "") +
+        (c.pending ? " · 대기 " + c.pending : "") + " — 모두 확인된 뒤에만 이전 완료로 표시합니다.";
+      if (btn) btn.textContent = (c.conflict || c.failed) ? "확인" : "다시 확인";
+      return;
+    }
+    if (rec && !(rec.import && rec.import.done)) {
+      bar.hidden = false;
+      bar.setAttribute("data-state", "import");
+      if (t) t.textContent = "이전 승인이 끝나지 않았습니다(배치 " + rec.batch_id + "). 같은 내용으로 다시 보낼 수 있습니다.";
+      if (btn) btn.textContent = "이전 다시 보내기";
+      return;
+    }
+    bar.removeAttribute("data-state");
     var o = legacySnapshot();
     var show = !!o && !(state && state.meta.migrationDone);
     bar.hidden = !show;
-    var t = $("migrationBannerText");
     if (t && show) t.textContent = legacySummary() + " · 검토 후 승인해야 서버로 보냅니다.";
+    if (btn) btn.textContent = "이전 검토";
   }
 
   function openMigrate(sourceKind) {
     if (!cloud.ownerVerified) return;
     mig.open = true;
     mig.preview = null;
-    mig.forced = []; mig.forcedSettings = [];
+    mig.forced = []; mig.forcedSettings = []; mig.deletes = [];
     mig.decisions = { tasks: {}, missing: {}, settings: {} };
     $("migrateModal").hidden = false;
     document.body.style.overflow = "hidden";
@@ -3083,12 +3370,15 @@
     var p = mig.preview;
     var payload = { schema_version: 1, tasks: [], memos: {}, links: {} };
     var src = mig.source || {};
-    mig.forced = []; mig.forcedSettings = [];
+    mig.forced = []; mig.forcedSettings = []; mig.deletes = [];
 
     p.settings.forEach(function (srec) {
       var pick = mig.decisions.settings[srec.key] || srec.defaultChoice;
       if (pick !== "local") return;
-      if (srec.row && srec.row.user_edited) mig.forcedSettings.push({ key: srec.key, value: srec.localValue });
+      if (srec.row && srec.row.user_edited) {
+        mig.forcedSettings.push({ key: srec.key, value: srec.localValue,
+          previewVersion: srec.row.version });
+      }
       if (srec.key === "ui.motion") payload.motion = !!srec.localValue.enabled;
       else if (srec.key === "links.chatgpt") payload.links.chatgpt = srec.localValue.url || "";
       else if (srec.key === "links.hixfield") payload.links.hixfield = srec.localValue.url || "";
@@ -3110,7 +3400,20 @@
         done_source: "localStorage",
         metadata: {}
       });
-      if (cat === "protected" && x.row) mig.forced.push({ dbId: x.row.id, item: x.item });
+      if (cat === "protected" && x.row) {
+        mig.forced.push({ dbId: x.row.id, legacyId: x.item.id, item: x.item,
+          previewVersion: x.row.version });
+      }
+    });
+
+    /* 서버에만 있는 업무 중 삭제를 고른 항목은 이관 후속(삭제)로 보낸다. */
+    (p.missing || []).forEach(function (m) {
+      if (mig.decisions.missing[m.row.id] !== "delete") return;
+      mig.deletes.push({
+        dbId: m.row.id, partId: String(m.row.part_id || "").toLowerCase(),
+        localId: "srv-" + String(m.row.id).slice(0, 8), expectedVersion: m.row.version,
+        snapshot: { text: m.row.title, due: remoteDue(m.row), done: m.row.status === "done" }
+      });
     });
     return payload;
   }
@@ -3131,6 +3434,258 @@
     try { localStorage.removeItem(scopedKey(K_MIGRATION)); } catch (e) {}
   }
 
+  /* =========================================================
+     이전 후속 작업 장부 (F1·F2)
+     장부 구조(v2)
+       { v, batch_id, payload_json, payload, created_at, source,
+         import:   { done, at, summary },        ← 이관 RPC 완료 상태(후속과 구분)
+         approved: { tasks:[{dbId, legacyId, item, previewVersion}],
+                     settings:[{key, value, previewVersion}],
+                     deletes:[{dbId, partId, localId, expectedVersion, snapshot}] },
+         followup: { tasks:{<dbId>:…}, settings:{<key>:…}, deletes:{<dbId>:…} } }
+     항목 상태: pending | done | server | conflict | failed
+     ========================================================= */
+  var MIG_FU = { task: "tasks", setting: "settings", delete: "deletes" };
+
+  function migFollowupTable(rec, kind) {
+    rec.followup = rec.followup || {};
+    var t = rec.followup[MIG_FU[kind]];
+    if (!t || typeof t !== "object") { t = {}; rec.followup[MIG_FU[kind]] = t; }
+    return t;
+  }
+
+  function migItemState(rec, kind, key) {
+    var t = migFollowupTable(rec, kind);
+    var st = t[key];
+    return (st && st.state) ? st.state : "pending";
+  }
+
+  function migSetItemState(rec, kind, key, st, extra) {
+    var t = migFollowupTable(rec, kind);
+    t[key] = Object.assign({ state: st, at: new Date().toISOString() }, extra || {});
+  }
+
+  /* 승인 범위와 미리보기 당시 version 을 장부에 고정한다(F2). */
+  function migApprovedFromPreview() {
+    var approved = { tasks: [], settings: [], deletes: [] };
+    (mig.forced || []).forEach(function (f) {
+      approved.tasks.push({
+        dbId: f.dbId, legacyId: f.legacyId || (f.item && f.item.id) || "",
+        item: { id: f.item.id, text: f.item.text, due: f.item.due || "", done: !!f.item.done },
+        previewVersion: f.previewVersion
+      });
+    });
+    (mig.forcedSettings || []).forEach(function (s) {
+      approved.settings.push({ key: s.key, value: s.value, previewVersion: s.previewVersion });
+    });
+    (mig.deletes || []).forEach(function (d) {
+      approved.deletes.push({ dbId: d.dbId, partId: d.partId, localId: d.localId,
+        expectedVersion: d.expectedVersion, snapshot: d.snapshot });
+    });
+    return approved;
+  }
+
+  function migFollowupCounts(rec) {
+    var c = { total: 0, done: 0, conflict: 0, failed: 0, pending: 0 };
+    var ap = (rec && rec.approved) || {};
+    ["task", "setting", "delete"].forEach(function (kind) {
+      (ap[MIG_FU[kind]] || []).forEach(function (it) {
+        c.total++;
+        var st = ((rec.followup || {})[MIG_FU[kind]] || {})[it.dbId || it.key];
+        var s = (st && st.state) || "pending";
+        if (s === "done" || s === "server") c.done++;
+        else if (s === "conflict") c.conflict++;
+        else if (s === "failed") c.failed++;
+        else c.pending++;
+      });
+    });
+    return c;
+  }
+
+  function migFollowupPending(rec) {
+    var out = [];
+    var ap = (rec && rec.approved) || {};
+    ["setting", "task", "delete"].forEach(function (kind) {
+      (ap[MIG_FU[kind]] || []).forEach(function (it) {
+        var key = it.dbId || it.key;
+        if (migItemState(rec, kind, key) === "pending") out.push({ kind: kind, key: key, item: it });
+      });
+    });
+    return out;
+  }
+
+  /* 후속 항목은 승인 시점(미리보기) version 으로만 쓴다. 최신 version 으로 덮어쓰지 않는다(F2). */
+  function migApplyOne(entry) {
+    var it = entry.item;
+    var t = token();
+    if (entry.kind === "setting") {
+      return api("/rest/v1/rpc/upsert_setting", { method: "POST", token: t,
+        body: { p_key: it.key, p_value: it.value, p_expected_version: it.previewVersion } }).then(function (r) {
+        var c = classify(r);
+        if (c === "ok") return { state: "done", version: (r.data && r.data.version) || null };
+        if (c === "conflict") {
+          return fetchSetting(it.key).then(function (remote) {
+            if (!remote) return { state: "retry", message: "설정 행을 다시 확인해야 합니다" };
+            return { state: "conflict", remote: remote, message: "승인 후 다른 기기에서 설정을 바꿨습니다" };
+          });
+        }
+        if (c === "retry" || c === "auth") return { state: "retry", message: c };
+        return { state: "failed", message: briefErr(r), status: r.status };
+      });
+    }
+    if (entry.kind === "task") {
+      return fetchTask(it.dbId).then(function (remote) {
+        if (!remote || remote.deleted_at) return { state: "done", message: "서버에 없음(이미 삭제)" };
+        var patch = { title: it.item.text, status: it.item.done ? "done" : "open",
+          due_date: parseDue(it.item.due),
+          metadata: Object.assign({}, remote.metadata || {}, { due_raw: it.item.due || null, local_id: it.item.id }) };
+        return api("/rest/v1/rpc/update_task", { method: "POST", token: t,
+          body: { p_id: it.dbId, p_expected_version: it.previewVersion, p_patch: patch } }).then(function (r) {
+          var c = classify(r);
+          if (c === "ok") return { state: "done", version: (r.data && r.data.version) || null };
+          if (c === "conflict") {
+            return fetchTask(it.dbId).then(function (fresh) {
+              if (!fresh || fresh.deleted_at) return { state: "done", message: "서버에서 삭제됨" };
+              return { state: "conflict", remote: fresh, message: "승인 후 다른 기기에서 먼저 수정했습니다" };
+            });
+          }
+          if (c === "missing") return { state: "done", message: "서버에 없음" };
+          if (c === "retry" || c === "auth") return { state: "retry", message: c };
+          return { state: "failed", message: briefErr(r), status: r.status };
+        });
+      });
+    }
+    return api("/rest/v1/rpc/delete_task", { method: "POST", token: t,
+      body: { p_id: it.dbId, p_expected_version: it.expectedVersion } }).then(function (r) {
+      var c = classify(r);
+      if (c === "ok" || c === "missing") return { state: "done" };
+      if (c === "conflict") {
+        return fetchTask(it.dbId).then(function (remote) {
+          if (!remote || remote.deleted_at) return { state: "done" };
+          return { state: "conflict", remote: remote, message: "승인 후 다른 기기에서 이 업무를 수정했습니다" };
+        });
+      }
+      if (c === "retry" || c === "auth") return { state: "retry", message: c };
+      return { state: "failed", message: briefErr(r), status: r.status };
+    });
+  }
+
+  function migConflictFor(entry, res) {
+    var it = entry.item;
+    if (entry.kind === "task") {
+      addConflict({ kind: "migration-task", dbId: it.dbId, legacyId: it.legacyId,
+        item: it.item, previewVersion: it.previewVersion, remote: res.remote });
+    } else if (entry.kind === "delete") {
+      addConflict({ kind: "migration-delete", dbId: it.dbId, partId: it.partId, localId: it.localId,
+        expectedVersion: it.expectedVersion, snapshot: it.snapshot, remote: res.remote });
+    } else {
+      addConflict({ kind: "migration-setting", key: it.key, value: it.value,
+        previewVersion: it.previewVersion, remote: res.remote });
+    }
+  }
+
+  var migRun = null, migResumeTimer = null;
+
+  function runMigrationFollowup() {
+    if (migRun) return migRun;
+    var rec = loadPendingMigration();
+    if (!rec || !rec.import || rec.import.done !== true) return Promise.resolve({ skipped: true, reason: "no-import" });
+    if (!cloud.session || !cloud.ownerVerified) return Promise.resolve({ skipped: true, reason: "auth" });
+    if (!navigator.onLine) return Promise.resolve({ skipped: true, reason: "offline" });
+    migRun = (function loop() {
+      var next = migFollowupPending(rec);
+      if (!next.length) {
+        migRun = null;
+        finishMigration(rec);
+        return Promise.resolve({ done: true });
+      }
+      var entry = next[0];
+      return migApplyOne(entry).then(function (res) {
+        if (res.state === "retry") {
+          migSetItemState(rec, entry.kind, entry.key, "pending", { message: res.message || "재시도 대기" });
+          savePendingMigration(rec);
+          migRun = null;
+          updateMigrationBanner();
+          scheduleMigrationResume();
+          return { done: false, reason: res.message || "retry" };
+        }
+        migSetItemState(rec, entry.kind, entry.key, res.state,
+          { message: res.message || "", version: res.version || null });
+        savePendingMigration(rec);
+        if (res.state === "conflict") migConflictFor(entry, res);
+        updateMigrationBanner();
+        return loop();
+      }, function () {
+        migSetItemState(rec, entry.kind, entry.key, "pending", { message: "network" });
+        savePendingMigration(rec);
+        migRun = null;
+        updateMigrationBanner();
+        scheduleMigrationResume();
+        return { done: false, reason: "network" };
+      });
+    })();
+    return migRun;
+  }
+
+  function scheduleMigrationResume() {
+    if (migResumeTimer) return;
+    migResumeTimer = setTimeout(function () {
+      migResumeTimer = null;
+      var rec = loadPendingMigration();
+      if (rec && rec.import && rec.import.done === true) runMigrationFollowup();
+    }, 15000);
+  }
+
+  /* 모든 승인 항목이 확인된 뒤에만 이전 완료를 표시하고 장부를 지운다(F1). */
+  function finishMigration(rec) {
+    var c = migFollowupCounts(rec);
+    if (c.total !== c.done) { updateMigrationBanner(); return false; }
+    state.meta.migrationDone = {
+      at: new Date().toISOString(), batch_id: rec.batch_id,
+      summary: (rec.import && rec.import.summary) || {}, followup: c,
+      approved_at: rec.created_at || null
+    };
+    save();
+    clearPendingMigration();
+    updateMigrationBanner();
+    toast("이전 완료 · 승인 항목 " + c.total + "건 반영 확인");
+    return true;
+  }
+
+  function resumeMigrationIfPending() {
+    var rec = loadPendingMigration();
+    if (!rec) return Promise.resolve({ skipped: true });
+    if (!rec.import || rec.import.done !== true) { updateMigrationBanner(); return Promise.resolve({ skipped: true, reason: "import" }); }
+    updateMigrationBanner();
+    return runMigrationFollowup();
+  }
+
+  /* 이관 RPC 자체가 끝나지 않은 장부(응답 유실·재시작) — 같은 배치·같은 payload 로 다시 보낸다. */
+  function resumePendingImport() {
+    var rec = loadPendingMigration();
+    if (!rec || !rec.payload || !rec.batch_id) return;
+    if (!cloud.ownerVerified) { toast("로그인한 뒤 같은 배치로 다시 보낼 수 있습니다"); return; }
+    if (!navigator.onLine) { toast("연결되면 같은 배치로 다시 시도할 수 있습니다"); return; }
+    mig.batchId = rec.batch_id;
+    $("migrateModal").hidden = false;
+    document.body.style.overflow = "hidden";
+    migStep("apply");
+    migApplyMessage("승인한 배치(" + rec.batch_id + ")를 같은 내용으로 다시 보냅니다. 원본과 백업은 그대로입니다.", false);
+    api("/rest/v1/rpc/import_local_backup", { method: "POST", token: token(),
+      body: { p_batch_id: rec.batch_id, p_payload: rec.payload } }).then(function (r) {
+      var c = classify(r);
+      if (c === "retry" || c === "auth") {
+        migApplyMessage("서버 응답을 받지 못했습니다. 같은 배치로 다시 시도할 수 있습니다.", true);
+        return;
+      }
+      if (c !== "ok") {
+        migApplyMessage("서버가 거부했습니다: " + briefErr(r) + " — 원본은 그대로입니다.", true);
+        return;
+      }
+      onMigrated(r.data || {});
+    });
+  }
+
   function migApplyMessage(msg, canRetry) {
     $("migStepApply").hidden = false;
     $("migStepPreview").hidden = true;
@@ -3141,17 +3696,34 @@
 
   function applyMigration() {
     if (!mig.preview) return;
+    if (!requireWriteTab()) return;
     var payload = buildMigPayload();
+    var approved = migApprovedFromPreview();
     var hasAny = payload.tasks.length || Object.keys(payload.memos).length ||
-      Object.keys(payload.links).length || typeof payload.motion === "boolean";
+      Object.keys(payload.links).length || typeof payload.motion === "boolean" ||
+      approved.deletes.length > 0;
     if (!hasAny) { toast("서버에 반영할 항목이 없습니다"); return; }
 
     var json = JSON.stringify(payload);
-    var rec = loadPendingMigration();
-    mig.batchId = (rec && rec.payload_json === json) ? rec.batch_id
+    var prev = loadPendingMigration();
+    var reuse = prev && prev.payload_json === json && prev.batch_id &&
+      (!prev.import || prev.import.done !== true);
+    mig.batchId = reuse ? prev.batch_id
       : ("mig-" + (cloud.scope.ref.slice(0, 8)) + "-" + cloud.scope.uid.slice(0, 8) + "-" + Date.now().toString(36));
-    if (!savePendingMigration({ batch_id: mig.batchId, payload_json: json, payload: payload,
-      created_at: new Date().toISOString(), source: mig.label })) return;
+    var rec = reuse ? prev : {
+      v: 2, batch_id: mig.batchId, payload_json: json, payload: payload,
+      created_at: new Date().toISOString(), source: mig.label,
+      import: { done: false, at: null, summary: null },
+      approved: approved, followup: { tasks: {}, settings: {}, deletes: {} }
+    };
+    /* 같은 배치 재시도일 때는 승인 당시 값·version 기록을 바꾸지 않는다(F2). */
+    if (reuse) {
+      rec.v = 2;
+      if (!rec.approved) rec.approved = approved;
+      if (!rec.followup) rec.followup = { tasks: {}, settings: {}, deletes: {} };
+      if (!rec.import) rec.import = { done: false, at: null, summary: null };
+    }
+    if (!savePendingMigration(rec)) return;
 
     var btn = $("migApply");
     btn.disabled = true;
@@ -3181,56 +3753,24 @@
     });
   }
 
+  /* 이관 RPC 성공 = 승인 접수. 이전 완료 표시는 후속 항목이 모두 확인된 뒤에만 켼다(F1). */
   function onMigrated(sum) {
-    state.meta.migrationDone = { at: new Date().toISOString(), batch_id: mig.batchId, summary: sum };
-    save();
-    var deletes = (mig.preview.missing || []).filter(function (m) {
-      return mig.decisions.missing[m.row.id] === "delete";
-    });
-    deletes.forEach(function (m) {
-      enqueue({ type: "task.delete", partId: String(m.row.part_id || "").toLowerCase(),
-        localId: "srv-" + String(m.row.id).slice(0, 8), dbId: m.row.id,
-        expectedVersion: m.row.version, snapshot: { text: m.row.title, due: remoteDue(m.row), done: m.row.status === "done" } });
-    });
-    var forced = mig.forced.slice();
-    var forcedSettings = mig.forcedSettings.slice();
-    clearPendingMigration();
+    var rec = loadPendingMigration() || {};
+    rec.v = 2;
+    rec.batch_id = rec.batch_id || mig.batchId;
+    rec.import = { done: true, at: new Date().toISOString(), summary: sum || {} };
+    if (!rec.approved) rec.approved = { tasks: [], settings: [], deletes: [] };
+    if (!rec.followup) rec.followup = { tasks: {}, settings: {}, deletes: {} };
+    savePendingMigration(rec);
     closeMigrate();
     updateMigrationBanner();
-    toast("이전 승인 완료 · 신규 " + (sum.inserted || 0) + " · 변경 " + (sum.updated || 0) +
-      " · 보호 " + (sum.protected || 0) + (sum.replayed ? " · 재실행" : ""));
-    syncAll().then(function () {
-      applyForcedSettings(forcedSettings).then(function () {
-        return Promise.all(forced.map(applyForcedTask));
-      }).then(function () { flushQueue(); syncAll(); });
+    var c = migFollowupCounts(rec);
+    toast("이전 승인 접수 · 신규 " + (sum.inserted || 0) + " · 변경 " + (sum.updated || 0) +
+      " · 보호 " + (sum.protected || 0) + (sum.replayed ? " · 재실행" : "") +
+      (c.total ? " · 후속 " + c.total + "건 확인 중" : ""));
+    runMigrationFollowup().then(function () {
+      syncAll();
     });
-  }
-
-  function applyForcedTask(f) {
-    return fetchTask(f.dbId).then(function (remote) {
-      if (!remote || remote.deleted_at) return null;
-      var patch = {
-        title: f.item.text,
-        status: f.item.done ? "done" : "open",
-        due_date: parseDue(f.item.due),
-        metadata: Object.assign({}, remote.metadata || {}, { due_raw: f.item.due || null, local_id: f.item.id })
-      };
-      return api("/rest/v1/rpc/update_task", { method: "POST", token: token(),
-        body: { p_id: f.dbId, p_expected_version: remote.version, p_patch: patch } });
-    });
-  }
-
-  function applyForcedSettings(list) {
-    if (!list || !list.length) return Promise.resolve();
-    return list.reduce(function (p, s) {
-      return p.then(function () {
-        return fetchSetting(s.key).then(function (row) {
-          if (!row) return;
-          return api("/rest/v1/rpc/upsert_setting", { method: "POST", token: token(),
-            body: { p_key: s.key, p_value: s.value, p_expected_version: row.version } });
-        });
-      });
-    }, Promise.resolve());
   }
 
   /* ---------- 초기화 동작 정의 (TASK E) ---------- */
@@ -3358,7 +3898,23 @@
     });
 
     // 이전(마이그레이션) UI
-    $("migrationBannerOpen").addEventListener("click", function () { openMigrate("legacy"); });
+    $("tabLockTake").addEventListener("click", function () {
+      tabLockClaim(true);
+      renderTabLock();
+      toast("이 창에서 편집합니다");
+      syncAll();
+    });
+    $("tabLockReload").addEventListener("click", function () { location.reload(); });
+    $("migrationBannerOpen").addEventListener("click", function () {
+      var rec = loadPendingMigration();
+      if (rec && rec.import && rec.import.done === true) {
+        if (!cloud.conflicts.length && !cloud.failures.length) runMigrationFollowup();
+        openConflict();
+        return;
+      }
+      if (rec) { resumePendingImport(); return; }
+      openMigrate("legacy");
+    });
     $("migrationBannerLater").addEventListener("click", function () { $("migrationBanner").hidden = true; });
     $("migClose").addEventListener("click", closeMigrate);
     $("migCancel").addEventListener("click", closeMigrate);
@@ -3510,6 +4066,16 @@
     buildPreview: buildPreview,
     applyMigration: applyMigration,
     mig: mig,
+    pendingMigration: loadPendingMigration,
+    migFollowupCounts: function () {
+      var rec = loadPendingMigration();
+      return rec ? migFollowupCounts(rec) : null;
+    },
+    runMigrationFollowup: runMigrationFollowup,
+    resumeMigrationIfPending: resumeMigrationIfPending,
+    tab: tab,
+    releaseTabLock: tabLockRelease,
+    claimTabLock: function () { return tabLockClaim(true); },
     legacySnapshot: legacySnapshot,
     doReset: doReset,
     verifyOwner: verifyOwner,
@@ -3979,6 +4545,7 @@
   }
 
   function toggleTask(partId, taskId) {
+    if (!requireWriteTab()) return;
     var ts = state.parts[partId].tasks;
     var hit = null;
     for (var i = 0; i < ts.length; i++) {
@@ -3992,6 +4559,7 @@
   }
 
   function addTask(partId, text) {
+    if (!requireWriteTab()) return;
     text = text.trim();
     if (!text) return;
     var due = "";
@@ -4018,6 +4586,7 @@
   }
 
   function removeTask(partId, taskId) {
+    if (!requireWriteTab()) return;
     var ts = state.parts[partId].tasks;
     var gone = null;
     for (var i = 0; i < ts.length; i++) {
@@ -4153,6 +4722,7 @@
     }
 
     $("motionBtn").addEventListener("click", function () {
+      if (!requireWriteTab()) return;
       state.motion = !state.motion;
       applyMotion();
       save();
@@ -4178,6 +4748,7 @@
 
     $("mMemo").addEventListener("input", function () {
       if (!currentPart) return;
+      if (!requireWriteTab()) { this.value = state.parts[currentPart].memo; return; }
       state.parts[currentPart].memo = this.value;
       save();
       cloudMemoChanged(currentPart);
@@ -4210,11 +4781,13 @@
     }
 
     $("urlChatgpt").addEventListener("input", function () {
+      if (!requireWriteTab()) { this.value = state.links.chatgpt || ""; return; }
       state.links.chatgpt = this.value.trim();
       save();
       cloudLinkChanged("chatgpt");
     });
     $("urlHix").addEventListener("input", function () {
+      if (!requireWriteTab()) { this.value = state.links.hixfield || ""; return; }
       state.links.hixfield = this.value.trim();
       save();
       cloudLinkChanged("hixfield");

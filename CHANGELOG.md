@@ -7,6 +7,34 @@
 
 ## [Unreleased]
 
+### Fixed (2026-11-29, V1.2 F1~F4 필수 보완 — Cel CTO 최종 안정화 검수 반영, `dev` 전용)
+
+**F1 — 이전 완료 처리·후속 저장 보호 (`index.html`)**
+- 이전 장부를 v2 로 확장: `import`(이관 RPC 완료·요약)와 `approved`(승인 범위 + 미리보기 당시 version), `followup`(항목별 상태)을 분리 저장.
+- 보호 업무·설정·삭제 후속을 **항목마다** `update_task`/`upsert_setting`/`delete_task` 로 실행하고 결과(`done`/`server`/`conflict`/`failed`/`pending`)를 장부에 남긴다. 모든 승인 항목이 확인되기 전에는 `migrationDone` 을 쓰지 않고 `clearPendingMigration()` 도 호출하지 않는다.
+- 실패·네트워크 오류는 항목 기록을 유지한 채 15초 뒤 재시도하며, 새로고침·재시작 후에는 저장된 승인 기록으로 **후속 작업을 자동 재개**한다. 이관 RPC 자체가 끝나지 않은 장부는 배너에서 **같은 batch_id·같은 payload 로 재전송**한다.
+- 서버에만 있는 업무를 삭제로 고른 경우만 있는 이관(업무 0건)도 승인 가능하도록 게이트를 고쳤다.
+
+**F2 — 미리보기 이후 서버 변경 보호 (`index.html`)**
+- 승인 기록에 미리보기 당시 `version` 을 넣고, 후속 저장은 **그 version 으로만** 쓴다. 최신 version 을 다시 읽어 무조건 덮어쓰던 `applyForcedTask`/`applyForcedSettings` 를 제거했다.
+- 승인 후 다른 기기가 바꾼 항목은 40001 충돌로 끝나고, `migration-task`/`migration-setting`/`migration-delete` 충돌 검토로 돌아간다. `승인한 값 유지` 는 지금 서버 version 으로 다시 쓰고, `서버 값 사용` 은 화면을 서버 값으로 맞춘 뒤 후속을 마감한다.
+- 충돌 중인 이전 항목은 병합에서 제외해 `pullAll` 이 승인 값을 덮어쓰지 않는다.
+
+**F3 — 실제 HTTP 테스트 안전성**
+- 패널·CLI 의 C3/C4 가 `part_id=eq.CHIEF` 전체 PATCH/DELETE 를 하지 않는다. 존재하지 않는 고유 UUID 1건만 대상으로 한다. C2 는 합성 행이 만들어지면 즉시 `delete_task` 로 정리하고 id 를 표시한다.
+- M1 은 실행마다 고유한 batch·legacy id 를 쓰고, 같은 실행의 재실행은 같은 batch·payload 를 유지한다. M2 가 합성 업무를 소프트 삭제하고 확인한다.
+
+**F4 — 독립 세션 동시성·로컬 큐 보호**
+- 패널에 **동시성 5종(N1~N5)·정리(N9)** 를 추가했다. 같은 대표 계정으로 두 번째 세션을 만들어 ① 같은 배치·같은 payload ② 같은 배치·다른 payload ③ 다른 배치·같은 `legacy_id` ④ 사용자 수정과 이관 동시 실행 ⑤ 실패 후 같은 batch 재시도 를 확인한다.
+- `concurrency_driver.py` 에 ④(사용자 수정 vs 이관)와 정리 확인(F1 체크)을 추가했다.
+- `index.html` 에 **단일 활성 쓰기 탭 잠금**을 적용했다(`BroadcastChannel` + `localStorage` lease 10초·3초 갱신). 두 번째 탭은 보기 전용으로 열리고 쓰기·큐 적재를 막으며, 잠금이 비면 넘겨받아 최신 상태를 다시 읽고 이어 쓴다.
+- `mock_supabase.py` 의 이관 설정 쓰기를 실제 `private.import_setting` 과 같게 맞췄다(대표가 쓴 설정 보호·같은 값은 version 불변).
+
+**도구·문서**
+- `browser_test_v12.py` 140 → **206항목**(F1·F2·F4·패널 F3/F4 포함). `docs/CEO_STAGING_TEST_GUIDE.md` 를 Mac/iPhone 접속 경로·비소유자 계정 절차·다중 탭·후속 보호 검사까지 다시 썼다(선택 항목 없음). `documents/b-office-v1.2-staging-test-package.zip` 추가.
+
+### Changed (2026-11-29, V1.2 최종 안정화 TASK A~E — Cel CTO 검수 지시 반영, `dev` 전용)
+
 ### Changed (2026-11-29, V1.2 최종 안정화 TASK A~E — Cel CTO 검수 지시 반영, `dev` 전용)
 
 **TASK A — 데이터 이전 승인 절차 (`index.html`)**

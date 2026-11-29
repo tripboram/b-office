@@ -79,12 +79,12 @@ python3 supabase/tools/sql_static_check.py \
 
 | 도구 | 역할 | 실행 |
 |---|---|---|
-| `http_security_check.py` | 실제 HTTP 보안 검증(익명·publishable 키). secret 키 불필요 | `B_OFFICE_PUBLISHABLE_KEY=… python3 supabase/tools/http_security_check.py --url https://adqnpldmoqmzrvzjcwxl.supabase.co --json out.json` |
-| `http_security_check.html` | 대표 로그인 후 C1~C7(조회·직접 쓰기 거부·V1.4 RPC 차단·허용 RPC)을 실행하는 브라우저 패널. 비밀번호 저장 없음 | 로컬 서버로 열고 URL·키 입력 → 로그인 후 검사 |
+| `http_security_check.py` | 실제 HTTP 보안 검증(익명·publishable 키). secret 키 불필요. 직접 쓰기 검사는 **존재하지 않는 합성 id 1건**만 대상으로 한다 | `B_OFFICE_PUBLISHABLE_KEY=… python3 supabase/tools/http_security_check.py --url https://adqnpldmoqmzrvzjcwxl.supabase.co --json out.json` |
+| `http_security_check.html` | 대표 로그인 후 C1~C8·M1/M2·**N1~N5 동시성 5종**을 실행하는 브라우저 패널. 비밀번호 저장 없음(메모리만) | 로컬 서버로 열고 URL·키 입력 → 로그인 후 검사 → 동시성 5종 실행 |
 | `mock_supabase.py` | 프런트엔드 검증용 Supabase 테스트 대역(메모리 전용). Auth·PostgREST·RPC 응답 형태를 흉내 낸다 | `python3 supabase/tools/mock_supabase.py --port 8899` |
-| `browser_test_v12.py` | 실제 Chromium 으로 **TASK A~E 안정화 + 실패 주입** 검증(140항목, 테스트 대역 사용) | `python3 supabase/tools/browser_test_v12.py` |
+| `browser_test_v12.py` | 실제 Chromium 으로 **TASK A~E 안정화 + F1~F4 보완 + 실패 주입** 검증(206항목, 테스트 대역 사용) | `python3 supabase/tools/browser_test_v12.py` |
 | `migration_dryrun.py` | 합성 JSON 이관 드라이런(매핑·중복·보호·재이관·원자성·충돌) | `python3 supabase/tools/migration_dryrun.py` |
-| `concurrency_driver.py` | DB 직결 없이 같은 동시성을 RPC 로 재현(대표 JWT, `--write-test`) | `B_OFFICE_STAGING_OK=1 python3 supabase/tools/concurrency_driver.py --url … --key … --write-test` |
+| `concurrency_driver.py` | DB 직결 없이 같은 동시성을 RPC 로 재현(A~E: 재실행·payload 불일치·같은 legacy_id·사용자 수정 경쟁·실패 후 재시도, `--write-test`) | `B_OFFICE_STAGING_OK=1 python3 supabase/tools/concurrency_driver.py --url … --key … --write-test` |
 | `negative_tests.py` | 정적 검사기 검출력 시험(4인자 `replace`, `"char" ||`) | `python3 supabase/tools/negative_tests.py` |
 
 - `mock_supabase.py`·`browser_test_v12.py`·`migration_dryrun.py` 는 **테스트 대역**이다. 실제 스테이징·운영 DB 에 연결하지 않는다.
@@ -110,7 +110,7 @@ curl -X POST localhost:8899/__mock/faults/clear
 그 밖에 검사용: `/__mock/bump`(업무 version·제목 변경), `/__mock/bump_setting`(설정 version·값 변경),
 `/__mock/move_task`(part_id 변경), `/__mock/rpc`(호출 기록), `/__mock/reset`.
 
-## `browser_test_v12.py` 검증 범위 (140항목)
+## `browser_test_v12.py` 검증 범위 (206항목)
 
 | TASK | 대표 검증 |
 |---|---|
@@ -119,5 +119,9 @@ curl -X POST localhost:8899/__mock/faults/clear
 | C | 저장 완료 표시 조건, 400 영구 실패 무한 재시도 금지, 오프라인 큐·캐시 재개, online 재확인, 401 재로그인, 1,005행 페이지네이션·총계 대조·드리프트 재조회 |
 | D | 범위 키(UID), 소유자 검증, 비소유자 차단, secret/service_role 키 차단, 허용목록 URL, 만료 세션, 로그아웃(보관/캐시 삭제) |
 | E | MM/DD 연도 전환·02/30·윤년, 없는 날짜는 제목 보존, due_raw 일관성, part_id 정규화, 초기화 범위(로컬/클라우드), 일러스트·캐릭터·7파트·5탭 |
+| **F1** | 후속 저장 실패 시 이전 완료 표시 금지·장부 유지·실패 항목 기록, 재시도 후 완료, 새로고침/재시작 후 승인 후속 자동 재개, 이관 RPC 응답 유실 시 같은 배치 재전송, **삭제만 선택한 이관** |
+| **F2** | 미리보기 당시 `version` 을 승인 기록에 보관, 승인 후 다른 기기 수정은 자동 덮어쓰기 없이 충돌 검토, `승인한 값 유지`/`서버 값 사용` 양쪽, 설정 version 충돌 |
+| **F3** | panel·CLI 가 CHIEF 전체 행을 직접 PATCH/DELETE 하지 않음(합성 id 1건), M1 이 실행별 고유 batch·legacy id, 합성 데이터 정리(M2/N9) |
+| **F4** | panel 동시성 5종(N1~N5)이 N0~N9 로 PASS, 실행마다 다른 run id, 남은 합성 행 0, 다중 탭 단일 쓰기 잠금(보기 전용 탭 쓰기 차단·넘겨받기·큐 손실 없음) |
 
 정적 검사(`sql_static_check.py`)·음성 시험(`negative_tests.py`)·이관 드라이런(`migration_dryrun.py`)은 별도로 실행한다.

@@ -100,10 +100,17 @@ def concurrent(fn, n=2):
 
 
 def cleanup(c: Client, legacy_ids):
+    """합성 업무를 소프트 삭제하고, 남은 행을 돌려준다(F3: 정리 확인)."""
     for legacy in legacy_ids:
         for t in c.tasks(legacy):
             if not t.get("deleted_at"):
                 c.rpc("delete_task", {"p_id": t["id"], "p_expected_version": t["version"]})
+    left = []
+    for legacy in legacy_ids:
+        for t in c.tasks(legacy):
+            if not t.get("deleted_at"):
+                left.append(legacy)
+    return left
 
 
 def main(argv):
@@ -194,15 +201,38 @@ def main(argv):
                                            "p_payload": payload("concdrv-d-" + stamp, "동시성 드라이버 D " + stamp)})
     check("D2", "같은 배치로 정상 재시도", st2 == 200 and (d2 or {}).get("inserted") == 1, [st2, d2])
 
+    # E. 사용자 수정과 이관 동시 실행 (version 을 보지 않는 이관의 한계를 실측한다)
+    leg_e = "concdrv-e-" + stamp
+    st_e0, d_e0 = c.rpc("import_local_backup", {"p_batch_id": "concdrv-e0-" + stamp,
+                                                "p_payload": payload(leg_e, "동시성 드라이버 E 초기 " + stamp)})
+    row_e = next(iter(c.tasks(leg_e)), None)
+    check("E1", "기준 행 준비", st_e0 == 200 and bool(row_e), [st_e0, row_e and row_e.get("version")])
+    if row_e:
+        res = concurrent(lambda i: (
+            c.rpc("update_task", {"p_id": row_e["id"], "p_expected_version": row_e["version"],
+                                   "p_patch": {"title": "사용자 수정 " + stamp}}) if i == 0
+            else c.rpc("import_local_backup", {"p_batch_id": "concdrv-e1-" + stamp,
+                                               "p_payload": payload(leg_e, "이관 덮어쓰기 " + stamp)})))
+        upd, imp = res
+        check("E2", "사용자 수정 응답 정상(200/409)", upd[0] in (200, 409), upd[0])
+        check("E3", "이관 응답 정상(200)", imp[0] == 200, imp[0])
+        after = c.tasks(leg_e)
+        check("E4", "같은 legacy_id 행 1개 유지", len(after) == 1, len(after))
+        check("E5", "부분 쓰기 없음(version >= 2)", bool(after) and after[0]["version"] >= 2, after)
+        if after:
+            print("  참고: E 최종 값 =", after[0].get("title"), "· version =", after[0].get("version"),
+                  "(이관은 version 을 보지 않아 사용자 수정이 덮일 수 있음 — 결과 기록용)")
+
     # 감사 로그(선택)
     st, logs = c.req("/rest/v1/activity_logs?entity_id=eq." + urllib.parse.quote(batch_a) + "&select=action")
     if st == 200 and isinstance(logs, list):
-        check("E1", "감사 로그 import 1 + replay 1", len(logs) == 2, logs)
+        check("G1", "감사 로그 import 1 + replay 1", len(logs) == 2, logs)
     else:
-        check("E1", "감사 로그 확인(SKIP — SQL 필요)", True, f"HTTP {st} — 클라이언트 조회 불가, verify_import_concurrency.sh 로 확인")
+        check("G1", "감사 로그 확인(SKIP — SQL 필요)", True, f"HTTP {st} — 클라이언트 조회 불가, verify_import_concurrency.sh 로 확인")
 
-    # 정리
-    cleanup(c, [leg_a, leg_b, "concdrv-c-" + stamp2, "concdrv-d-" + stamp])
+    # 정리 및 정리 확인
+    left = cleanup(c, [leg_a, leg_b, "concdrv-c-" + stamp2, "concdrv-d-" + stamp, leg_e])
+    check("F1", "합성 업무 정리 확인(남은 행 0)", len(left) == 0, left)
     print("\n정리: 합성 업무는 소프트 삭제했습니다. 장부·감사 로그는 남으므로 아래를 스테이징에서 실행하세요.")
     print(f"  delete from public.activity_logs where entity_id like 'concdrv-%{stamp[:12]}%';")
     print(f"  delete from public.tasks where legacy_id like 'concdrv-%{stamp[:12]}%';")

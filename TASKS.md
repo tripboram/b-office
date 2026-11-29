@@ -8,6 +8,24 @@
 ---
 
 
+## V1.2 — F1~F4 필수 보완 (2026-11-29, Cel CTO 최종 안정화 검수 반영)
+
+기준: `dev @ 89ba57f` → 이번 커밋. **`main` 병합·운영 배포 없음**, SQL `01`~`03` 변경·재실행 요청 없음, `whoami` RPC 제외.
+
+| # | 지시 | 결과 | 근거 |
+|---|---|---|---|
+| F1 | 이전 완료 처리·후속 저장 보호(항목별 결과·실패 기록·재시작/응답 유실 재개·삭제만 이관) | ✅ | `index.html` `runMigrationFollowup`/`finishMigration`, 검사 8군 |
+| F2 | 미리보기 이후 서버 변경 보호(승인 version 고정·40001 재검토·자동 덮어쓰기 금지) | ✅ | `migApprovedFromPreview`/`migApplyOne`, 검사 9군 |
+| F3 | HTTP 테스트 안전성(C3/C4 합성 id 1건·C2 정리·M1 실행별 고유 id·정리 절차) | ✅ | `http_security_check.html`/`.py`, 검사 11군 |
+| F4 | 독립 세션 동시성 5종 + 다중 탭 단일 쓰기 잠금 | ✅ | panel `N1~N9`, `concurrency_driver.py` A~E, `index.html` tab lock |
+| — | 회귀·실패 주입 테스트 | ✅ **206/206 PASS** | `supabase/tools/browser_test_v12.py` |
+| — | 이관 드라이런(합성) | ✅ 23/23 PASS | `migration_dryrun.py` |
+| — | 정적 검사·음성 시험 | ✅ ERROR 0 / 3-3 PASS | `sql_static_check.py`, `negative_tests.py` |
+| — | 실행용 스테이징 패키지·CEO 안내서 | ✅ | `documents/b-office-v1.2-staging-test-package.zip`, `docs/CEO_STAGING_TEST_GUIDE.md` |
+
+- 미검증(그대로 남긴 것): 실제 스테이징 대표 로그인 후 동기화·패널 N1~N9 실행, 실제 plpgsql `import_local_backup` 실행, iPhone 실기 Safari.
+- 알려진 한계: 이관 RPC 는 `version` 을 보지 않으므로 사용자 수정과 이관이 겹치면 이관이 덮을 수 있다(N4-1 INFO 로 기록, V1.3 과제).
+
 ## V1.2 — 최종 안정화 (2026-11-29, Cel CTO 검수 지시 TASK A~E)
 
 기준: `dev @ 9a01d43` → 이번 커밋. **`main` 병합·운영 배포 없음**, SQL `01`~`03` 재실행 요청 없음(변경 없음).

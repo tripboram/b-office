@@ -786,6 +786,391 @@ def main() -> int:
         mp.screenshot(path=str(SHOTS / "03-mobile-migration.png"))
         mctx.close()
 
+        # =====================================================================
+        # 8. F1 — 이전 완료 처리·후속 저장 보호·삭제만 이관
+        # =====================================================================
+        def seed_protected():
+            """서버에 대표가 직접 고친 업무 1건 + 메모 1건을 둔다(이관 후속 대상)."""
+            with mock.LOCK:
+                mock.STORE["tasks"].append({
+                    "id": mock.new_id(), "_owner": mock.OWNER_ID, "legacy_id": "chief-0",
+                    "part_id": "CHIEF", "title": "서버 제목", "detail": None, "status": "open",
+                    "priority": 2, "assignee": "pickle", "due_date": "2099-12-20",
+                    "completed_at": None, "done_changed_at": None, "source": "migration",
+                    "idempotency_key": None, "user_edited": True, "user_modified_at": mock.now(),
+                    "metadata": {"due_raw": "12/20"}, "version": 3,
+                    "created_at": mock.now(), "updated_at": mock.now(), "deleted_at": None,
+                })
+                mock.STORE["settings"].append({
+                    "id": mock.new_id(), "_owner": mock.OWNER_ID, "key": "memo.CHIEF",
+                    "value": {"text": "서버 메모"}, "version": 2,
+                    "created_at": mock.now(), "updated_at": mock.now(),
+                    "user_edited": True, "user_modified_at": mock.now(),
+                })
+
+        def pending(page):
+            return page.evaluate("window.__bOffice.pendingMigration()")
+
+        # 8-1. 후속 저장 실패 시: 이전 완료 표시 금지·장부 유지·재시도로 완료
+        reset_mock()
+        seed_protected()
+        ctx, page = new_page()
+        fresh(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(250)
+        seed_legacy(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(250)
+        login(page)
+        wait_state(page, ["saved"], 20000)
+        page.click("#migrationBannerOpen")
+        page.wait_for_timeout(1200)
+        page.locator('input[data-mig-task="chief-0"][value="upload"]').check()
+        page.locator('input[data-mig-schoice="memo.CHIEF:local"]').check()
+        fault(page, path="rpc/update_task", mode="status:500")
+        page.click("#migApply")
+        wait_until(page, "() => document.getElementById('migrateModal').hidden === true", 20000)
+        page.wait_for_timeout(1500)
+        rec = pending(page)
+        check("F1: 이관 RPC 완료와 후속 완료를 구분",
+              bool(rec) and rec.get("import", {}).get("done") is True and
+              page.evaluate("window.__bOffice.migFollowupCounts().pending") >= 1, rec and rec.get("import"))
+        check("F1: 후속 실패 시 이전 완료 표시 금지",
+              page.evaluate("window.__bOffice.state.meta.migrationDone") is None)
+        check("F1: 후속 실패 시 장부 유지(clearPendingMigration 금지)", bool(rec))
+        check("F1: 실패 항목이 기록됨",
+              page.evaluate("(() => { const r = window.__bOffice.pendingMigration(); return !!r && Object.keys(r.followup.tasks).length > 0; })()"))
+        check("F1: 반영 확인 중 배너 표시",
+              page.is_visible("#migrationBanner") and
+              page.get_attribute("#migrationBanner", "data-state") == "followup")
+        rows = server_tasks(mock.OWNER_ID)
+        chief0 = next((r for r in rows if r["legacy_id"] == "chief-0"), None)
+        check("F1: 실패한 항목은 서버에 반영되지 않음", bool(chief0) and chief0["title"] == "서버 제목", chief0 and chief0["title"])
+        clear_faults(page)
+        page.evaluate("() => window.__bOffice.runMigrationFollowup()")
+        ok = wait_until(page, "() => !!window.__bOffice.state.meta.migrationDone", 20000)
+        check("F1: 재시도 후 이전 완료", ok)
+        check("F1: 완료 후 장부 삭제", not pending(page))
+        rows = server_tasks(mock.OWNER_ID)
+        chief0 = next((r for r in rows if r["legacy_id"] == "chief-0"), None)
+        check("F1: 보호 업무 후속 반영", bool(chief0) and chief0["title"] == "국무 시드 업무 A", chief0 and chief0["title"])
+        memo = next((s for s in server_settings(mock.OWNER_ID) if s["key"] == "memo.CHIEF"), None)
+        check("F1: 보호 설정 후속 반영", bool(memo) and memo["value"].get("text") == "총괄 메모", memo and memo["value"])
+        check("F1: 완료 후 배너 숨김", not page.is_visible("#migrationBanner"))
+        ctx.close()
+
+        # 8-2. 재시작(새로고침) 후 승인된 후속 재개
+        reset_mock()
+        seed_protected()
+        ctx, page = new_page()
+        fresh(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(250)
+        seed_legacy(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(250)
+        login(page)
+        wait_state(page, ["saved"], 20000)
+        page.click("#migrationBannerOpen")
+        page.wait_for_timeout(1200)
+        page.locator('input[data-mig-task="chief-0"][value="upload"]').check()
+        fault(page, path="rpc/update_task", mode="status:500")
+        page.click("#migApply")
+        wait_until(page, "() => document.getElementById('migrateModal').hidden === true", 20000)
+        page.wait_for_timeout(1500)
+        check("F1: 재시작 전 후속 미완료", bool(pending(page)) and page.evaluate("window.__bOffice.state.meta.migrationDone") is None)
+        clear_faults(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(500)
+        ok = wait_until(page, "() => window.__bOffice.state && !!window.__bOffice.state.meta.migrationDone", 25000)
+        check("F1: 재시작 후 승인된 후속 자동 재개", ok)
+        check("F1: 재개 후 장부 정리", not pending(page))
+        chief0 = next((r for r in server_tasks(mock.OWNER_ID) if r["legacy_id"] == "chief-0"), None)
+        check("F1: 재개 후 서버 반영", bool(chief0) and chief0["title"] == "국무 시드 업무 A", chief0 and chief0["title"])
+        ctx.close()
+
+        # 8-3. 이관 RPC 응답 유실 → 재시작 → 같은 배치 재전송
+        reset_mock()
+        ctx, page = new_page()
+        fresh(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(250)
+        seed_legacy(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(250)
+        login(page)
+        wait_state(page, ["saved"], 20000)
+        page.click("#migrationBannerOpen")
+        page.wait_for_timeout(1200)
+        fault(page, path="import_local_backup", mode="lose_response")
+        page.click("#migApply")
+        wait_until(page, "() => !document.getElementById('migRetry').hidden", 15000)
+        rec = pending(page)
+        check("F1: 응답 유실 시 이관 미완료로 기록", bool(rec) and rec.get("import", {}).get("done") is not True)
+        batch_id = rec.get("batch_id") if rec else None
+        clear_faults(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(400)
+        wait_until(page, "() => !!window.__bOffice.state", 15000)
+        check("F1: 재시작 후 이관 재전송 배너",
+              page.is_visible("#migrationBanner") and page.get_attribute("#migrationBanner", "data-state") == "import",
+              page.get_attribute("#migrationBanner", "data-state"))
+        page.click("#migrationBannerOpen")
+        ok = wait_until(page, "() => !!window.__bOffice.state.meta.migrationDone", 25000)
+        check("F1: 같은 배치 재전송으로 이전 완료", ok)
+        ids = [c["body"].get("p_batch_id") for c in rpc_calls("import_local_backup")]
+        check("F1: 재전송도 같은 batch_id", len(ids) >= 2 and ids[0] == ids[1] == batch_id, ids)
+        ctx.close()
+
+        # 8-4. 삭제만 선택한 이관 경로
+        reset_mock()
+        with mock.LOCK:
+            for leg, title in (("srv-del-a", "서버 전용 A"), ("srv-del-b", "서버 전용 B")):
+                mock.STORE["tasks"].append({
+                    "id": mock.new_id(), "_owner": mock.OWNER_ID, "legacy_id": leg,
+                    "part_id": "LAB", "title": title, "detail": None, "status": "open",
+                    "priority": 2, "assignee": "pickle", "due_date": None,
+                    "completed_at": None, "done_changed_at": None, "source": "web",
+                    "idempotency_key": None, "user_edited": False, "user_modified_at": None,
+                    "metadata": {}, "version": 1,
+                    "created_at": mock.now(), "updated_at": mock.now(), "deleted_at": None,
+                })
+        ctx, page = new_page()
+        fresh(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(250)
+        seed_legacy(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(250)
+        login(page)
+        wait_state(page, ["saved"], 20000)
+        page.click("#migrationBannerOpen")
+        page.wait_for_timeout(1200)
+        # 서버에만 있는 업무 2건만 삭제로 선택하고, 로컬 신규 항목은 모두 제외한다.
+        for cb in page.locator('input[data-mig-task]').all():
+            if cb.is_checked():
+                cb.uncheck()
+        for cb in page.locator('input[data-mig-missing]').all():
+            cb.check()
+        page.click("#migApply")
+        ok = wait_until(page, "() => !!window.__bOffice.state.meta.migrationDone", 25000)
+        check("F1: 삭제만 선택한 이관 승인", ok)
+        calls = rpc_calls("import_local_backup")
+        sent = calls[-1]["body"].get("p_payload") if calls else {}
+        check("F1: 삭제만 이관은 업무를 보내지 않음", isinstance(sent, dict) and len(sent.get("tasks") or []) == 0,
+              sent.get("tasks") if isinstance(sent, dict) else sent)
+        rows = server_tasks(mock.OWNER_ID)
+        da = next((r for r in rows if r["legacy_id"] == "srv-del-a"), None)
+        db = next((r for r in rows if r["legacy_id"] == "srv-del-b"), None)
+        check("F1: 삭제 선택 2건 반영", bool(da) and da["deleted_at"] is not None and bool(db) and db["deleted_at"] is not None,
+              [da and da["deleted_at"], db and db["deleted_at"]])
+        check("F1: 삭제만 이관 후 장부 정리", not pending(page))
+        ctx.close()
+
+        # =====================================================================
+        # 9. F2 — 미리보기 이후 서버 변경 보호
+        # =====================================================================
+        def bump_task(page, task_id, title):
+            page.evaluate("a => fetch('http://127.0.0.1:8899/__mock/bump?task_id=' + a.id + '&title=' + encodeURIComponent(a.title), {method:'POST'})",
+                          {"id": task_id, "title": title})
+            page.wait_for_timeout(150)
+
+        # 9-1. 보호 업무: 승인 후 다른 기기 수정 → 자동 덮어쓰기 금지 → 충돌 검토
+        reset_mock()
+        seed_protected()
+        ctx, page = new_page()
+        fresh(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(250)
+        seed_legacy(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(250)
+        login(page)
+        wait_state(page, ["saved"], 20000)
+        page.click("#migrationBannerOpen")
+        page.wait_for_timeout(1200)
+        page.locator('input[data-mig-task="chief-0"][value="upload"]').check()
+        chief0 = next((r for r in server_tasks(mock.OWNER_ID) if r["legacy_id"] == "chief-0"), None)
+        bump_task(page, chief0["id"], "다른 기기 수정")          # 미리보기 이후 변경(version 3→4)
+        page.click("#migApply")
+        ok = wait_until(page, "() => window.__bOffice.cloud.conflicts.some(c => c.kind === 'migration-task')", 25000)
+        check("F2: 승인 후 서버 변경을 충돌로 되돌림", ok)
+        rows = server_tasks(mock.OWNER_ID)
+        chief0b = next((r for r in rows if r["legacy_id"] == "chief-0"), None)
+        check("F2: 최신 version 으로 자동 덮어쓰지 않음", bool(chief0b) and chief0b["title"] == "다른 기기 수정",
+              chief0b and chief0b["title"])
+        check("F2: 충돌 중에는 이전 완료 표시 금지", page.evaluate("window.__bOffice.state.meta.migrationDone") is None)
+        check("F2: 충돌 검토 화면 표시",
+              page.is_visible("#conflictModal") and page.eval_on_selector_all('[data-mig-conflict="migration-task"]', "e=>e.length") == 1)
+        check("F2: 미리보기 당시 version 을 승인 기록에 보관",
+              page.evaluate("(() => { const r = window.__bOffice.pendingMigration(); return !!r && r.approved.tasks[0].previewVersion === 3; })()"),
+              page.evaluate("(() => { const r = window.__bOffice.pendingMigration(); return r && r.approved.tasks; })()"))
+        page.locator('[data-mig-conflict="migration-task"] button.primary').first.click()
+        ok = wait_until(page, "() => !!window.__bOffice.state.meta.migrationDone", 25000)
+        check("F2: '승인한 값 유지' 선택 후 완료", ok)
+        chief0c = next((r for r in server_tasks(mock.OWNER_ID) if r["legacy_id"] == "chief-0"), None)
+        check("F2: 선택한 값이 서버에 반영", bool(chief0c) and chief0c["title"] == "국무 시드 업무 A", chief0c and chief0c["title"])
+        check("F2: 충돌 해소 후 장부 정리", not pending(page))
+        ctx.close()
+
+        # 9-2. 보호 업무: 충돌에서 '서버 값 사용' 선택
+        reset_mock()
+        seed_protected()
+        ctx, page = new_page()
+        fresh(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(250)
+        seed_legacy(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(250)
+        login(page)
+        wait_state(page, ["saved"], 20000)
+        page.click("#migrationBannerOpen")
+        page.wait_for_timeout(1200)
+        page.locator('input[data-mig-task="chief-0"][value="upload"]').check()
+        chief0 = next((r for r in server_tasks(mock.OWNER_ID) if r["legacy_id"] == "chief-0"), None)
+        bump_task(page, chief0["id"], "다른 기기 수정")
+        page.click("#migApply")
+        wait_until(page, "() => window.__bOffice.cloud.conflicts.some(c => c.kind === 'migration-task')", 25000)
+        page.locator('[data-mig-conflict="migration-task"] button:not(.primary)').first.click()
+        ok = wait_until(page, "() => !!window.__bOffice.state.meta.migrationDone", 25000)
+        check("F2: '서버 값 사용' 선택 후 완료", ok)
+        chief0d = next((r for r in server_tasks(mock.OWNER_ID) if r["legacy_id"] == "chief-0"), None)
+        check("F2: 서버 값 유지 선택 시 서버 변경 보존", bool(chief0d) and chief0d["title"] == "다른 기기 수정", chief0d and chief0d["title"])
+        check("F2: 화면도 서버 값으로 정리",
+              page.evaluate("id => { const t = (window.__bOffice.state.parts.chief.tasks || []).find(x => x.dbId === id); return t ? t.text : null; }", chief0["id"]) == "다른 기기 수정",
+              page.evaluate("id => { const t = (window.__bOffice.state.parts.chief.tasks || []).find(x => x.dbId === id); return t ? t.text : null; }", chief0["id"]))
+        ctx.close()
+
+        # 9-3. 보호 설정(memo.CHIEF): 승인 후 서버 변경 → 충돌 검토
+        reset_mock()
+        seed_protected()
+        ctx, page = new_page()
+        fresh(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(250)
+        seed_legacy(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(250)
+        login(page)
+        wait_state(page, ["saved"], 20000)
+        page.click("#migrationBannerOpen")
+        page.wait_for_timeout(1200)
+        page.locator('input[data-mig-schoice="memo.CHIEF:local"]').check()
+        page.evaluate("() => fetch('http://127.0.0.1:8899/__mock/bump_setting?key=memo.CHIEF&text=' + encodeURIComponent('다른 기기 메모'), {method:'POST'})")
+        page.wait_for_timeout(150)
+        page.click("#migApply")
+        ok = wait_until(page, "() => window.__bOffice.cloud.conflicts.some(c => c.kind === 'migration-setting')", 25000)
+        check("F2: 설정 version 충돌 검토", ok)
+        memo = next((s for s in server_settings(mock.OWNER_ID) if s["key"] == "memo.CHIEF"), None)
+        check("F2: 설정도 자동 덮어쓰기 금지", bool(memo) and memo["value"].get("text") == "다른 기기 메모", memo and memo["value"])
+        page.locator('[data-mig-conflict="migration-setting"] button:not(.primary)').first.click()
+        ok = wait_until(page, "() => !!window.__bOffice.state.meta.migrationDone", 25000)
+        check("F2: 설정 충돌 해소 후 완료", ok)
+        check("F2: 화면 메모가 서버 값으로 정리",
+              page.evaluate("window.__bOffice.state.parts.chief.memo") == "다른 기기 메모",
+              page.evaluate("window.__bOffice.state.parts.chief.memo"))
+        ctx.close()
+
+        # =====================================================================
+        # 10. F4 — 동일 프로필 다중 탭: 단일 활성 쓰기 탭 잠금
+        # =====================================================================
+        reset_mock()
+        ctx, page = new_page()
+        fresh(page)
+        page.reload(wait_until="load")
+        page.wait_for_timeout(250)
+        login(page)
+        wait_state(page, ["saved"], 20000)
+        check("F4: 첫 탭이 쓰기 탭", page.evaluate("window.__bOffice.tab.active") is True)
+        page2 = ctx.new_page()
+        page2.on("dialog", lambda d: d.accept())
+        page2.on("console", lambda m: console.append(m.type + ": " + m.text) if m.type == "error" else None)
+        page2.on("pageerror", lambda e: pageerrors.append(str(e)))
+        page2.goto(base, wait_until="load")
+        page2.wait_for_timeout(1200)
+        check("F4: 둘째 탭은 보기 전용", page2.evaluate("window.__bOffice.tab.active") is False,
+              page2.evaluate("window.__bOffice.tab"))
+        check("F4: 보기 전용 안내 표시", page2.is_visible("#tabLockBar"))
+        n0 = page2.evaluate("window.__bOffice.state.parts.chief.tasks.length")
+        page2.evaluate("() => window.__bOffice.addTask('chief', '막힌 업무')")
+        page2.wait_for_timeout(400)
+        check("F4: 보기 전용 탭의 쓰기는 막힘",
+              page2.evaluate("window.__bOffice.state.parts.chief.tasks.length") == n0 and
+              page.evaluate("window.__bOffice.state.parts.chief.tasks.length") == n0)
+        add_task(page, "첫 탭 업무")
+        wait_until(page, "() => window.__bOffice.cloud.queue.length === 0", 15000)
+        page.wait_for_timeout(600)
+        check("F4: 쓰기 탭의 변경은 서버 반영", any(r["title"] == "첫 탭 업무" for r in server_tasks(mock.OWNER_ID)))
+        # 쓰기 탭이 잠금을 놓으면 둘째 탭이 넘겨받는다(큐 손실 없음)
+        page.evaluate("() => window.__bOffice.releaseTabLock()")
+        ok = wait_until(page2, "() => window.__bOffice.tab.active === true", 15000)
+        check("F4: 잠금 해제 후 둘째 탭이 쓰기 탭", ok)
+        check("F4: 넘겨받은 탭은 안내 숨김", not page2.is_visible("#tabLockBar"))
+        page2.evaluate("() => window.__bOffice.addTask('chief', '둘째 탭 업무')")
+        wait_until(page2, "() => window.__bOffice.cloud.queue.length === 0", 20000)
+        page2.wait_for_timeout(800)
+        titles = [r["title"] for r in server_tasks(mock.OWNER_ID) if not r.get("deleted_at")]
+        check("F4: 넘겨받은 탭의 변경도 손실 없이 반영", "둘째 탭 업무" in titles and "첫 탭 업무" in titles, titles)
+        check("F4: 이전 쓰기 탭은 보기 전용으로 전환", page.evaluate("window.__bOffice.tab.active") is False,
+              page.evaluate("window.__bOffice.tab"))
+        ctx.close()
+
+        # =====================================================================
+        # 11. F3·F4 — HTTP 패널(C3/C4 합성 id · M1 고유 실행 id · 동시성 5종)
+        # =====================================================================
+        reset_mock()
+        upath = pathlib.Path(__file__).resolve().parents[2] / "supabase" / "tools" / "http_security_check.html"
+        usrc = upath.read_text(encoding="utf-8")
+        check("F3: panel 이 CHIEF 전체 행을 직접 수정/삭제하지 않음",
+              "tasks?part_id=eq.CHIEF\", { method: \"PATCH" not in usrc and
+              "tasks?part_id=eq.CHIEF\", { method: \"DELETE" not in usrc)
+        check("F3: panel 이 존재하지 않는 고유 id 로 직접 쓰기 검사",
+              "NO_SUCH_ID" in usrc and "00000000-0000-0000-0000-000000000000" in usrc)
+        csrc = (pathlib.Path(__file__).resolve().parents[2] / "supabase" / "tools" / "http_security_check.py").read_text(encoding="utf-8")
+        check("F3: CLI 패널도 CHIEF 전체 행을 직접 수정/삭제하지 않음",
+              "tasks?part_id=eq.CHIEF" not in csrc and "NO_SUCH_ID" in csrc)
+
+        ctx, page = new_page()
+        page.goto(f"http://127.0.0.1:{port}/supabase/tools/http_security_check.html", wait_until="load")
+        page.wait_for_timeout(300)
+        page.fill("#url", MOCK_URL)
+        page.fill("#key", mock.API_KEY)
+        page.fill("#email", "owner@example.com")
+        page.fill("#pw", "test-password-123")
+        page.check("#synthetic")
+        page.click("#btnLogin")
+        wait_until(page, "() => /로그인 검사 완료/.test((document.getElementById('st2')||{}).textContent||'')", 40000)
+        page.click("#btnConc")
+        ok = wait_until(page, "() => /동시성 5종 완료/.test((document.getElementById('st3')||{}).textContent||'')", 60000)
+        check("F4: panel 동시성 5종 실행 완료", ok, page.inner_text("#st3")[:120])
+
+        def panel_rows():
+            out = {}
+            for tr in page.locator("#rows tr").all():
+                cells = tr.locator("td").all_inner_texts()
+                if len(cells) >= 5:
+                    out[cells[0].strip()] = {"status": cells[4].strip(), "detail": cells[5] if len(cells) > 5 else ""}
+            return out
+
+        rows = panel_rows()
+        for cid in ("C2", "C3", "C4", "M1", "M2", "N1", "N2", "N3", "N4", "N5", "N9"):
+            check(f"F3/F4: panel {cid} PASS", rows.get(cid, {}).get("status") == "PASS", rows.get(cid))
+        check("F4: N4 최종 값을 INFO 로 기록", rows.get("N4-1", {}).get("status") == "INFO", rows.get("N4-1"))
+
+        first_run = page.inner_text("#runIdLabel")
+        page.click("#btnConc")            # 두 번째 실행 — 실행별 고유 id 인지
+        ok2 = wait_until(page, "() => /동시성 5종 완료/.test((document.getElementById('st3')||{}).textContent||'')", 90000)
+        second_run = page.inner_text("#runIdLabel")
+        check("F3: 실행마다 고유 run id", ok2 and first_run != second_run, f"{first_run} / {second_run}")
+        with mock.LOCK:
+            batches = [k[1] for k in mock.STORE["batches"].keys()]
+            leftover = [t for t in mock.STORE["tasks"] if (t.get("legacy_id") or "").startswith("httpchk") and not t.get("deleted_at")]
+        prefixes = {b.rsplit("-n", 1)[0].rsplit("-m", 1)[0] for b in batches}
+        check("F3: 실행별로 다른 batch_id 사용", len(prefixes) >= 2, sorted(prefixes))
+        check("F3: 합성 업무 정리 확인(남은 행 0)", len(leftover) == 0, [t["legacy_id"] for t in leftover])
+        ctx.close()
+
         browser.close()
 
     allowed = ("401 (Unauthorized)", "403 (Forbidden)", "409 (Conflict)", "Failed to load resource",

@@ -25,11 +25,15 @@ import json
 import os
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.request
+import uuid
 
 TIMEOUT = 25
 UA = "b-office-http-security-check/1.0"
+# 직접 쓰기 거부 검사는 어떤 업무와도 일치하지 않는 고유 id 1건만 대상으로 한다(F3).
+NO_SUCH_ID = "00000000-0000-0000-0000-000000000000"
 
 
 class Result:
@@ -210,21 +214,31 @@ def owner_suite(base: str, key: str, jwt: str, r: Result, write_test: bool) -> N
     r.add("C1", area, "소유자 로그인 세션으로 업무 조회", "200 + 배열", "PASS" if ok and isinstance(rows, list) else "FAIL",
           st, f"{len(rows) if isinstance(rows, list) else '?'} rows")
 
+    run_id = "httpchk-" + str(int(time.time())) + "-" + uuid.uuid4().hex[:4]
     st, body, _ = request(f"{base}/rest/v1/tasks", "POST",
                           headers={**H, "Prefer": "return=representation"},
-                          body={"part_id": "CHIEF", "title": "http-check direct insert"})
+                          body={"part_id": "CHIEF", "title": "http-check direct insert " + run_id})
     ok = st in (401, 403)
-    r.add("C2", area, "테이블 직접 쓰기(INSERT) 거부", "401/403", "PASS" if ok else "FAIL", st, short(body))
+    note = ""
+    made = json_body(body)
+    if not ok and isinstance(made, list) and made and made[0].get("id"):
+        # 권한이 뚫려 행이 만들어졌다면 즉시 삭제를 시도하고 id 를 남긴다.
+        mid, mver = made[0]["id"], made[0].get("version", 1)
+        dst, _, _ = request(f"{base}/rest/v1/rpc/delete_task", "POST", headers=H,
+                            body={"p_id": mid, "p_expected_version": mver})
+        note = f"합성 행 생성됨 id={mid} · 정리 HTTP {dst}"
+    r.add("C2", area, "테이블 직접 쓰기(INSERT) 거부", "401/403", "PASS" if ok else "FAIL", st,
+          note or short(body))
 
-    st, body, _ = request(f"{base}/rest/v1/tasks?part_id=eq.CHIEF", "PATCH",
+    st, body, _ = request(f"{base}/rest/v1/tasks?id=eq.{NO_SUCH_ID}", "PATCH",
                           headers={**H, "Prefer": "return=representation"},
                           body={"title": "http-check direct update"})
     ok = st in (401, 403)
-    r.add("C3", area, "테이블 직접 수정(UPDATE) 거부", "401/403", "PASS" if ok else "FAIL", st, short(body))
+    r.add("C3", area, "테이블 직접 수정(UPDATE) 거부(합성 id 1건)", "401/403", "PASS" if ok else "FAIL", st, short(body))
 
-    st, body, _ = request(f"{base}/rest/v1/tasks?part_id=eq.CHIEF", "DELETE", headers=H)
+    st, body, _ = request(f"{base}/rest/v1/tasks?id=eq.{NO_SUCH_ID}", "DELETE", headers=H)
     ok = st in (401, 403)
-    r.add("C4", area, "테이블 직접 삭제(DELETE) 거부", "401/403", "PASS" if ok else "FAIL", st, short(body))
+    r.add("C4", area, "테이블 직접 삭제(DELETE) 거부(합성 id 1건)", "401/403", "PASS" if ok else "FAIL", st, short(body))
 
     st, body, _ = request(f"{base}/rest/v1/rpc/claim_approval", "POST", headers=H,
                           body={"p_approval_id": "00000000-0000-0000-0000-000000000000",
@@ -254,8 +268,9 @@ def owner_suite(base: str, key: str, jwt: str, r: Result, write_test: bool) -> N
               st2, short(body2))
 
     if write_test:
+        batch = run_id + "-empty"
         st, body, _ = request(f"{base}/rest/v1/rpc/import_local_backup", "POST", headers=H,
-                              body={"p_batch_id": "httpcheck-0001",
+                              body={"p_batch_id": batch,
                                     "p_payload": {"schema_version": 1, "tasks": [], "memos": {}}})
         ok = st == 200
         r.add("C9", area, "이관 RPC 실행(빈 합성 payload)", "200 + summary", "PASS" if ok else "FAIL",

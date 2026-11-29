@@ -81,7 +81,7 @@
   <section class="card">
     <h2>2. 대표 계정 로그인 후 검사</h2>
     <p class="note">로그인에 성공해야 소유자 조회·직접 쓰기 거부·V1.4 RPC 차단을 확인할 수 있습니다.
-      비밀번호는 이 페이지 메모리에만 있고, 검사가 끝나면 지웁니다.</p>
+      비밀번호는 이 페이지 메모리에만 있고(두 번째 세션용), [로그아웃 확인]을 누르면 지웁니다.</p>
     <div class="grid">
       <div><label for="email">대표 이메일</label>
         <input id="email" type="email" placeholder="owner@example.com" autocomplete="username"></div>
@@ -105,7 +105,27 @@
   </section>
 
   <section class="card">
-    <h2>3. 검증 항목 11 — 어디서 확인하나</h2>
+    <h2>3. 이관 배치 동시성 5종 (별도 세션)</h2>
+    <p class="note">같은 대표 계정으로 <b>세션을 하나 더</b> 만들어(두 기기와 같은 조건) 실제 스테이징에서 경쟁을 재현합니다.
+      모든 배치는 실행마다 고유 ID 를 쓰고, 같은 실행 안의 재시도만 같은 batch_id·payload 를 유지합니다.
+      <b>합성 업무만</b> 만들며, 끝나면 아래 정리 단계가 소프트 삭제합니다.</p>
+    <ul class="note" style="margin:0 0 12px 18px;padding:0">
+      <li><b>N1</b> 같은 배치·같은 payload 동시 실행 — 한쪽만 적용, 다른 쪽은 재실행(replay), 행 1개</li>
+      <li><b>N2</b> 같은 배치·다른 payload 동시 실행 — 한쪽 적용, 다른 쪽 400(batch_payload_mismatch), 부분 쓰기 0</li>
+      <li><b>N3</b> 다른 배치·같은 legacy_id 경쟁 — 행 1개, 합계 inserted=1</li>
+      <li><b>N4</b> 사용자 수정과 이관 동시 실행 — 행 1개 유지(중복·유실 없음), 최종 값 기록</li>
+      <li><b>N5</b> 실패 후 정상 재시도 — 잘못된 payload 400 뒤 같은 batch_id 로 200</li>
+      <li><b>N9</b> 합성 데이터 정리 — 남긴 합성 업무를 delete_task 로 소프트 삭제하고 확인</li>
+    </ul>
+    <div class="row">
+      <button class="primary" id="btnConc" disabled>동시성 5종 실행</button>
+      <span class="mono" id="runIdLabel">run: —</span>
+    </div>
+    <div class="status" id="st3"></div>
+  </section>
+
+  <section class="card">
+    <h2>4. 검증 항목 — 어디서 확인하나</h2>
     <p class="note">이 패널은 HTTP 로 확인 가능한 항목을 실행한다. 앱 화면이 필요한 항목은 <code>docs/CEO_STAGING_TEST_GUIDE.md</code>의 같은 번호를 따른다.</p>
     <div style="overflow:auto"><table>
       <thead><tr><th style="width:36px">#</th><th>항목</th><th style="width:200px">확인 방법</th><th style="width:90px">도구</th></tr></thead>
@@ -116,6 +136,8 @@
         <tr><td>4</td><td>읽기·쓰기 왕복</td><td>설정 1건 쓰고 다시 읽기</td><td>W1</td></tr>
         <tr><td>5</td><td>동시성(낙관적 잠금)</td><td>같은 version 으로 동시 갱신 2건</td><td>K1</td></tr>
         <tr><td>6</td><td>합성 이관</td><td>합성 배치 실행·재실행(replay)</td><td>M1</td></tr>
+        <tr><td>6-1</td><td>합성 데이터 정리</td><td>합성 업무 소프트 삭제 확인</td><td>M2</td></tr>
+        <tr><td>6-2</td><td>이관 배치 동시성 5종</td><td>별도 세션 2개 · 합성 배치</td><td>N1~N5, N9</td></tr>
         <tr><td>7</td><td>승인 절차</td><td>앱 이전 검토 → 승인 → 반영</td><td>안내서 7</td></tr>
         <tr><td>8</td><td>큐 경합</td><td>연속 수정·생성 직후 삭제</td><td>안내서 8</td></tr>
         <tr><td>9</td><td>네트워크 장애·응답 유실</td><td>오프라인 전환·재접속</td><td>안내서 9</td></tr>
@@ -126,7 +148,7 @@
   </section>
 
   <section class="card">
-    <h2>4. 결과</h2>
+    <h2>5. 결과</h2>
     <p class="note" id="sum">아직 실행하지 않았습니다. SKIP 은 통과가 아닙니다 — 보고서에 미검증으로 적습니다.</p>
     <div style="overflow:auto"><table>
       <thead><tr><th style="width:52px">ID</th><th style="width:108px">영역</th><th>검사</th><th style="width:170px">기대</th><th style="width:64px">결과</th><th>실제</th></tr></thead>
@@ -144,6 +166,16 @@
   "use strict";
   var results = [];
   var session = null;   // {access_token, refresh_token, expires_at} — 메모리에만 둔다
+  var pwMemo = "";      // 두 번째 세션용 — 메모리에만 두고 로그아웃·재실행 시 지운다
+  var RUN = "";
+  var NO_SUCH_ID = "00000000-0000-0000-0000-000000000000";   // 어떤 업무와도 일치하지 않는 고유 UUID
+
+  /* 실행 단위 고유 ID — 같은 실행 안의 재시도만 같은 batch_id·payload 를 유지한다(F3). */
+  function runId(fresh) {
+    if (!RUN || fresh) RUN = "httpchk-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6);
+    $("runIdLabel").textContent = "run: " + RUN;
+    return RUN;
+  }
 
   function $(id) { return document.getElementById(id); }
   function base() { return $("url").value.trim().replace(/\/+$/, ""); }
@@ -222,7 +254,54 @@
   }
 
   function setBusy(on) {
-    ["btnAnon", "btnKey", "btnLogin", "btnLogout"].forEach(function (id) { $(id).disabled = on; });
+    ["btnAnon", "btnKey", "btnLogin", "btnLogout", "btnConc"].forEach(function (id) {
+      if (id === "btnConc" && !session) { $(id).disabled = true; return; }
+      $(id).disabled = on;
+    });
+  }
+
+  function loginAs(email, pw) {
+    return fetch(base() + "/auth/v1/token?grant_type=password", {
+      method: "POST", headers: { "apikey": key(), "Content-Type": "application/json" },
+      body: JSON.stringify({ email: email, password: pw })
+    }).then(function (res) {
+      return res.text().then(function (t) {
+        var d = null; try { d = JSON.parse(t); } catch (e) {}
+        return (res.ok && d && d.access_token) ? d.access_token : null;
+      });
+    }).catch(function () { return null; });
+  }
+
+  /* ---------- 합성 데이터 정리(F3) ---------- */
+  function cleanupLegacy(tok, legacyIds) {
+    var out = { tried: 0, deleted: 0, left: [] };
+    var chain = Promise.resolve();
+    legacyIds.forEach(function (legacy) {
+      chain = chain.then(function () {
+        return req("/rest/v1/tasks?legacy_id=eq." + encodeURIComponent(legacy) + "&select=id,version,deleted_at", { token: tok })
+          .then(function (r) {
+            var rows = Array.isArray(r.data) ? r.data : [];
+            var seq = Promise.resolve();
+            rows.forEach(function (row) {
+              if (row.deleted_at) return;
+              out.tried++;
+              seq = seq.then(function () {
+                return req("/rest/v1/rpc/delete_task", { method: "POST", token: tok,
+                  body: { p_id: row.id, p_expected_version: row.version } }).then(function (x) {
+                  if (x.status === 200) out.deleted++;
+                  else out.left.push(legacy + ":" + x.status);
+                });
+              });
+            });
+            return seq;
+          });
+      });
+    });
+    return chain.then(function () {
+      if (out.tried && out.left.length === 0) return { ok: true, detail: "삭제 " + out.deleted + "/" + out.tried };
+      if (!out.tried) return { ok: true, detail: "정리할 합성 행 없음(이미 삭제됨)" };
+      return { ok: false, detail: "남은 행 " + out.left.join(", ") + " — 스테이징에서 직접 정리 필요" };
+    });
   }
 
   function anonChecks() {
@@ -330,6 +409,7 @@
     if (!guard()) return Promise.resolve();
     var email = $("email").value.trim(), pw = $("pw").value;
     if (!email || !pw) { $("st2").textContent = "대표 이메일과 비밀번호를 넣어 주세요."; return Promise.resolve(); }
+    pwMemo = pw;                          // 두 번째 세션용으로만 메모리에 보관(저장 안 함)
     $("st2").textContent = "로그인 중…"; setBusy(true);
     return fetch(base() + "/auth/v1/token?grant_type=password", {
       method: "POST",
@@ -362,18 +442,32 @@
         });
       });
       step(function () {
-        return req("/rest/v1/tasks", { method: "POST", token: tok, headers: { "Prefer": "return=representation" }, body: { part_id: "CHIEF", title: "http-check direct insert" } }).then(function (r) {
-          add("C2", "소유자", "직접 INSERT 거부", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+        /* 표적을 합성 값으로 고정한다 — 권한 설정이 틀렸더라도 다른 업무에 영향이 없도록(F3). */
+        return req("/rest/v1/tasks", { method: "POST", token: tok, headers: { "Prefer": "return=representation" },
+          body: { part_id: "CHIEF", title: "http-check direct insert " + runId() } }).then(function (r) {
+          var made = (r.status === 200 || r.status === 201) && Array.isArray(r.data) && r.data[0];
+          if (!made) {
+            add("C2", "소유자", "직접 INSERT 거부", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+            return;
+          }
+          /* 권한이 뚫려 실제로 만들어진 경우: 즉시 삭제를 시도하고, 남으면 id 를 알려 준다. */
+          return req("/rest/v1/rpc/delete_task", { method: "POST", token: tok,
+            body: { p_id: made.id, p_expected_version: made.version } }).then(function (d) {
+            add("C2", "소유자", "직접 INSERT 거부", "401/403", "FAIL", r.status,
+              "합성 행 생성됨 id=" + made.id + " · 정리 " + (d.status === 200 ? "완료" : "실패(" + d.status + ")"));
+          });
         });
       });
       step(function () {
-        return req("/rest/v1/tasks?part_id=eq.CHIEF", { method: "PATCH", token: tok, headers: { "Prefer": "return=representation" }, body: { title: "http-check direct update" } }).then(function (r) {
-          add("C3", "소유자", "직접 UPDATE 거부", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+        /* 존재하지 않는 고유 UUID 1건만 대상으로 한다 — CHIEF 전체 PATCH 금지(F3). */
+        return req("/rest/v1/tasks?id=eq." + NO_SUCH_ID, { method: "PATCH", token: tok,
+          headers: { "Prefer": "return=representation" }, body: { title: "http-check direct update" } }).then(function (r) {
+          add("C3", "소유자", "직접 UPDATE 거부(합성 id 1건)", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
         });
       });
       step(function () {
-        return req("/rest/v1/tasks?part_id=eq.CHIEF", { method: "DELETE", token: tok }).then(function (r) {
-          add("C4", "소유자", "직접 DELETE 거부", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
+        return req("/rest/v1/tasks?id=eq." + NO_SUCH_ID, { method: "DELETE", token: tok }).then(function (r) {
+          add("C4", "소유자", "직접 DELETE 거부(합성 id 1건)", "401/403", (r.status === 401 || r.status === 403) ? "PASS" : "FAIL", r.status, short(r.text));
         });
       });
       step(function () {
@@ -455,10 +549,12 @@
           add("M1", "합성 이관", "합성 배치 실행·재실행", "inserted=2 · replayed=true", "SKIP", null, "체크하면 실행(합성 업무 2건 생성)");
           return;
         }
-        var batch = "http-check-" + Date.now().toString(36);
+        var id = runId(true);
+        var batch = id + "-m1";
+        var leg1 = id + "-m1-1", leg2 = id + "-m1-2";
         var payload = { schema_version: 1, tasks: [
-            { legacy_id: "http-check-1", part_id: "CHIEF", title: "합성 점검 업무 1", due_raw: null, due_date: null, status: "open", done_source: "http-check", metadata: {} },
-            { legacy_id: "http-check-2", part_id: "LAB", title: "합성 점검 업무 2", due_raw: null, due_date: null, status: "open", done_source: "http-check", metadata: {} }
+            { legacy_id: leg1, part_id: "CHIEF", title: "합성 점검 업무 1 " + id, due_raw: null, due_date: null, status: "open", done_source: "http-check", metadata: {} },
+            { legacy_id: leg2, part_id: "LAB", title: "합성 점검 업무 2 " + id, due_raw: null, due_date: null, status: "open", done_source: "http-check", metadata: {} }
           ], memos: {}, links: {}, motion: true };
         function send() {
           return req("/rest/v1/rpc/import_local_backup", { method: "POST", token: tok,
@@ -468,8 +564,11 @@
           return send().then(function (r2) {
             var ok = r1.status === 200 && r1.data && r1.data.inserted === 2 &&
                      r2.status === 200 && r2.data && r2.data.replayed === true;
-            add("M1", "합성 이관", "합성 배치 실행·재실행", "inserted=2 · replayed=true", ok ? "PASS" : "FAIL",
+            add("M1", "합성 이관", "합성 배치 실행·재실행(batch " + batch + ")", "inserted=2 · replayed=true", ok ? "PASS" : "FAIL",
               r1.status + "/" + r2.status, short(JSON.stringify(r1.data) + " | " + JSON.stringify(r2.data), 220));
+            return cleanupLegacy(tok, [leg1, leg2]).then(function (c) {
+              add("M2", "합성 이관", "합성 업무 정리(delete_task)", "소프트 삭제 확인", c.ok ? "PASS" : "FAIL", 200, c.detail);
+            });
           });
         });
       });
@@ -480,6 +579,150 @@
       setBusy(false);
     }).catch(function (e) {
       $("st2").textContent = "검사 중 오류: " + e;
+      setBusy(false);
+    });
+  }
+
+  /* ---------- 이관 배치 동시성 5종(F4) — 별도 인증 세션·합성 데이터 ---------- */
+  function rpc(token, fn, body) {
+    return req("/rest/v1/rpc/" + fn, { method: "POST", token: token, body: body });
+  }
+
+  function importPayload(legacy, title) {
+    return { schema_version: 1, tasks: [{
+      legacy_id: legacy, part_id: "CHIEF", title: title, due_raw: null, due_date: null,
+      status: "open", done_source: "http-concurrency", metadata: {}
+    }], memos: {}, links: {}, motion: true };
+  }
+
+  function rowsOf(token, legacy) {
+    return req("/rest/v1/tasks?legacy_id=eq." + encodeURIComponent(legacy) + "&select=id,title,status,version,deleted_at", { token: token })
+      .then(function (r) { return Array.isArray(r.data) ? r.data : []; });
+  }
+
+  function concurrencyChecks() {
+    if (!guard()) return Promise.resolve();
+    var email = $("email").value.trim();
+    var pw = $("pw").value || pwMemo;
+    if (!email || !pw) {
+      $("st3").textContent = "대표 이메일·비밀번호를 넣고 [로그인 후 검사]를 먼저 실행해 주세요(같은 계정으로 두 번째 세션을 만듭니다).";
+      return Promise.resolve();
+    }
+    setBusy(true);
+    $("st3").textContent = "세션 준비 중…";
+    RUN = "";                            // 실행마다 고유 id(F3)
+    var id = runId();
+    var leg = [];
+    function done(tok) { return cleanupLegacy(tok, leg).then(function (c) {
+      add("N9", "배치 동시성", "합성 데이터 정리", "소프트 삭제 확인", c.ok ? "PASS" : "FAIL", 200, c.detail);
+      $("st3").textContent = "동시성 5종 완료 — 합성 업무는 정리했습니다";
+      $("pw").value = "";
+      setBusy(false);
+    }); }
+    var pA = session ? Promise.resolve(session.access_token) : loginAs(email, pw);
+    return pA.then(function (tokA) {
+      if (!tokA) { add("N0", "배치 동시성", "세션 A 로그인", "200 + access_token", "FAIL", null, "로그인 실패"); setBusy(false); return; }
+      if (!session) session = { access_token: tokA, expires_at: Date.now() + 3600000, email: email };
+      return loginAs(email, pw).then(function (tokB) {
+        if (!tokB) { add("N0", "배치 동시성", "세션 B 로그인", "200 + access_token", "FAIL", null, "두 번째 세션 실패"); setBusy(false); return; }
+        add("N0", "배치 동시성", "독립 세션 2개 준비", "200 + access_token ×2", "PASS", 200, "run=" + id + " · 같은 계정, 다른 세션");
+
+        /* N1 같은 배치·같은 payload */
+        var b1 = id + "-n1", l1 = id + "-n1-task";
+        leg.push(l1);
+        var pay1 = importPayload(l1, "합성 N1 " + id);
+        return Promise.all([rpc(tokA, "import_local_backup", { p_batch_id: b1, p_payload: pay1 }),
+                            rpc(tokB, "import_local_backup", { p_batch_id: b1, p_payload: pay1 })]).then(function (rs) {
+          var st = rs.map(function (r) { return r.status; });
+          var rep = rs.map(function (r) { return r.data && r.data.replayed; });
+          var okStatus = st[0] === 200 && st[1] === 200;
+          var one = rep.filter(function (x) { return x === false; }).length === 1 &&
+                    rep.filter(function (x) { return x === true; }).length === 1;
+          return rowsOf(tokA, l1).then(function (rows) {
+            add("N1", "배치 동시성", "같은 배치·같은 payload 동시 실행", "200·200 · 최초 1 · 재실행 1 · 행 1개",
+              (okStatus && one && rows.length === 1) ? "PASS" : "FAIL", st.join("/"),
+              short("replayed=" + JSON.stringify(rep) + " · rows=" + rows.length));
+          });
+        }).then(function () {
+          /* N2 같은 배치·다른 payload */
+          var b2 = id + "-n2", l2 = id + "-n2-task";
+          leg.push(l2);
+          return Promise.all([
+            rpc(tokA, "import_local_backup", { p_batch_id: b2, p_payload: importPayload(l2, "합성 N2-A " + id) }),
+            rpc(tokB, "import_local_backup", { p_batch_id: b2, p_payload: importPayload(l2, "합성 N2-B " + id) })
+          ]).then(function (rs) {
+            var st = rs.map(function (r) { return r.status; }).sort();
+            var msg = JSON.stringify(rs.map(function (r) { return r.data; }));
+            return rowsOf(tokA, l2).then(function (rows) {
+              var ok = st[0] === 200 && st[1] === 400 && /batch_payload_mismatch/.test(msg) && rows.length === 1;
+              add("N2", "배치 동시성", "같은 배치·다른 payload 동시 실행", "200·400 mismatch · 행 1개",
+                ok ? "PASS" : "FAIL", st.join("/"), short(msg + " · rows=" + rows.length, 200));
+            });
+          });
+        }).then(function () {
+          /* N3 다른 배치·같은 legacy_id */
+          var l3 = id + "-n3-task";
+          leg.push(l3);
+          return Promise.all([
+            rpc(tokA, "import_local_backup", { p_batch_id: id + "-n3a", p_payload: importPayload(l3, "합성 N3-A " + id) }),
+            rpc(tokB, "import_local_backup", { p_batch_id: id + "-n3b", p_payload: importPayload(l3, "합성 N3-B " + id) })
+          ]).then(function (rs) {
+            var st = rs.map(function (r) { return r.status; });
+            var ins = rs.reduce(function (n, r) { return n + ((r.data && r.data.inserted) || 0); }, 0);
+            return rowsOf(tokA, l3).then(function (rows) {
+              var ok = st[0] === 200 && st[1] === 200 && rows.length === 1 && ins === 1;
+              add("N3", "배치 동시성", "다른 배치·같은 legacy_id 경쟁", "200·200 · 행 1개 · inserted 합계 1",
+                ok ? "PASS" : "FAIL", st.join("/"), short("inserted=" + ins + " · rows=" + rows.length));
+            });
+          });
+        }).then(function () {
+          /* N4 사용자 수정과 이관 동시 실행 */
+          var l4 = id + "-n4-task", b4a = id + "-n4a", b4b = id + "-n4b";
+          leg.push(l4);
+          return rpc(tokA, "import_local_backup", { p_batch_id: b4a, p_payload: importPayload(l4, "합성 N4 초기 " + id) })
+            .then(function () { return rowsOf(tokA, l4); })
+            .then(function (rows) {
+              if (!rows.length) {
+                add("N4", "배치 동시성", "사용자 수정과 이관 동시 실행", "행 1개 유지", "SKIP", null, "기준 행 없음");
+                return;
+              }
+              var base = rows[0];
+              return Promise.all([
+                rpc(tokA, "update_task", { p_id: base.id, p_expected_version: base.version,
+                  p_patch: { title: "사용자 수정 " + id } }),
+                rpc(tokB, "import_local_backup", { p_batch_id: b4b, p_payload: importPayload(l4, "이관 덮어쓰기 " + id) })
+              ]).then(function (rs) {
+                var upd = rs[0], imp = rs[1];
+                return rowsOf(tokA, l4).then(function (after) {
+                  var ok = after.length === 1 && (upd.status === 200 || upd.status === 409) && imp.status === 200;
+                  add("N4", "배치 동시성", "사용자 수정과 이관 동시 실행", "행 1개 유지 · 양쪽 응답 정상(200/409·200)",
+                    ok ? "PASS" : "FAIL", upd.status + "/" + imp.status,
+                    short("최종값=" + (after[0] && after[0].title) + " · version=" + (after[0] && after[0].version) +
+                      " · rows=" + after.length));
+                  /* 이관은 version 을 보지 않으므로 사용자 수정이 덮일 수 있다 — 결과를 INFO 로 남긴다. */
+                  add("N4-1", "배치 동시성", "N4 최종 값(참고)", "마지막 커밋이 이김", "INFO", 200,
+                    short("update=" + upd.status + " · import=" + imp.status + " · 최종=" + (after[0] && after[0].title)));
+                });
+              });
+            });
+        }).then(function () {
+          /* N5 실패 후 정상 재시도 */
+          var l5 = id + "-n5-task", b5 = id + "-n5";
+          leg.push(l5);
+          var bad = { schema_version: 1, tasks: [{ legacy_id: l5, part_id: "CHIEF", title: "", status: "open" }] };
+          return rpc(tokA, "import_local_backup", { p_batch_id: b5, p_payload: bad }).then(function (r1) {
+            return rpc(tokA, "import_local_backup", { p_batch_id: b5, p_payload: importPayload(l5, "합성 N5 재시도 " + id) })
+              .then(function (r2) {
+                var ok = r1.status === 400 && r2.status === 200 && r2.data && r2.data.inserted === 1;
+                add("N5", "배치 동시성", "실패 후 같은 배치로 정상 재시도", "400 → 200 inserted=1",
+                  ok ? "PASS" : "FAIL", r1.status + "/" + r2.status, short(JSON.stringify(r2.data)));
+              });
+          });
+        }).then(function () { return done(tokA); });
+      });
+    }).catch(function (e) {
+      add("N0", "배치 동시성", "동시성 실행", "오류 없음", "ERROR", null, String(e));
+      $("st3").textContent = "동시성 실행 중 오류: " + e;
       setBusy(false);
     });
   }
@@ -506,12 +749,13 @@
         });
       }).then(function () {
         session = null;
-        $("st2").textContent = "로그아웃 확인 완료 — 세션을 메모리에서 지웠습니다";
+        pwMemo = "";
+        $("st2").textContent = "로그아웃 확인 완료 — 세션과 임시 비밀번호를 메모리에서 지웠습니다";
       });
   }
 
   function copyJson() {
-    var payload = { url: base(), summary: summarize(), results: results, note: "secret 키·비밀번호는 포함되지 않습니다" };
+    var payload = { url: base(), run_id: RUN || null, summary: summarize(), results: results, note: "secret 키·비밀번호는 포함되지 않습니다" };
     var text = JSON.stringify(payload, null, 2);
     function fallback() {
       var ta = document.createElement("textarea");
@@ -531,7 +775,7 @@
   }
 
   function download() {
-    var blob = new Blob([JSON.stringify({ url: base(), summary: summarize(), results: results }, null, 2)], { type: "application/json" });
+    var blob = new Blob([JSON.stringify({ url: base(), run_id: RUN || null, executed_at: new Date().toISOString(), summary: summarize(), results: results }, null, 2)], { type: "application/json" });
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = "b-office-http-security.json";
@@ -542,6 +786,7 @@
   $("btnAnon").addEventListener("click", anonChecks);
   $("btnKey").addEventListener("click", keyChecks);
   $("btnLogin").addEventListener("click", loginChecks);
+  $("btnConc").addEventListener("click", concurrencyChecks);
   $("btnLogout").addEventListener("click", logoutChecks);
   $("btnJson").addEventListener("click", copyJson);
   $("btnDl").addEventListener("click", download);

@@ -170,6 +170,26 @@ def upsert_setting(owner: str, key: str, value: dict, expected=None):
         return 200, setting_public(row)
 
 
+def import_setting(owner: str, key: str, value: dict):
+    """private.import_setting 과 같은 규칙: 대표가 쓴 설정(user_edited)은 보호하고,
+    값이 같으면 version 을 올리지 않는다(RPC 후속 저장의 기대 version 이 흔들리지 않게)."""
+    with LOCK:
+        row = next((s for s in STORE["settings"] if s["_owner"] == owner and s["key"] == key), None)
+        if row is None:
+            STORE["settings"].append({"id": new_id(), "_owner": owner, "key": key, "value": value,
+                                      "version": 1, "created_at": now(), "updated_at": now(),
+                                      "user_edited": False, "user_modified_at": None})
+            return "inserted"
+        if row.get("user_edited"):
+            return "protected"
+        if row["value"] == value:
+            return "unchanged"
+        row["value"] = value
+        row["version"] += 1
+        row["updated_at"] = now()
+        return "updated"
+
+
 def import_backup(owner: str, batch_id: str, payload: dict):
     with LOCK:
         raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
@@ -244,13 +264,13 @@ def import_backup(owner: str, batch_id: str, payload: dict):
             row["updated_at"] = now()
             counts["updated"] += 1
         for key, val in (payload.get("memos") or {}).items():
-            status, _ = upsert_setting(owner, "memo." + key, {"text": val})
-            if status == 200:
+            st = import_setting(owner, "memo." + key, {"text": val})
+            if st in ("inserted", "updated"):
                 counts["settings_written"] += 1
         if payload.get("motion") is not None:
-            upsert_setting(owner, "ui.motion", {"enabled": bool(payload["motion"])})
+            import_setting(owner, "ui.motion", {"enabled": bool(payload["motion"])})
         for k, v in (payload.get("links") or {}).items():
-            upsert_setting(owner, "links." + k, {"url": v})
+            import_setting(owner, "links." + k, {"url": v})
         STORE["batches"][bkey] = {"hash": h, "inserted": counts["inserted"], "updated": counts["updated"],
                                   "protected": counts["protected"], "skipped": counts["skipped_deleted"],
                                   "tasks_in": counts["tasks_in"], "replay_count": 0}
