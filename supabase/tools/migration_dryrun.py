@@ -86,7 +86,7 @@ def main() -> int:
     srv = socketserver.TCPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(ROOT)))
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{port}/index.html"
+    base = f"http://127.0.0.1:{port}/index.html?mock=1"
     mock_url = "http://127.0.0.1:8899"
 
     try:
@@ -95,8 +95,6 @@ def main() -> int:
             ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="ko-KR")
             page = ctx.new_page()
             page.goto(base, wait_until="load")
-            page.fill("#cfgUrl", mock_url)
-            page.fill("#cfgKey", "sb_publishable_test_key_for_local_mock")
             page.fill("#loginEmail", "owner@example.com")
             page.fill("#loginPw", "test-password-123")
             page.click("#loginBtn")
@@ -119,17 +117,28 @@ def main() -> int:
             dups = page.evaluate("obj => window.__bOffice.backupDuplicates(obj)", dup)
             check("V3", "중복 업무 검출", len(dups) >= 1, dups)
 
-            # V4 최초 이관
+            def rpc(batch, pl):
+                return page.evaluate("""async ([batch, pl]) => {
+                    const s = window.__bOffice.cloud.session;
+                    const r = await fetch('http://127.0.0.1:8899/rest/v1/rpc/import_local_backup', {
+                      method:'POST', headers:{apikey:'sb_publishable_test_key_for_local_mock', Authorization:'Bearer '+s.access_token, 'Content-Type':'application/json'},
+                      body: JSON.stringify({p_batch_id: batch, p_payload: pl})
+                    });
+                    return {status: r.status, body: await r.json()};
+                }""", [batch, pl])
+
+            # V4 최초 이관 (RPC 직접 — 승인 절차는 GUI 테스트가 담당)
             before = snapshot()
-            summary = page.evaluate("obj => window.__bOffice.importBackupToCloud(obj)", fixture)
+            r4 = rpc("dryrun-v4", payload)
+            summary = r4["body"] if r4["status"] == 200 else None
             after = snapshot()
-            check("V4", "최초 이관 8건", summary and summary.get("inserted") == 8, summary)
+            check("V4", "최초 이관 8건", bool(summary) and summary.get("inserted") == 8, summary)
             check("V4a", "행 수 8", after["count"] == 8, after["count"])
             check("V4b", "이관 후 해시 기록", bool(after["hash"]) and after["hash"] != before["hash"], after["hash"][:12])
 
             # V5 같은 내용 새 배치 → unchanged 8, 해시 동일
             h1 = after["hash"]
-            s2 = page.evaluate("obj => window.__bOffice.importBackupToCloud(obj)", fixture)
+            s2 = rpc("dryrun-v5", payload)["body"]
             after2 = snapshot()
             check("V5", "같은 내용 재이관: 변경 0", s2 and s2.get("updated") == 0 and s2.get("inserted") == 0 and s2.get("unchanged") == 8, s2)
             check("V5a", "재이관 후 해시 동일", after2["hash"] == h1, f"{after2['hash'][:12]} vs {h1[:12]}")
@@ -160,7 +169,7 @@ def main() -> int:
                   body: JSON.stringify({p_id:id, p_expected_version:ver, p_patch:{title:'사용자 수정 업무'}})
                 }); return {status:r.status, body: await r.json()};
             }""", [rid, rver])
-            s3 = page.evaluate("obj => window.__bOffice.importBackupToCloud(obj)", fixture)
+            s3 = rpc("dryrun-v7", payload)["body"]
             with mock.LOCK:
                 row2 = next(t for t in mock.STORE["tasks"] if t["id"] == rid)
             check("V7", "사용자 편집 보호", s3 and s3.get("protected", 0) >= 1, s3)
@@ -177,7 +186,7 @@ def main() -> int:
                   body: JSON.stringify({p_id:id, p_expected_version:ver})
                 });
             }""", [bid, bver])
-            s4 = page.evaluate("obj => window.__bOffice.importBackupToCloud(obj)", fixture)
+            s4 = rpc("dryrun-v8", payload)["body"]
             with mock.LOCK:
                 row3 = next(t for t in mock.STORE["tasks"] if t["id"] == bid)
             check("V8", "삭제 업무 자동 복원 방지", s4 and s4.get("skipped_deleted", 0) >= 1, s4)
@@ -206,8 +215,8 @@ def main() -> int:
             check("V10", "버전 충돌 40001", rc["status"] == 409 and rc["body"].get("code") == "40001", rc)
 
             # V11 로컬 동기화: 서버의 모든 이관 행이 로컬에 dbId 로 매핑된다
-            page.evaluate("window.__bOffice.syncAll()")
-            page.wait_for_timeout(2500)
+            page.evaluate("() => { window.__bOffice.syncAll(); }")
+            page.wait_for_timeout(3000)
             local_ids = page.evaluate("Object.values(window.__bOffice.state.parts).flatMap(p=>p.tasks.map(t=>t.dbId)).filter(Boolean)")
             live_ids = [r["id"] for r in snapshot()["rows"] if not r["deleted_at"]]
             missing = [i for i in live_ids if i not in local_ids]

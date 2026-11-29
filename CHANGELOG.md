@@ -7,6 +7,48 @@
 
 ## [Unreleased]
 
+### Changed (2026-11-29, V1.2 최종 안정화 TASK A~E — Cel CTO 검수 지시 반영, `dev` 전용)
+
+**TASK A — 데이터 이전 승인 절차 (`index.html`)**
+- 최초 로그인만으로 로컬 업무를 자동 업로드하던 경로(`pullAll` 의 `hadLocalData` 분기)를 제거했다. 로컬-클라우드 자동 병합도 없다.
+- `importJSON` 은 파일을 **검토 화면**으로만 연다. `state` 를 즉시 교체하거나 `import_local_backup` 을 자동 호출하지 않는다.
+- 이전 전용 모달(`#migrateModal`): 서버 현재 내용과 항목별 비교(신규·변경·동일·서버 수정됨·서버에서 삭제·서버에만 있음·형식 오류), 항목별 선택, **명시적 승인 버튼**, `batch_id` 보존·재시도(같은 배치 재실행은 서버가 replay), 보호 항목 덮어쓰기(승인 후 `update_task`), 원본(`b-office-v1`)·백업 파일 불변.
+- 7개 파트 메모·업무·링크·모션을 모두 payload 에 담고, 승인한 항목만 보낸다.
+
+**TASK B — 쓰기 큐·데이터 손실 방지**
+- `create_task` → 메타데이터 `update_task` → (완료면) 상태 `update_task` 를 **각각 확인**한다. 후속 실패 시 큐 유지·같은 idempotency key(`v1:<localId>`) 재사용, 모든 필수 변경 전 `synced` 금지. 생성 직후 삭제는 같은 op 안에서 마무리 삭제.
+- `flushQueue` 의 `shift()` 제거. 불변 `opId` + 실행 스냅샷으로 실행 중/대기 큐를 분리하고 **완료된 opId 만** 제거한다. 실행 중 수정은 새 op 로 보존되고, 수정 op 는 실행 시점의 최신 로컬 값으로 patch 를 만든다.
+- `delete_task` 의 409/40001 을 done 으로 처리하지 않는다. 서버 변경 내용을 보여 주고 **그래도 삭제 / 서버 값 유지**를 고르게 한다. 404 는 "이미 삭제"로 구분.
+- `mergeSettings` 의 수정 시각 기반 자동 덮어쓰기 제거. `version` 비교로만 병합하고, 메모·링크·모션 차이는 사용자 선택 모달로 넘긴다. 메모 디바운스는 `visibilitychange`·`pagehide`·로그아웃에서 즉시 큐에 보존.
+- `localStorage` 저장 실패 시 `#storageWarn` 경고 + 동기화 실패 표시.
+
+**TASK C — 동기화 상태 정확성**
+- 일부 실패·잔여 큐·미해결 충돌·영구 실패가 있으면 `setLastSynced()` 를 호출하지 않는다. 마지막 동기화 시각은 실제 반영이 끝난 경우에만 갱신.
+- 네트워크 / 401·403 / 400·422(영구) / 409 를 구분. 영구 실패는 큐에서 빼고 "보낼 수 없는 변경"으로 모아 재시도·포기 선택. 네트워크 실패는 백오프 재시도.
+- 60초 주기 외 `visibilitychange`·`focus`·`online` 에서 최신 읽기 동기화(+in-flight guard, 3초 throttle). 오프라인 캐시 세션은 online 복귀 시 **소유자 재확인** 후 동기화.
+- 페이지네이션: 페이지별 `Content-Range` 총계 대조, 중복 ID 검출, 조회 중 총계 변화 감지 시 최대 3회 재조회 후 실패 처리.
+
+**TASK D — 인증·로컬 데이터 보안**
+- `state`·`session`·`queue`·`conflict`·`failed`·`migration` 키를 `b-office-v1:<종류>:<project_ref>:<user_uid>` 로 분리. 다른 계정·프로젝트로 기존 업무를 보내지 않는다.
+- 인증 성공만으로 소유자로 보지 않는다. `whoami`(있으면) 또는 `update_task(p_id=null)` 프로브로 서버 소유자 확인을 통과한 뒤에만 업무 화면을 연다. 비소유자는 안내 후 차단. 오프라인은 **이전에 확인된 범위**에 한해 캐시로 열고 그 사실을 표시.
+- 만료·무효 세션은 재로그인 화면으로 돌리고 로컬 데이터·큐는 보존. 로그아웃 시 화면·메모리 제거, `변경 보관` / `이 기기 캐시 삭제` 선택.
+- 연결 설정: 스테이징/운영 URL **허용목록 고정**, 입력 잠금, 환경 배지(`STAGING`). secret/service_role 키·비 publishable 키 차단. `DEPLOY_ENV` 가 `production` 이면 스테이징 기본값을 쓰지 않는 분기.
+
+**TASK E — 날짜·기존 기능**
+- `MM/DD` 파싱에 연도 전환(반년 넘게 과거면 다음 해), 없는 날짜(02/30)·윤년(02/29) 검증 추가. 없는 날짜는 기한 없이 제목에 보존하고 안내.
+- 기한 변경 시 `metadata.due_raw` 도 함께 갱신해 이전 값이 되살아나지 않게 했다. `due_raw` 와 `due_date` 가 어긋나면 `due_date` 를 신뢰.
+- 서버에서 `part_id` 가 바뀐 업무는 이전 파트에서 빼고 새 파트로 옮긴다.
+- 초기화는 **로컬 화면만 / 클라우드 업무까지** 두 범위로 나눠 안내한다(기본=로컬).
+- 오피스 일러스트·캐릭터·7개 파트·5개 탭 유지(회귀 검사 포함).
+
+**도구·문서**
+- `supabase/tools/browser_test_v12.py` — TASK A~E 회귀 + 실패 주입 **140/140 PASS**.
+- `supabase/tools/mock_supabase.py` — 실패 주입(`/__mock/fault`: 응답 유실·지연·401/400/409/500·페이지 증가), 비소유자 403, `whoami` 미배포 흉내, RPC 호출 기록.
+- `supabase/tools/http_security_check.html` — 검증 항목 11 대응(C8 소유자 프로브, W1 읽기·쓰기, K1 동시성, D1 비소유자, M1 합성 이관).
+- `supabase/proposals/04_owner_probe_rpc.sql` — 소유자 확인 전용 RPC **분리 제안**(01~03 재실행 아님, 미적용).
+- `docs/CEO_STAGING_TEST_GUIDE.md` — 통합 테스트 안내서(11항목, 터미널 1회, 격리 프로필).
+- 로컬에서 연 앱은 기본이 스테이징이고, 자동 테스트만 `?mock=1` 로 테스트 대역을 쓴다.
+
 ### Added (2026-11-29, V1.2 후속 개발 TASK 02~05 — 실제 HTTP 검증·프런트엔드·이관 드라이런, `dev` 전용)
 
 **스테이징 주소 정정**

@@ -82,10 +82,42 @@ python3 supabase/tools/sql_static_check.py \
 | `http_security_check.py` | 실제 HTTP 보안 검증(익명·publishable 키). secret 키 불필요 | `B_OFFICE_PUBLISHABLE_KEY=… python3 supabase/tools/http_security_check.py --url https://adqnpldmoqmzrvzjcwxl.supabase.co --json out.json` |
 | `http_security_check.html` | 대표 로그인 후 C1~C7(조회·직접 쓰기 거부·V1.4 RPC 차단·허용 RPC)을 실행하는 브라우저 패널. 비밀번호 저장 없음 | 로컬 서버로 열고 URL·키 입력 → 로그인 후 검사 |
 | `mock_supabase.py` | 프런트엔드 검증용 Supabase 테스트 대역(메모리 전용). Auth·PostgREST·RPC 응답 형태를 흉내 낸다 | `python3 supabase/tools/mock_supabase.py --port 8899` |
-| `browser_test_v12.py` | 실제 Chromium 으로 로그인·동기화·오프라인·충돌·회귀·모바일 검증(테스트 대역 사용) | `python3 supabase/tools/browser_test_v12.py` |
+| `browser_test_v12.py` | 실제 Chromium 으로 **TASK A~E 안정화 + 실패 주입** 검증(140항목, 테스트 대역 사용) | `python3 supabase/tools/browser_test_v12.py` |
 | `migration_dryrun.py` | 합성 JSON 이관 드라이런(매핑·중복·보호·재이관·원자성·충돌) | `python3 supabase/tools/migration_dryrun.py` |
 | `concurrency_driver.py` | DB 직결 없이 같은 동시성을 RPC 로 재현(대표 JWT, `--write-test`) | `B_OFFICE_STAGING_OK=1 python3 supabase/tools/concurrency_driver.py --url … --key … --write-test` |
 | `negative_tests.py` | 정적 검사기 검출력 시험(4인자 `replace`, `"char" ||`) | `python3 supabase/tools/negative_tests.py` |
 
 - `mock_supabase.py`·`browser_test_v12.py`·`migration_dryrun.py` 는 **테스트 대역**이다. 실제 스테이징·운영 DB 에 연결하지 않는다.
+- 로컬에서 연 `index.html` 은 **기본이 스테이징**이다. 테스트는 `?mock=1` 로만 `mock_supabase` 를 쓴다.
 - `browser_test_v12.py` 는 `B_OFFICE_CHROMIUM` 환경 변수로 Chromium 경로를 바꿀 수 있다(기본값은 이 작업 환경의 임시 경로).
+
+## 실패 주입 API (`mock_supabase.py`, 테스트 전용)
+
+```bash
+curl -X POST localhost:8899/__mock/fault -d '{"path":"create_task","mode":"lose_response"}'
+curl -X POST localhost:8899/__mock/fault -d '{"path":"update_task","mode":"delay:1200"}'
+curl -X POST localhost:8899/__mock/fault -d '{"path":"update_task","mode":"status:500"}'
+curl -X POST localhost:8899/__mock/faults/clear
+```
+
+| mode | 의미 |
+|---|---|
+| `lose_response` | 요청은 처리(커밋)하고 응답만 끊는다 — **응답 유실** 재현 |
+| `delay:<ms>` | 응답을 지연한다 — **큐 경합/실행 중 수정** 재현 |
+| `status:<code>` | 처리를 건너뛰고 해당 상태(400/401/403/409/500)를 돌려준다 |
+| `grow` (`/rest/v1/tasks`) | 응답 후 행 1건을 추가한다 — **페이지네이션 중 데이터 변경** 재현 |
+
+그 밖에 검사용: `/__mock/bump`(업무 version·제목 변경), `/__mock/bump_setting`(설정 version·값 변경),
+`/__mock/move_task`(part_id 변경), `/__mock/rpc`(호출 기록), `/__mock/reset`.
+
+## `browser_test_v12.py` 검증 범위 (140항목)
+
+| TASK | 대표 검증 |
+|---|---|
+| A | 최초 로그인 자동 업로드 0, 원본 불변, 미리보기 건수, 항목별 선택, 신규 8→7건 반영, 7개 메모·링크·모션 보존, 응답 유실 후 같은 `batch_id` 재시도, 보호 항목 덮어쓰기, 서버에만 있는 업무 삭제, 형식 오류 제외 |
+| B | 생성 2단계(메타데이터·완료) 확인, 응답 유실에도 1건·같은 idempotency key, 후속 실패 시 큐 유지·`synced` 금지, 연속 수정 경합, 생성 직후 삭제, localStorage 실패 경고, 삭제 충돌(그래도 삭제/서버 유지), 메모 버전 충돌, 디바운스 이탈·로그아웃 flush |
+| C | 저장 완료 표시 조건, 400 영구 실패 무한 재시도 금지, 오프라인 큐·캐시 재개, online 재확인, 401 재로그인, 1,005행 페이지네이션·총계 대조·드리프트 재조회 |
+| D | 범위 키(UID), 소유자 검증, 비소유자 차단, secret/service_role 키 차단, 허용목록 URL, 만료 세션, 로그아웃(보관/캐시 삭제) |
+| E | MM/DD 연도 전환·02/30·윤년, 없는 날짜는 제목 보존, due_raw 일관성, part_id 정규화, 초기화 범위(로컬/클라우드), 일러스트·캐릭터·7파트·5탭 |
+
+정적 검사(`sql_static_check.py`)·음성 시험(`negative_tests.py`)·이관 드라이런(`migration_dryrun.py`)은 별도로 실행한다.

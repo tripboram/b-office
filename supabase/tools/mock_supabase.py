@@ -50,7 +50,28 @@ STORE = {
     "settings": [],        # dict rows
     "batches": {},         # (owner,batch) -> {hash, ...}
     "log": [],
+    "faults": [],          # 실패 주입 지시(테스트 전용)
+    "rpc": [],             # RPC 호출 기록(테스트 검증용)
+    "counters": {"update_task": 0},
 }
+
+
+def take_fault(path: str):
+    """경로에 맞는 실패 주입 1건을 꺼낸다(선입선출)."""
+    with LOCK:
+        for i, f in enumerate(STORE["faults"]):
+            if f.get("path") and f["path"] in path:
+                if f.get("skip", 0) > 0:
+                    f["skip"] -= 1
+                    continue
+                STORE["faults"].pop(i)
+                return dict(f)
+    return None
+
+
+def add_fault(f):
+    with LOCK:
+        STORE["faults"].append(dict(f))
 
 
 def now() -> str:
@@ -249,7 +270,31 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
         self.send_header("Access-Control-Expose-Headers", "Content-Range, Content-Length")
 
+    def _start_fault(self, path: str):
+        self._fault = take_fault(path)
+        self._lose = False
+        f = self._fault
+        if not f:
+            return None
+        mode = f.get("mode", "")
+        if mode.startswith("delay:"):
+            time.sleep(float(mode.split(":", 1)[1]) / 1000.0)
+            return None
+        if mode == "lose_response":
+            self._lose = True          # 효과는 적용하고 응답만 끊는다
+            return None
+        if mode.startswith("status:"):
+            code = int(mode.split(":", 1)[1])
+            payload = {"code": "40001" if code == 409 else ("42501" if code in (401, 403) else "22023"),
+                       "message": "injected failure " + mode}
+            return (code, payload)
+        return None
+
     def _send(self, status: int, body=None, extra=None):
+        if getattr(self, "_lose", False):
+            self._lose = False
+            self.close_connection = True
+            return
         data = b""
         if body is not None:
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -284,11 +329,22 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         path = u.path
+        forced = self._start_fault(path)
+        if forced:
+            return self._send(forced[0], forced[1])
 
         if path == "/__mock/state":
             with LOCK:
                 return self._send(200, {"tasks": STORE["tasks"], "settings": STORE["settings"],
-                                        "batches": {str(k): v for k, v in STORE["batches"].items()}})
+                                        "batches": {str(k): v for k, v in STORE["batches"].items()},
+                                        "rpc": STORE["rpc"], "faults": STORE["faults"]})
+        if path == "/__mock/rpclog":
+            with LOCK:
+                return self._send(200, STORE["rpc"])
+        if path == "/__mock/rpc_clear":
+            with LOCK:
+                STORE["rpc"] = []
+            return self._send(200, {"ok": True})
         if path == "/__mock/ping":
             return self._send(200, {"ok": True})
 
@@ -333,7 +389,18 @@ class Handler(BaseHTTPRequestHandler):
                     extra["Content-Range"] = f"{offset}-{offset + len(page) - 1}/{total}"
                 else:
                     extra["Content-Range"] = f"*/{total}"
-            return self._send(200, page, extra)
+            self._send(200, page, extra)
+            if self._fault and self._fault.get("mode") == "grow":
+                with LOCK:
+                    STORE["tasks"].append({
+                        "id": new_id(), "_owner": owner, "legacy_id": "drift-" + new_id()[:6],
+                        "part_id": "LAB", "title": "drift row", "detail": None, "status": "open",
+                        "priority": 2, "assignee": "pickle", "due_date": None, "completed_at": None,
+                        "done_changed_at": None, "source": "web", "idempotency_key": None,
+                        "user_edited": False, "user_modified_at": None, "metadata": {},
+                        "version": 1, "created_at": now(), "updated_at": now(), "deleted_at": None,
+                    })
+            return None
         if path == "/rest/v1/settings":
             if not owner:
                 return self._send(401, {"code": "42501", "message": "permission denied for table settings"})
@@ -350,6 +417,9 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path
         q = parse_qs(u.query)
         body = self._body()
+        forced = self._start_fault(path)
+        if forced:
+            return self._send(forced[0], forced[1])
 
         if path == "/__mock/bump":
             tid = (q.get("task_id") or [""])[0]
@@ -365,8 +435,44 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/__mock/reset":
             with LOCK:
-                STORE.update({"tasks": [], "settings": [], "batches": {}})
+                STORE.update({"tasks": [], "settings": [], "batches": {}, "faults": [], "rpc": [],
+                              "counters": {"update_task": 0}})
             return self._send(200, {"ok": True})
+
+        if path == "/__mock/fault":
+            add_fault(body or {})
+            return self._send(200, {"ok": True, "faults": len(STORE["faults"])})
+
+        if path == "/__mock/faults/clear":
+            with LOCK:
+                STORE["faults"] = []
+            return self._send(200, {"ok": True})
+
+        if path == "/__mock/move_task":
+            tid = (q.get("task_id") or [""])[0]
+            part = (q.get("part") or ["BRAND"])[0].upper()
+            with LOCK:
+                row = find_row(STORE["tasks"], tid)
+                if not row:
+                    return self._send(404, {"error": "no task"})
+                row["part_id"] = part
+                row["version"] += 1
+                row["updated_at"] = now()
+                row["user_edited"] = True
+            return self._send(200, task_public(row))
+
+        if path == "/__mock/bump_setting":
+            key = (q.get("key") or [""])[0]
+            text = (q.get("text") or [""])[0]
+            with LOCK:
+                row = next((x for x in STORE["settings"] if x["key"] == key), None)
+                if row:
+                    row["version"] += 1
+                    row["value"] = {"text": text}
+                    row["updated_at"] = now()
+                    row["user_edited"] = True
+                    return self._send(200, setting_public(row))
+            return self._send(404, {"error": "no setting"})
 
         if path == "/__mock/seed_task":
             with LOCK:
@@ -432,10 +538,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def _rpc(self, fn, body):
         owner = user_from_headers(self.headers)
+        with LOCK:
+            STORE["rpc"].append({"fn": fn, "body": body, "user": owner})
+        if fn == "whoami":
+            # 배포되지 않은 상태를 흉내 낸다(클라이언트는 기존 RPC 확인으로 넘어간다).
+            return self._send(404, {"code": "PGRST202", "message": "Could not find the function public.whoami"})
         if fn in ("claim_approval", "complete_approval", "reconcile_stale_executions"):
             return self._send(403, {"code": "42501", "message": "permission denied for function " + fn})
         if not owner:
             return self._send(401, {"code": "42501", "message": "permission denied"})
+        # private.app_owners 에 없는 사용자 = 실서버의 assert_human_owner() 실패
+        if owner != OWNER_ID:
+            return self._send(403, {"code": "42501", "message": "owner_only"})
         with LOCK:
             if fn == "create_task":
                 part = body.get("p_part_id")
@@ -457,6 +571,9 @@ class Handler(BaseHTTPRequestHandler):
                 STORE["tasks"].append(row)
                 return self._send(200, task_public(row))
             if fn == "update_task":
+                if body.get("p_id") is None:
+                    return self._send(400, {"code": "22023", "message": "invalid_id"})
+                STORE["counters"]["update_task"] += 1
                 row = find_row(STORE["tasks"], body.get("p_id"))
                 if not row or row["_owner"] != owner or row.get("deleted_at"):
                     return self._send(404, {"code": "P0002", "message": "not_found"})
@@ -479,6 +596,8 @@ class Handler(BaseHTTPRequestHandler):
                 row["user_modified_at"] = now()
                 return self._send(200, task_public(row))
             if fn == "delete_task":
+                if body.get("p_id") is None:
+                    return self._send(400, {"code": "22023", "message": "invalid_id"})
                 row = find_row(STORE["tasks"], body.get("p_id"))
                 if not row or row["_owner"] != owner or row.get("deleted_at"):
                     return self._send(404, {"code": "P0002", "message": "not_found"})

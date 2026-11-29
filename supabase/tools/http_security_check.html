@@ -88,6 +88,15 @@
       <div><label for="pw">비밀번호</label>
         <input id="pw" type="password" autocomplete="current-password"></div>
     </div>
+    <div class="grid" style="margin-top:12px">
+      <div><label for="otherEmail">비소유자 계정 이메일 (선택)</label>
+        <input id="otherEmail" type="email" placeholder="other@example.com" autocomplete="off"></div>
+      <div><label for="otherPw">비소유자 비밀번호 (선택)</label>
+        <input id="otherPw" type="password" autocomplete="off"></div>
+    </div>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12.5px;color:var(--muted)">
+      <input type="checkbox" id="synthetic"> 합성 이관(업무 2건) 실행 — 스테이징에 합성 행이 생깁니다
+    </label>
     <div class="row">
       <button class="primary" id="btnLogin">로그인 후 검사</button>
       <button class="soft" id="btnLogout">로그아웃 확인</button>
@@ -96,7 +105,28 @@
   </section>
 
   <section class="card">
-    <h2>3. 결과</h2>
+    <h2>3. 검증 항목 11 — 어디서 확인하나</h2>
+    <p class="note">이 패널은 HTTP 로 확인 가능한 항목을 실행한다. 앱 화면이 필요한 항목은 <code>docs/CEO_STAGING_TEST_GUIDE.md</code>의 같은 번호를 따른다.</p>
+    <div style="overflow:auto"><table>
+      <thead><tr><th style="width:36px">#</th><th>항목</th><th style="width:200px">확인 방법</th><th style="width:90px">도구</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>실제 대표 로그인</td><td>대표 계정으로 로그인</td><td>L0</td></tr>
+        <tr><td>2</td><td>C1~C7 (조회·직접 쓰기 거부·V1.4 차단·허용 RPC)</td><td>로그인 후 자동</td><td>C1~C7</td></tr>
+        <tr><td>3</td><td>비소유자 차단</td><td>다른 계정 입력 후 RPC 호출</td><td>D1</td></tr>
+        <tr><td>4</td><td>읽기·쓰기 왕복</td><td>설정 1건 쓰고 다시 읽기</td><td>W1</td></tr>
+        <tr><td>5</td><td>동시성(낙관적 잠금)</td><td>같은 version 으로 동시 갱신 2건</td><td>K1</td></tr>
+        <tr><td>6</td><td>합성 이관</td><td>합성 배치 실행·재실행(replay)</td><td>M1</td></tr>
+        <tr><td>7</td><td>승인 절차</td><td>앱 이전 검토 → 승인 → 반영</td><td>안내서 7</td></tr>
+        <tr><td>8</td><td>큐 경합</td><td>연속 수정·생성 직후 삭제</td><td>안내서 8</td></tr>
+        <tr><td>9</td><td>네트워크 장애·응답 유실</td><td>오프라인 전환·재접속</td><td>안내서 9</td></tr>
+        <tr><td>10</td><td>로그아웃·재로그인</td><td>로그아웃 후 세션 폐기 확인</td><td>L1~L3</td></tr>
+        <tr><td>11</td><td>모바일 Safari</td><td>iPhone 실기에서 5탭·7파트·이전 시트</td><td>안내서 11</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="card">
+    <h2>4. 결과</h2>
     <p class="note" id="sum">아직 실행하지 않았습니다. SKIP 은 통과가 아닙니다 — 보고서에 미검증으로 적습니다.</p>
     <div style="overflow:auto"><table>
       <thead><tr><th style="width:52px">ID</th><th style="width:108px">영역</th><th>검사</th><th style="width:170px">기대</th><th style="width:64px">결과</th><th>실제</th></tr></thead>
@@ -363,6 +393,84 @@
       step(function () {
         return req("/rest/v1/rpc/upsert_setting", { method: "POST", token: tok, body: { p_key: "http.check", p_value: { ok: true } } }).then(function (r) {
           add("C7", "소유자", "허용 RPC 실행(upsert_setting)", "200", r.status === 200 ? "PASS" : "FAIL", r.status, short(r.text));
+        });
+      });
+      step(function () {
+        return req("/rest/v1/rpc/update_task", { method: "POST", token: tok, body: { p_id: null, p_expected_version: 1, p_patch: {} } }).then(function (r) {
+          var d = r.data || {};
+          var ok = r.status === 400 && (d.code === "22023" || /invalid_id/.test(r.text || ""));
+          var notOwner = r.status === 403 || d.code === "42501";
+          add("C8", "소유자", "소유자 확인(쓰기 없는 RPC 프로브)", "400 · 22023", notOwner ? "FAIL" : (ok ? "PASS" : "SKIP"), r.status, short(r.text));
+        });
+      });
+      step(function () {
+        var probe = { at: new Date().toISOString() };
+        return req("/rest/v1/rpc/upsert_setting", { method: "POST", token: tok, body: { p_key: "http.check", p_value: probe } })
+          .then(function (r) {
+            if (r.status !== 200) { add("W1", "읽기·쓰기", "설정 쓰기→읽기", "200 + 값 일치", "FAIL", r.status, short(r.text)); return; }
+            return req("/rest/v1/settings?key=eq.http.check&select=key,value,version", { token: tok }).then(function (r2) {
+              var row = r2.data && r2.data[0];
+              var same = row && row.value && row.value.at === probe.at;
+              add("W1", "읽기·쓰기", "설정 쓰기→읽기", "200 + 값 일치", same ? "PASS" : "FAIL", r2.status,
+                row ? ("version=" + row.version) : short(r2.text));
+            });
+          });
+      });
+      step(function () {
+        return req("/rest/v1/settings?key=eq.http.check&select=key,version", { token: tok }).then(function (r) {
+          var v = r.data && r.data[0] && r.data[0].version;
+          if (!v) { add("K1", "동시성", "같은 version 동시 갱신", "200 1 · 409 1", "SKIP", r.status, "기준 행 없음(W1 먼저)"); return; }
+          function race(n) {
+            return req("/rest/v1/rpc/upsert_setting", { method: "POST", token: tok,
+              body: { p_key: "http.check", p_value: { race: n }, p_expected_version: v } });
+          }
+          return Promise.all([race(1), race(2)]).then(function (rs) {
+            var okN = rs.filter(function (x) { return x.status === 200; }).length;
+            var confN = rs.filter(function (x) { return x.status === 409 || (x.data && x.data.code === "40001"); }).length;
+            add("K1", "동시성", "같은 version 동시 갱신", "200 1건 · 409 1건",
+              (okN === 1 && confN === 1) ? "PASS" : "FAIL", rs.map(function (x) { return x.status; }).join("/"),
+              short(rs.map(function (x) { return x.text; }).join(" | "), 220));
+          });
+        });
+      });
+      step(function () {
+        var oe = $("otherEmail").value.trim(), opw = $("otherPw").value;
+        if (!oe || !opw) { add("D1", "비소유자", "비소유자 RPC 차단", "403 · 42501", "SKIP", null, "다른 계정을 입력하면 검사합니다"); return; }
+        return fetch(base() + "/auth/v1/token?grant_type=password", {
+          method: "POST", headers: { "apikey": key(), "Content-Type": "application/json" },
+          body: JSON.stringify({ email: oe, password: opw })
+        }).then(function (res) { return res.text().then(function (t) { return { status: res.status, text: t, data: (function () { try { return JSON.parse(t); } catch (e) { return null; } })() }; }); })
+          .then(function (r) {
+            if (!r.data || !r.data.access_token) { add("D1", "비소유자", "비소유자 로그인", "200", "FAIL", r.status, short(r.text)); return; }
+            return req("/rest/v1/rpc/update_task", { method: "POST", token: r.data.access_token,
+              body: { p_id: null, p_expected_version: 1, p_patch: {} } }).then(function (x) {
+              var d = x.data || {};
+              var notOwner = x.status === 403 || d.code === "42501";
+              add("D1", "비소유자", "비소유자 RPC 차단", "403 · 42501", notOwner ? "PASS" : "FAIL", x.status, short(x.text));
+            });
+          });
+      });
+      step(function () {
+        if (!$("synthetic").checked) {
+          add("M1", "합성 이관", "합성 배치 실행·재실행", "inserted=2 · replayed=true", "SKIP", null, "체크하면 실행(합성 업무 2건 생성)");
+          return;
+        }
+        var batch = "http-check-" + Date.now().toString(36);
+        var payload = { schema_version: 1, tasks: [
+            { legacy_id: "http-check-1", part_id: "CHIEF", title: "합성 점검 업무 1", due_raw: null, due_date: null, status: "open", done_source: "http-check", metadata: {} },
+            { legacy_id: "http-check-2", part_id: "LAB", title: "합성 점검 업무 2", due_raw: null, due_date: null, status: "open", done_source: "http-check", metadata: {} }
+          ], memos: {}, links: {}, motion: true };
+        function send() {
+          return req("/rest/v1/rpc/import_local_backup", { method: "POST", token: tok,
+            body: { p_batch_id: batch, p_payload: payload } });
+        }
+        return send().then(function (r1) {
+          return send().then(function (r2) {
+            var ok = r1.status === 200 && r1.data && r1.data.inserted === 2 &&
+                     r2.status === 200 && r2.data && r2.data.replayed === true;
+            add("M1", "합성 이관", "합성 배치 실행·재실행", "inserted=2 · replayed=true", ok ? "PASS" : "FAIL",
+              r1.status + "/" + r2.status, short(JSON.stringify(r1.data) + " | " + JSON.stringify(r2.data), 220));
+          });
         });
       });
       return chain;

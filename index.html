@@ -26,6 +26,7 @@
     --font:"Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   }
   *{box-sizing:border-box}
+  [hidden]{display:none !important}
   html,body{margin:0;padding:0}
   body{
     background:var(--bg); color:var(--ink); font-family:var(--font);
@@ -543,6 +544,46 @@
     .card-desc{display:none}
     .pin{width:28px;height:28px}
   }
+
+  /* ---------- V1.2 안정화: 상태·이전·확인 ---------- */
+  .env{
+    flex:0 0 auto; padding:5px 9px; border-radius:999px; border:1px solid #dbe3ee; background:#f2f5f9;
+    font-size:9.5px; font-weight:800; letter-spacing:.12em; color:#475569;
+  }
+  .warnbar{
+    margin:10px 0 0; padding:10px 12px; border-radius:12px; border:1px solid #f3ddc2;
+    background:#fdf3e7; color:#7a4a12; font-size:12px; font-weight:600;
+  }
+  .migbar{
+    display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+    margin:0 0 14px; padding:12px 14px; border-radius:14px;
+    border:1px solid #dbe3ee; background:#f7f9fc; font-size:12.5px; color:#334155;
+  }
+  .migbar span.t{flex:1 1 240px; min-width:0}
+  .mig-sec{margin:14px 0 6px; padding-top:10px; border-top:1px solid var(--line-soft)}
+  .mig-sec h4{margin:0 0 4px; font-size:12.5px}
+  .mig-sec .hint{margin:0 0 6px; font-size:11.5px; color:var(--muted)}
+  .mig-row{display:flex; align-items:flex-start; gap:8px; padding:6px 0; font-size:12.5px}
+  .mig-row input{margin-top:3px}
+  .mig-row .t{flex:1 1 auto; min-width:0; word-break:break-word}
+  .mig-item{padding:8px 0; border-bottom:1px dashed var(--line-soft); font-size:12.5px}
+  .mig-item b{display:block; margin-bottom:2px}
+  .mig-vals{color:var(--muted); font-size:11.5px; margin:2px 0 5px; word-break:break-word}
+  .mig-radio{display:inline-flex; align-items:center; gap:5px; margin-right:12px; font-size:12px}
+  .mig-bad{color:#b42318; font-size:11.5px; margin:3px 0}
+  .cf-head{font-size:12px; letter-spacing:.02em; margin:14px 0 6px; color:#475569}
+  .cf-head:first-child{margin-top:0}
+  .boot{position:fixed; inset:0; z-index:120; display:grid; place-items:center; background:var(--bg)}
+  .boot .box{display:grid; place-items:center; gap:12px; color:var(--muted); font-size:13px}
+  .auth-notice{
+    margin:0 0 12px; padding:10px 12px; border-radius:10px; border:1px solid #f3ddc2;
+    background:#fdf3e7; color:#7a4a12; font-size:12.5px; font-weight:600;
+  }
+  .auth-notice[hidden]{display:none}
+  .reset-opt{display:flex; gap:9px; align-items:flex-start; padding:10px 0; border-bottom:1px dashed var(--line-soft); font-size:12.5px}
+  .reset-opt input{margin-top:3px}
+  .reset-opt b{display:block; font-size:13px}
+  .reset-opt span{color:var(--muted)}
   @media (prefers-reduced-motion:reduce){
     *{animation-duration:.001ms !important; animation-iteration-count:1 !important; transition-duration:.001ms !important}
   }
@@ -562,6 +603,7 @@
     <button class="sync" id="syncBtn" type="button" data-state="idle" title="클릭하면 지금 동기화합니다">
       <span class="sdot" aria-hidden="true"></span><span class="lbl" id="syncLabel">동기화</span><time id="syncTime"></time>
     </button>
+    <span class="env" id="envBadge">STAGING</span>
     <span class="live"><i aria-hidden="true"></i>LIVE</span>
     <button class="btn ghost logout-btn" id="btnLogout" type="button">로그아웃</button>
   </div>
@@ -580,8 +622,15 @@
 <main class="wrap">
 
   <div class="syncbar" id="syncBar" hidden>
-    <span id="syncBarText"><b>동기화 충돌</b> — 확인이 필요한 항목이 있습니다.</span>
+    <span id="syncBarText"><b>확인 필요</b> — 확인이 필요한 항목이 있습니다.</span>
     <button class="btn small" id="syncBarOpen" type="button">확인</button>
+  </div>
+  <div class="warnbar" id="storageWarn" role="alert" hidden></div>
+
+  <div class="migbar" id="migrationBanner" hidden>
+    <span class="t" id="migrationBannerText"></span>
+    <button class="btn small primary" id="migrationBannerOpen" type="button">이전 검토</button>
+    <button class="btn small ghost" id="migrationBannerLater" type="button">나중에</button>
   </div>
 
   <!-- ============ OFFICE ============ -->
@@ -735,7 +784,9 @@
       <div><b>B. Office</b><span>B. Headquarters · 대표 전용</span></div>
     </div>
     <h2>로그인</h2>
-    <p class="auth-lead">대표 계정으로만 들어갈 수 있습니다.<br>업무 데이터는 로그인한 뒤에만 불러옵니다.</p>
+    <p class="auth-lead">대표 계정으로만 들어갈 수 있습니다.<br>업무 데이터는 로그인과 소유자 확인 뒤에만 불러옵니다.</p>
+    <p class="auth-notice" id="authNotice" role="alert" hidden></p>
+    <button class="btn" id="authRetry" type="button" hidden>다시 연결</button>
     <form id="loginForm" novalidate>
       <label for="loginEmail">이메일</label>
       <input id="loginEmail" type="email" inputmode="email" autocomplete="username" spellcheck="false" required>
@@ -744,16 +795,20 @@
       <div class="auth-err" id="loginErr" hidden role="alert"></div>
       <button class="btn primary" id="loginBtn" type="submit">로그인</button>
     </form>
-    <details id="connBox" open>
-      <summary>연결 설정 · 스테이징</summary>
-      <label for="cfgUrl">Supabase URL</label>
-      <input id="cfgUrl" type="text" inputmode="url" spellcheck="false" autocomplete="off" placeholder="https://<ref>.supabase.co">
-      <label for="cfgKey">Publishable 키</label>
-      <input id="cfgKey" type="text" spellcheck="false" autocomplete="off" placeholder="sb_publishable_…">
-      <p class="hint">publishable 키는 공개 가능한 키입니다. secret(service_role) 키·DB 비밀번호는 넣지 마세요.</p>
+    <details id="connBox">
+      <summary>연결 정보 · <b id="connEnvLabel">STAGING</b></summary>
+      <label for="cfgUrl">서버 (고정)</label>
+      <input id="cfgUrl" type="text" readonly autocomplete="off" spellcheck="false">
+      <label for="cfgKey">Publishable 키 (고정)</label>
+      <input id="cfgKey" type="text" readonly autocomplete="off" spellcheck="false">
+      <p class="hint">주소·키는 허용목록에 있는 값만 쓸 수 있고 직접 입력할 수 없습니다. secret(service_role) 키·DB 비밀번호는 저장하지 않습니다.</p>
     </details>
     <p class="auth-foot">로그인하면 이 브라우저에 세션이 저장되고,<br>다음 방문부터 바로 열립니다.</p>
   </div>
+</div>
+
+<div class="boot" id="bootScreen" hidden>
+  <div class="box"><span class="auth-spin" aria-hidden="true"></span><p id="bootText">연결과 소유자를 확인하는 중…</p></div>
 </div>
 
 <!-- ============ 충돌 확인 (V1.2) ============ -->
@@ -775,6 +830,92 @@
       <div class="copy-row">
         <button class="btn" id="conflictAllServer" type="button">모두 서버 값 사용</button>
         <button class="btn primary" id="conflictAllMine" type="button">모두 내 값 유지</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ============ 데이터 이전 (검토 후 승인) ============ -->
+<div class="backdrop" id="migrateModal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="migTitle" style="max-width:640px">
+    <div class="sheet-head" style="--a:#0f172a">
+      <div class="avatar" style="background:#eef1f5;color:#1e293b">⇄</div>
+      <div style="min-width:0">
+        <p class="m-code">MIGRATE</p>
+        <h2 class="m-name" id="migTitle">데이터 이전 — 검토 후 승인</h2>
+        <p class="m-sub" id="migSub">원본과 백업 파일은 그대로 두고, 승인한 항목만 서버로 보냅니다.</p>
+      </div>
+      <button class="x" id="migClose" type="button" aria-label="닫기">✕</button>
+    </div>
+    <div class="sheet-body">
+      <div id="migStepSource">
+        <p class="lead">어떤 데이터를 검토할까요? 서버의 현재 내용과 항목별로 비교합니다.</p>
+        <button class="btn primary" id="migSrcLegacy" type="button">이 브라우저의 예전 데이터</button>
+        <button class="btn" id="migSrcFile" type="button">백업 파일 선택</button>
+        <input type="file" id="migFile" accept="application/json,.json" class="sr" />
+        <p class="hint" id="migLegacyInfo"></p>
+      </div>
+      <div id="migStepPreview" hidden>
+        <p class="sum" id="migSummary"></p>
+        <div id="migLists"></div>
+      </div>
+      <div id="migStepApply" hidden>
+        <p id="migApplyMsg" class="hint"></p>
+        <button class="btn primary" id="migRetry" type="button" hidden>같은 배치로 다시 시도</button>
+      </div>
+    </div>
+    <div class="sheet-foot">
+      <div class="copy-row">
+        <button class="btn" id="migCancel" type="button">닫기</button>
+        <button class="btn primary" id="migApply" type="button" disabled>승인하고 서버에 반영</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 초기화 ============ -->
+<div class="backdrop" id="resetModal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="resetTitle" style="max-width:520px">
+    <div class="sheet-head" style="--a:#b42318">
+      <div class="avatar" style="background:#fdeceb;color:#b42318">↺</div>
+      <div style="min-width:0">
+        <p class="m-code">RESET</p>
+        <h2 class="m-name" id="resetTitle">초기화 범위 선택</h2>
+        <p class="m-sub" id="resetMsg"></p>
+      </div>
+      <button class="x" id="resetCancel" type="button" aria-label="닫기">✕</button>
+    </div>
+    <div class="sheet-body">
+      <label class="reset-opt"><input type="radio" name="resetMode" value="local" checked>
+        <span><b>이 기기 화면만 초기화</b><span>서버 업무는 그대로 남고 다음 동기화에서 다시 내려옵니다.</span></span></label>
+      <label class="reset-opt"><input type="radio" name="resetMode" value="cloud">
+        <span><b>클라우드 업무까지 삭제</b><span>서버 업무를 모두 삭제 요청합니다. 되돌리려면 별도 복구 절차가 필요합니다.</span></span></label>
+    </div>
+    <div class="sheet-foot">
+      <div class="copy-row">
+        <button class="btn primary" id="resetConfirm" type="button">선택한 범위로 초기화</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 로그아웃 ============ -->
+<div class="backdrop" id="logoutModal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="logoutTitle" style="max-width:480px">
+    <div class="sheet-head" style="--a:#475569">
+      <div class="avatar" style="background:#eef1f5;color:#334155">⏏</div>
+      <div style="min-width:0">
+        <p class="m-code">SESSION</p>
+        <h2 class="m-name" id="logoutTitle">로그아웃</h2>
+        <p class="m-sub" id="logoutMsg"></p>
+      </div>
+      <button class="x" id="logoutCancel" type="button" aria-label="닫기">✕</button>
+    </div>
+    <div class="sheet-foot">
+      <div class="copy-row">
+        <button class="btn" id="logoutKeep" type="button">로그아웃 (변경 보관)</button>
+        <button class="btn primary" id="logoutWipe" type="button">로그아웃 + 이 기기 캐시 삭제</button>
       </div>
     </div>
   </div>
@@ -1006,7 +1147,108 @@
     "설명보다 바로 쓸 수 있는 최종본을 먼저 준다."
   ];
 
-  var KEY = "b-office-v1";
+  /* =========================================================
+     저장 키 — (project_ref, user_uid) 단위 격리 (TASK D)
+     V1.1 원본 localStorage(b-office-v1)는 읽기 전용으로만 참조한다(불변 보존).
+     ========================================================= */
+  var LEGACY_STATE_KEY = "b-office-v1";
+  var CFG_KEY = "b-office-cloud-config-v1";
+  var K_SESSION = "b-office-v1:session:";
+  var K_STATE = "b-office-v1:state:";
+  var K_QUEUE = "b-office-v1:queue:";
+  var K_CONFLICT = "b-office-v1:conflict:";
+  var K_FAILED = "b-office-v1:failed:";
+  var K_MIGRATION = "b-office-v1:migration:";
+  var K_SCOPES = "b-office-v1:scopes";
+  var K_LAST = "b-office-v1:last-session";
+  var PAGE_SIZE = 1000;
+
+  /* =========================================================
+     연결 설정 — 허용목록 고정 (TASK D)
+     DEPLOY_ENV 를 "production" 으로 바꾼 배포에서는 스테이징 기본값을 쓰지 않는다.
+     ========================================================= */
+  var DEPLOY_ENV = "staging";
+  var LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  // 로컬 페이지에서도 기본은 스테이징이다. 자동 테스트만 ?mock=1 로 테스트 대역을 쓴다.
+  var USE_MOCK = LOOPBACK && /[?&]mock=1/.test(location.search);
+  var LOCAL_DEFAULT = { url: "http://127.0.0.1:8899", key: "sb_publishable_test_key_for_local_mock" };
+  var ALLOWED_URLS = {
+    staging: ["https://adqnpldmoqmzrvzjcwxl.supabase.co"],
+    production: []                 // 운영 배포 시 운영 URL만 이 배열에 넣는다(스테이징 값 제거)
+  };
+  var CLOUD_DEFAULT = USE_MOCK
+    ? LOCAL_DEFAULT                                        // 자동 테스트용 테스트 대역(?mock=1)
+    : (DEPLOY_ENV === "production")
+      ? { url: (ALLOWED_URLS.production[0] || ""), key: "" }
+      : { url: ALLOWED_URLS.staging[0], key: "sb_publishable_Ecl2i4qqKmb9C1nOR325wg_IG6g0S4L" };
+
+  function normalizeUrl(u) { return String(u || "").trim().replace(/\/+$/, ""); }
+
+  function projectRefOf(u) {
+    var m = /^https:\/\/([a-z0-9-]+)\.supabase\.co$/i.exec(normalizeUrl(u));
+    return m ? m[1] : "";
+  }
+
+  function decodeJwt(token) {
+    try {
+      var part = String(token || "").split(".")[1];
+      if (!part) return null;
+      part = part.replace(/-/g, "+").replace(/_/g, "/");
+      while (part.length % 4) part += "=";
+      return JSON.parse(atob(part));
+    } catch (e) { return null; }
+  }
+
+  /* 입력한 URL·키를 검증한다. 임의 주소로 토큰을 보내지 않기 위한 유일한 통로. */
+  function validateConnection(url, key) {
+    var u = normalizeUrl(url), k = String(key || "").trim();
+    var allowed = ALLOWED_URLS[DEPLOY_ENV] || [];
+    var every = (ALLOWED_URLS.staging || []).concat(ALLOWED_URLS.production || []);
+    if (!u) return { ok: false, error: "서버 주소가 설정되지 않았습니다." };
+    // 로컬에서 연 테스트 페이지에 한해 loopback 주소만 허용한다(배포 페이지에서는 적용되지 않음).
+    var loop = USE_MOCK ? /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.exec(u) : null;
+    if (loop) {
+      if (/sb_secret_|service_role|secret[_-]?key/i.test(k)) {
+        return { ok: false, error: "secret(service_role) 키는 넣을 수 없습니다." };
+      }
+      return { ok: true, url: u, key: k, env: "local", projectRef: "local" + (loop[2] || "") };
+    }
+    if (allowed.indexOf(u) < 0) {
+      return { ok: false, error: every.indexOf(u) >= 0
+        ? ("이 배포에서는 " + DEPLOY_ENV + " 서버만 사용할 수 있습니다.")
+        : "허용되지 않은 서버 주소입니다. 스테이징/운영 주소만 사용할 수 있습니다." };
+    }
+    if (!k) return { ok: false, error: "publishable 키가 없습니다." };
+    if (/sb_secret_|service_role|secret[_-]?key/i.test(k)) {
+      return { ok: false, error: "secret(service_role) 키는 넣을 수 없습니다. publishable 키만 사용합니다." };
+    }
+    if (/^ey[A-Za-z0-9_-]+\./.test(k)) {
+      var payload = decodeJwt(k);
+      if (!payload || payload.role !== "anon") {
+        return { ok: false, error: "이 키는 공개용(anon) 키가 아닙니다." };
+      }
+    } else if (!/^sb_publishable_/.test(k)) {
+      return { ok: false, error: "publishable 키(sb_publishable_…) 형식이 아닙니다." };
+    }
+    return { ok: true, url: u, key: k, env: DEPLOY_ENV, projectRef: projectRefOf(u) };
+  }
+
+  function cfg() {
+    var stored = null;
+    try { stored = JSON.parse(localStorage.getItem(CFG_KEY) || "null"); } catch (e) { stored = null; }
+    var v = validateConnection((stored && stored.url) || CLOUD_DEFAULT.url,
+                               (stored && stored.key) || CLOUD_DEFAULT.key);
+    if (!v.ok) v = validateConnection(CLOUD_DEFAULT.url, CLOUD_DEFAULT.key);
+    if (!v.ok) return { url: "", key: "", env: DEPLOY_ENV, projectRef: "" };
+    return { url: v.url, key: v.key, env: v.env, projectRef: v.projectRef };
+  }
+
+  function saveCfg(url, key) {
+    var v = validateConnection(url, key);
+    if (!v.ok) return v;
+    try { localStorage.setItem(CFG_KEY, JSON.stringify({ url: v.url, key: v.key })); } catch (e) {}
+    return v;
+  }
 
   /* =========================================================
      상태 저장
@@ -1021,9 +1263,13 @@
       meta: {
         schemaVersion: 2,
         lastSyncedAt: null,
-        initialPushDone: false,
+        lastSyncOkAt: null,
+        ownerVerifiedAt: null,
+        ownerUid: null,
         settingVersions: {},
-        settingChangedAt: {}
+        settingChangedAt: {},
+        migrationDone: null,
+        seeded: false
       }
     };
     PARTS.forEach(function (p) {
@@ -1031,7 +1277,7 @@
         memo: "",
         tasks: p.tasks.map(function (t, i) {
           return { id: p.id + "-" + i, text: t.text, due: t.due || "", done: false,
-            dbId: null, version: 0, sync: "local" };
+            dbId: null, version: 0, sync: "local", metadata: {} };
         })
       };
     });
@@ -1042,14 +1288,19 @@
     if (!saved || typeof saved !== "object") return def;
     if (typeof saved.motion === "boolean") def.motion = saved.motion;
     if (saved.meta && typeof saved.meta === "object") {
-      if (typeof saved.meta.lastSyncedAt === "string") def.meta.lastSyncedAt = saved.meta.lastSyncedAt;
-      if (saved.meta.initialPushDone === true) def.meta.initialPushDone = true;
+      ["lastSyncedAt", "lastSyncOkAt", "ownerVerifiedAt", "ownerUid"].forEach(function (k) {
+        if (typeof saved.meta[k] === "string") def.meta[k] = saved.meta[k];
+      });
       if (saved.meta.settingVersions && typeof saved.meta.settingVersions === "object") {
         def.meta.settingVersions = saved.meta.settingVersions;
       }
       if (saved.meta.settingChangedAt && typeof saved.meta.settingChangedAt === "object") {
         def.meta.settingChangedAt = saved.meta.settingChangedAt;
       }
+      if (saved.meta.migrationDone && typeof saved.meta.migrationDone === "object") {
+        def.meta.migrationDone = saved.meta.migrationDone;
+      }
+      if (saved.meta.seeded === true) def.meta.seeded = true;
     }
     if (saved.links) {
       if (typeof saved.links.chatgpt === "string") def.links.chatgpt = saved.links.chatgpt;
@@ -1066,7 +1317,8 @@
             return {
               id: t.id || id + "-s" + i, text: t.text, due: t.due || "", done: !!t.done,
               dbId: t.dbId || null, version: (typeof t.version === "number" ? t.version : 0),
-              sync: t.sync || (t.dbId ? "synced" : "local")
+              sync: t.sync || (t.dbId ? "synced" : "local"),
+              metadata: (t.metadata && typeof t.metadata === "object") ? t.metadata : {}
             };
           });
         }
@@ -1076,28 +1328,46 @@
     return def;
   }
 
-  function load() {
-    try {
-      var raw = localStorage.getItem(KEY);
-      if (!raw) return defaults();
-      return merge(defaults(), JSON.parse(raw));
-    } catch (e) {
-      return defaults();
-    }
-  }
-
   var state = null;          // 로그인 전에는 업무 데이터를 메모리에 두지 않는다
   var currentPart = null;
   var statusFilter = "open";
 
-  function save() {
-    if (!state) return;
+  function scopeId() {
+    return (cloud.scope && cloud.scope.ref && cloud.scope.uid)
+      ? (cloud.scope.ref + ":" + cloud.scope.uid) : "";
+  }
+  function scopedKey(prefix) { return prefix + (scopeId() || "unbound"); }
+
+  function loadScopedState() {
+    if (!scopeId()) return { state: defaults(), existed: false };
     try {
-      localStorage.setItem(KEY, JSON.stringify(state));
+      var raw = localStorage.getItem(scopedKey(K_STATE));
+      if (raw) return { state: merge(defaults(), JSON.parse(raw)), existed: true };
+    } catch (e) {}
+    return { state: defaults(), existed: false };
+  }
+
+  function storageWarn(msg) {
+    cloud.storageFailed = true;
+    var n = $("storageWarn");
+    if (n) { n.textContent = msg; n.hidden = false; }
+    setSync("error", msg);
+  }
+
+  function save() {
+    if (!state) return false;
+    try {
+      localStorage.setItem(scopedKey(K_STATE), JSON.stringify(state));
       var note = $("savedNote");
       if (note) note.textContent = "이 브라우저에 저장됨 · " + timeLabel(new Date());
+      if (cloud.storageFailed) {
+        cloud.storageFailed = false;
+        var w = $("storageWarn"); if (w) w.hidden = true;
+      }
+      return true;
     } catch (e) {
-      toast("저장 공간이 부족해 저장하지 못했어요");
+      storageWarn("저장 공간이 부족해 이 기기에 저장하지 못했습니다. 탭을 닫기 전에 JSON 백업을 내려받으세요.");
+      return false;
     }
   }
 
@@ -1106,68 +1376,33 @@
   }
 
   /* =========================================================
-     V1.2 클라우드 — 로그인·동기화·오프라인 큐·충돌
+     V1.2 클라우드 — 인증·동기화·오프라인 큐·충돌·이전 승인
      ========================================================= */
-  var CLOUD_DEFAULT = {
-    url: "https://adqnpldmoqmzrvzjcwxl.supabase.co",
-    key: "sb_publishable_Ecl2i4qqKmb9C1nOR325wg_IG6g0S4L"
-  };
-  var CFG_KEY = "b-office-cloud-config-v1";
-  var AUTH_KEY = "b-office-session-v1";
-  var QUEUE_KEY = "b-office-sync-queue-v1";
-  var CONFLICT_KEY = "b-office-conflicts-v1";
-  var PAGE_SIZE = 1000;
-
   var cloud = {
     session: null,
+    scope: null,          // { ref, uid }
     queue: [],
     conflicts: [],
+    failures: [],
     busy: false,
     syncing: false,
+    ownerVerified: false,
     refreshing: null,
     uiBound: false,
     appBound: false,
+    inflight: null,
+    flushPromise: null,
+    syncPromise: null,
+    lastError: null,
+    lastSyncAt: 0,
+    storageFailed: false,
     memoTimers: {},
     settingTimers: {}
   };
-  var hadLocalData = false;
-
-  function cfg() {
-    var c = { url: CLOUD_DEFAULT.url, key: CLOUD_DEFAULT.key };
-    try {
-      var raw = localStorage.getItem(CFG_KEY);
-      if (raw) {
-        var o = JSON.parse(raw);
-        if (o && typeof o.url === "string" && o.url) c.url = o.url;
-        if (o && typeof o.key === "string" && o.key) c.key = o.key;
-      }
-    } catch (e) {}
-    return { url: c.url.replace(/\/+$/, ""), key: c.key };
-  }
-
-  function saveCfg(url, key) {
-    try { localStorage.setItem(CFG_KEY, JSON.stringify({ url: url, key: key })); } catch (e) {}
-  }
-
-  function loadSession() {
-    try {
-      var raw = localStorage.getItem(AUTH_KEY);
-      if (!raw) return null;
-      var s = JSON.parse(raw);
-      if (!s || !s.access_token || !s.refresh_token) return null;
-      if (!s.expires_at) s.expires_at = Date.now() + 1800000;
-      return s;
-    } catch (e) { return null; }
-  }
-
-  function saveSession(s) {
-    cloud.session = s;
-    try { localStorage.setItem(AUTH_KEY, JSON.stringify(s)); } catch (e) {}
-  }
-
-  function clearSession() {
-    cloud.session = null;
-    try { localStorage.removeItem(AUTH_KEY); } catch (e) {}
+  var opSeq = 0;
+  function uid(prefix) {
+    opSeq = (opSeq + 1) % 100000;
+    return (prefix || "id") + "-" + Date.now().toString(36) + "-" + opSeq.toString(36) + "-" + Math.random().toString(36).slice(2, 6);
   }
 
   function authRequest(path, body, token) {
@@ -1187,7 +1422,9 @@
 
   function api(path, opts) {
     opts = opts || {};
-    var h = { "apikey": cfg().key, "Accept": "application/json" };
+    var c = cfg();
+    if (!c.url) return Promise.resolve({ status: 0, ok: false, data: null, text: "no_connection", netError: true });
+    var h = { "apikey": c.key, "Accept": "application/json" };
     if (opts.token) h["Authorization"] = "Bearer " + opts.token;
     if (opts.headers) { Object.keys(opts.headers).forEach(function (k) { h[k] = opts.headers[k]; }); }
     var init = { method: opts.method || "GET", headers: h };
@@ -1195,10 +1432,10 @@
       h["Content-Type"] = "application/json";
       init.body = JSON.stringify(opts.body);
     }
-    return fetch(cfg().url + path, init).then(function (res) {
+    return fetch(c.url + path, init).then(function (res) {
       return res.text().then(function (t) {
         var d = null; try { d = JSON.parse(t); } catch (e) {}
-        return { status: res.status, ok: res.ok, data: d, text: t, headers: res.headers };
+        return { status: res.status, ok: res.ok, data: d, text: t, headers: res.headers, netError: false };
       });
     }).catch(function (e) {
       return { status: 0, ok: false, data: null, text: String(e), headers: null, netError: true };
@@ -1223,27 +1460,57 @@
         });
         return true;
       }
-      if (r.netError) return false;             // 오프라인: 로컬 세션 유지
+      if (r.netError || r.status === 0) return false;          // 오프라인: 세션 유지
       clearSession();
-      return false;
+      cloud.session = null;
+      return false;                                           // 만료/무효 → 재로그인 필요
     });
     return cloud.refreshing;
   }
 
-  function parseDue(text) {
-    var m = String(text || "").match(/^(\d{1,2})\/(\d{1,2})$/);
+  /* ---------- 기한 파싱 (TASK E) ---------- */
+  function pad2(n) { return String(n).padStart(2, "0"); }
+  function daysInMonth(y, m) { return new Date(y, m, 0).getDate(); }   // m: 1~12
+
+  /* MM/DD → YYYY-MM-DD. 없는 날짜(02/30)·윤년(02/29) 검증, 연말→연초 전환. */
+  function parseDue(text, base) {
+    var m = String(text || "").trim().match(/^(\d{1,2})\/(\d{1,2})$/);
     if (!m) return null;
-    var now = new Date();
     var mm = parseInt(m[1], 10), dd = parseInt(m[2], 10);
-    if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return null;
-    return now.getFullYear() + "-" + String(mm).padStart(2, "0") + "-" + String(dd).padStart(2, "0");
+    if (mm < 1 || mm > 12 || dd < 1) return null;
+    var now = (base instanceof Date && !isNaN(base)) ? base : new Date();
+    var y = now.getFullYear();
+    if (dd > daysInMonth(y, mm)) return null;               // 02/30, 평년 02/29
+    var d = new Date(y, mm - 1, dd);
+    var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var diff = Math.round((d - today) / 86400000);
+    if (diff < -180) {                                       // 반년 넘게 과거면 다음 해로 (12월에 적은 01/05)
+      y += 1;
+      if (dd > daysInMonth(y, mm)) return null;
+    }
+    return y + "-" + pad2(mm) + "-" + pad2(dd);
+  }
+
+  function isoToShort(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+    return m ? (m[2] + "/" + m[3]) : "";
+  }
+
+  /* 서버 행의 기한 표시 — due_raw 와 due_date 가 어긋나면 due_date 를 신뢰한다(E). */
+  function remoteDue(r) {
+    var raw = (r && r.metadata && r.metadata.due_raw) || "";
+    var iso = (r && r.due_date) || null;
+    if (raw && iso && parseDue(raw) === iso.slice(0, 10)) return raw;
+    if (!iso) return raw || "";
+    if (raw && !parseDue(raw)) return raw;                  // "매일" 같은 텍스트 기한
+    return isoToShort(iso);
   }
 
   function partCode(id) { return String(id || "").toUpperCase(); }
 
-  /* ---------- 저장 상태 ---------- */
+  /* ---------- 저장 상태 표시 (TASK C) ---------- */
   var syncLabel = { idle: "동기화", saving: "저장 중", saved: "저장됨", offline: "오프라인",
-    error: "동기화 실패", conflict: "충돌" };
+    error: "동기화 실패", conflict: "확인 필요" };
 
   function setSync(s, detail) {
     var btn = $("syncBtn");
@@ -1252,38 +1519,64 @@
     var lbl = $("syncLabel");
     if (lbl) lbl.textContent = syncLabel[s] || "동기화";
     var t = $("syncTime");
-    if (t) t.textContent = state && state.meta.lastSyncedAt ? timeLabel(new Date(state.meta.lastSyncedAt)) : "";
-    btn.title = detail || (s === "conflict" ? "충돌을 확인하려면 누르세요" : "클릭하면 지금 동기화합니다");
+    if (t) t.textContent = (state && state.meta.lastSyncOkAt) ? timeLabel(new Date(state.meta.lastSyncOkAt)) : "";
+    btn.title = detail || (s === "conflict" ? "확인할 항목이 있습니다" : "클릭하면 지금 동기화합니다");
     var bar = $("syncBar");
     if (bar) {
-      var n = cloud.conflicts.length;
-      bar.hidden = !(s === "conflict" && n > 0);
+      var n = cloud.conflicts.length + cloud.failures.length;
+      bar.hidden = !(n > 0);
       var bt = $("syncBarText");
-      if (bt && n > 0) bt.innerHTML = "<b>동기화 충돌</b> — 확인이 필요한 항목이 " + n + "건 있습니다.";
+      if (bt && n > 0) {
+        bt.innerHTML = "<b>확인이 필요한 항목 " + n + "건</b> — " +
+          (cloud.conflicts.length ? "동시 수정 충돌 " + cloud.conflicts.length + "건" : "") +
+          (cloud.conflicts.length && cloud.failures.length ? " · " : "") +
+          (cloud.failures.length ? "보낼 수 없는 변경 " + cloud.failures.length + "건" : "");
+      }
     }
   }
 
+  /* 실제 서버 반영이 모두 끝났을 때만 호출한다(일부 실패·잔여 큐·미해결 충돌 시 호출 금지). */
   function setLastSynced() {
     if (!state) return;
-    state.meta.lastSyncedAt = new Date().toISOString();
+    if (cloud.queue.length || cloud.conflicts.length || cloud.failures.length || cloud.lastError) return;
+    var now = new Date().toISOString();
+    state.meta.lastSyncedAt = now;
+    state.meta.lastSyncOkAt = now;
     save();
-    setSync(cloud.conflicts.length ? "conflict" : "saved");
+    setSync("saved");
   }
 
-  /* ---------- 오프라인 큐 ---------- */
+  /* ---------- 오프라인 큐 (TASK B2) ---------- */
   function loadQueue() {
+    cloud.queue = [];
+    if (!scopeId()) return;
     try {
-      var raw = localStorage.getItem(QUEUE_KEY);
-      cloud.queue = raw ? (JSON.parse(raw) || []) : [];
-      if (!Array.isArray(cloud.queue)) cloud.queue = [];
+      var raw = localStorage.getItem(scopedKey(K_QUEUE));
+      var arr = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(arr)) cloud.queue = arr.filter(function (o) { return o && o.type && o.opId; });
     } catch (e) { cloud.queue = []; }
   }
 
   function saveQueue() {
-    try { localStorage.setItem(QUEUE_KEY, JSON.stringify(cloud.queue)); } catch (e) {}
+    if (!scopeId()) return false;
+    try { localStorage.setItem(scopedKey(K_QUEUE), JSON.stringify(cloud.queue)); return true; }
+    catch (e) { storageWarn("보내지 못한 변경을 이 기기에 저장하지 못했습니다(저장 공간 부족)."); return false; }
+  }
+
+  function findQueueOp(opId) {
+    for (var i = 0; i < cloud.queue.length; i++) if (cloud.queue[i].opId === opId) return cloud.queue[i];
+    return null;
+  }
+
+  /* 실행 중인 스냅샷은 건드리지 않고, 대기 중인 같은 대상 작업만 합친다. */
+  function removeQueued(opId) {
+    var i = cloud.queue.findIndex(function (q) { return q.opId === opId; });
+    if (i >= 0) { cloud.queue.splice(i, 1); return true; }
+    return false;
   }
 
   function pendingForTask(task) {
+    if (cloud.inflight && cloud.inflight.localId === task.id) return cloud.inflight;
     for (var i = 0; i < cloud.queue.length; i++) {
       var op = cloud.queue[i];
       if ((task.dbId && op.dbId === task.dbId) || (op.localId && op.localId === task.id)) return op;
@@ -1292,6 +1585,7 @@
   }
 
   function pendingForSetting(key) {
+    if (cloud.inflight && cloud.inflight.type === "setting" && cloud.inflight.key === key) return cloud.inflight;
     for (var i = 0; i < cloud.queue.length; i++) {
       if (cloud.queue[i].type === "setting" && cloud.queue[i].key === key) return cloud.queue[i];
     }
@@ -1299,13 +1593,15 @@
   }
 
   function enqueue(op) {
-    if (!cloud.session) return;
+    if (!cloud.session || !scopeId()) return;
     op.at = new Date().toISOString();
-    if (!op.opId) op.opId = "op-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6);
-    // 같은 대상의 대기 작업은 합친다(마지막 의도만 남긴다)
+    if (!op.opId) op.opId = uid("op");
+    var inflightId = cloud.inflight ? cloud.inflight.opId : null;
+
     if (op.type === "task.update") {
       for (var i = 0; i < cloud.queue.length; i++) {
         var q = cloud.queue[i];
+        if (q.opId === inflightId) continue;                 // 실행 중 작업과 합치지 않는다
         if (q.type === "task.update" && ((op.dbId && q.dbId === op.dbId) || (op.localId && q.localId === op.localId))) {
           Object.keys(op.patch || {}).forEach(function (k) { q.patch[k] = op.patch[k]; });
           q.at = op.at;
@@ -1314,21 +1610,37 @@
       }
     }
     if (op.type === "setting") {
-      cloud.queue = cloud.queue.filter(function (q) { return !(q.type === "setting" && q.key === op.key); });
+      cloud.queue = cloud.queue.filter(function (q) {
+        return !(q.opId !== inflightId && q.type === "setting" && q.key === op.key);
+      });
     }
     if (op.type === "task.delete") {
+      // 아직 실행 전인 생성 작업은 취소한다(생성할 필요 없음). 실행 중이면 runOp 가 마무리 삭제를 한다.
       cloud.queue = cloud.queue.filter(function (q) {
-        return !((op.dbId && q.dbId === op.dbId) || (op.localId && q.localId === op.localId));
+        if (q.opId === inflightId) return true;
+        if (q.type === "task.create" && q.localId === op.localId) return false;
+        if (q.type === "task.update" && ((op.dbId && q.dbId === op.dbId) || (q.localId && q.localId === op.localId))) return false;
+        return true;
       });
     }
     if (op.type === "task.create") {
       cloud.queue = cloud.queue.filter(function (q) {
-        return !(q.type === "task.create" && q.localId === op.localId);
+        return !(q.opId !== inflightId && q.type === "task.create" && q.localId === op.localId);
       });
     }
     cloud.queue.push(op);
     saveQueue();
     scheduleFlush();
+  }
+
+  var retryTimer = null, retryDelay = 4000;
+  function scheduleRetry() {
+    if (retryTimer) return;
+    retryTimer = setTimeout(function () {
+      retryTimer = null;
+      if (cloud.session && cloud.ownerVerified && navigator.onLine && cloud.queue.length) flushQueue();
+    }, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 60000);
   }
 
   var flushTimer = null;
@@ -1338,9 +1650,43 @@
     flushTimer = setTimeout(function () { flushQueue(); }, 350);
   }
 
-  function isNetworkFailure(r) { return !r || r.status === 0 || r.status >= 500; }
+  function classify(r) {
+    if (!r || r.netError || r.status === 0 || r.status >= 500) return "retry";
+    if (r.status === 401 || r.status === 403 || (r.data && r.data.code === "42501")) return "auth";
+    if (r.status === 408 || r.status === 429) return "retry";
+    if (r.status === 409 || (r.data && r.data.code === "40001")) return "conflict";
+    if (r.status === 404 && r.data && r.data.code === "P0002") return "missing";
+    if (r.status >= 400) return "permanent";
+    return "ok";
+  }
 
+  function briefErr(r) {
+    if (!r) return "응답 없음";
+    var d = r.data || {};
+    return (d.message || d.details || r.text || r.message || ("HTTP " + r.status)).toString().slice(0, 140);
+  }
+
+  function serverTimeOf(r) { return (r && r.data && r.data.version) ? r.data.version : null; }
+
+  function mergeMeta(task, extra) {
+    var m = {};
+    Object.keys(task.metadata || {}).forEach(function (k) { m[k] = task.metadata[k]; });
+    if (task.dbId) m.local_id = task.id;
+    Object.keys(extra || {}).forEach(function (k) { m[k] = extra[k]; });
+    return m;
+  }
+
+  /* =========================================================
+     작업 실행 (TASK B1/B3/B4)
+     ========================================================= */
   function runOp(op) {
+    return ensureToken().then(function (ok) {
+      if (!ok) return "auth";
+      return executeOp(op);
+    });
+  }
+
+  function executeOp(op) {
     var t = token();
     if (op.type === "task.create") {
       var task = findTask(op.partId, op.localId);
@@ -1349,84 +1695,137 @@
         p_part_id: partCode(op.partId), p_title: task.text, p_detail: null,
         p_due_date: parseDue(task.due), p_idempotency_key: "v1:" + task.id
       } }).then(function (r) {
-        if (isNetworkFailure(r)) return "retry";
-        if (r.status === 401 || r.status === 403) return "auth";
-        if (!r.ok || !r.data || !r.data.id) return "retry";
+        var c = classify(r);
+        if (c === "retry") return "retry";
+        if (c === "auth") return "auth";
+        if (c === "missing") return "retry";
+        if (c !== "ok") return failOp(op, r);
+        if (!r.data || !r.data.id) return "retry";
         task.dbId = r.data.id;
         task.version = r.data.version || 1;
-        task.sync = "synced";
-        save(); renderCards(); renderStatus(); if (currentPart) renderModalTasks();
+        task.metadata = r.data.metadata || task.metadata || {};
+        save();
+
+        // 생성 직후 로컬에서 삭제했다면 같은 op 안에서 마무리 삭제(고아 행 방지)
+        if (!findTask(op.partId, op.localId)) {
+          return api("/rest/v1/rpc/delete_task", { method: "POST", token: t, body: {
+            p_id: task.dbId, p_expected_version: task.version
+          } }).then(function (rd) {
+            var cd = classify(rd);
+            if (cd === "retry" || cd === "conflict") return "retry";
+            return "done";
+          });
+        }
+
+        var metaPatch = { metadata: mergeMeta(task, { due_raw: task.due || null, source_schema_version: 1 }) };
         return api("/rest/v1/rpc/update_task", { method: "POST", token: t, body: {
-          p_id: task.dbId, p_expected_version: task.version,
-          p_patch: { metadata: { local_id: task.id, due_raw: task.due || null, source_schema_version: 1 } }
+          p_id: task.dbId, p_expected_version: task.version, p_patch: metaPatch
         } }).then(function (r2) {
-          if (r2.ok && r2.data && r2.data.version) { task.version = r2.data.version; save(); }
-          if (!task.done) return "done";
-          // 오프라인에서 만든 업무를 동기화 전에 완료로 바꿨다면 생성 직후 상태를 반영한다.
+          var c2 = classify(r2);
+          if (c2 === "retry" || c2 === "missing") return "retry";   // 후속 실패 → 큐 유지(같은 키로 재시도)
+          if (c2 === "auth") return "auth";
+          if (c2 === "conflict") return conflictTask(op, task);
+          if (c2 !== "ok") return failOp(op, r2);
+          if (r2.data && r2.data.version) { task.version = r2.data.version; task.metadata = r2.data.metadata || task.metadata; save(); }
+          if (!task.done) { task.sync = "synced"; save(); return "done"; }
           return api("/rest/v1/rpc/update_task", { method: "POST", token: t, body: {
             p_id: task.dbId, p_expected_version: task.version, p_patch: { status: "done" }
           } }).then(function (r3) {
-            if (r3.ok && r3.data && r3.data.version) { task.version = r3.data.version; save(); }
+            var c3 = classify(r3);
+            if (c3 === "retry" || c3 === "missing") return "retry";
+            if (c3 === "auth") return "auth";
+            if (c3 === "conflict") return conflictTask(op, task);
+            if (c3 !== "ok") return failOp(op, r3);
+            if (r3.data && r3.data.version) task.version = r3.data.version;
+            task.sync = "synced"; save();
             return "done";
           });
         });
       });
     }
+
     if (op.type === "task.update") {
       var lt = findTask(op.partId, op.localId);
       if (!lt) return Promise.resolve("done");
       var dbId = op.dbId || lt.dbId;
       if (!dbId) return Promise.resolve("done");
-      var expected = op.expectedVersion || lt.version || 1;
+      var expected = lt.version || op.expectedVersion || 1;
+      var patch = {
+        title: lt.text,
+        status: lt.done ? "done" : "open",
+        due_date: parseDue(lt.due),
+        metadata: mergeMeta(lt, { due_raw: lt.due || null })
+      };
       return api("/rest/v1/rpc/update_task", { method: "POST", token: t, body: {
-        p_id: dbId, p_expected_version: expected, p_patch: op.patch
+        p_id: dbId, p_expected_version: expected, p_patch: patch
       } }).then(function (r) {
-        if (isNetworkFailure(r)) return "retry";
-        if (r.status === 401 || r.status === 403) return "auth";
-        if (r.status === 409 || (r.data && (r.data.code === "40001" || /version_conflict/.test(r.text)))) {
-          return fetchTask(dbId).then(function (remote) {
-            return { kind: "task", localId: lt.id, partId: op.partId, dbId: dbId, op: op, remote: remote };
-          });
-        }
-        if (r.status === 404 || (r.data && r.data.code === "P0002")) return "deleted";
-        if (!r.ok) return "retry";
-        if (r.data && r.data.version) { lt.version = r.data.version; lt.sync = "synced"; save(); }
+        var c = classify(r);
+        if (c === "retry") return "retry";
+        if (c === "auth") return "auth";
+        if (c === "conflict") return conflictTask(op, lt);
+        if (c === "missing") { removeLocalByDbId(dbId); return "done"; }
+        if (c !== "ok") return failOp(op, r);
+        if (r.data && r.data.version) { lt.version = r.data.version; lt.sync = "synced"; lt.metadata = r.data.metadata || lt.metadata; save(); }
         return "done";
       });
     }
+
     if (op.type === "task.delete") {
       var db = op.dbId;
       if (!db) return Promise.resolve("done");
       return api("/rest/v1/rpc/delete_task", { method: "POST", token: t, body: {
         p_id: db, p_expected_version: op.expectedVersion || 1
       } }).then(function (r) {
-        if (isNetworkFailure(r)) return "retry";
-        if (r.status === 401 || r.status === 403) return "auth";
-        if (r.status === 409 || (r.data && r.data.code === "40001")) return "done"; // 이미 바뀜 → 다음 동기화에서 정리
-        if (r.status === 404 || (r.data && r.data.code === "P0002")) return "done";
-        return r.ok ? "done" : "retry";
+        var c = classify(r);
+        if (c === "retry") return "retry";
+        if (c === "auth") return "auth";
+        if (c === "missing") return "deleted";                 // 이미 삭제됨 = 원하는 결과
+        if (c === "conflict") return fetchTask(db).then(function (remote) {
+          if (!remote || remote.deleted_at) return "deleted";
+          return { kind: "delete", dbId: db, partId: op.partId, localId: op.localId,
+            op: op, snapshot: op.snapshot || null, remote: remote };
+        });
+        if (c !== "ok") return failOp(op, r);
+        return "done";
       });
     }
+
     if (op.type === "setting") {
+      var ver = state.meta.settingVersions[op.key] || op.expectedVersion || null;
       return api("/rest/v1/rpc/upsert_setting", { method: "POST", token: t, body: {
-        p_key: op.key, p_value: op.value, p_expected_version: op.expectedVersion
+        p_key: op.key, p_value: op.value, p_expected_version: ver
       } }).then(function (r) {
-        if (isNetworkFailure(r)) return "retry";
-        if (r.status === 401 || r.status === 403) return "auth";
-        if (r.status === 409 || (r.data && r.data.code === "40001")) {
-          return fetchSetting(op.key).then(function (remote) {
-            return { kind: "setting", key: op.key, op: op, remote: remote };
-          });
-        }
-        if (!r.ok) return "retry";
+        var c = classify(r);
+        if (c === "retry") return "retry";
+        if (c === "auth") return "auth";
+        if (c === "conflict") return fetchSetting(op.key).then(function (remote) {
+          if (!remote) return "conflict-retry";
+          return { kind: "setting", key: op.key, op: op, remote: remote };
+        }).then(function (x) { return x === "conflict-retry" ? "retry" : x; });
+        if (c !== "ok") return failOp(op, r);
         if (r.data && r.data.version) {
           state.meta.settingVersions[op.key] = r.data.version;
+          state.meta.settingChangedAt[op.key] = new Date().toISOString();
           save();
         }
         return "done";
       });
     }
     return Promise.resolve("done");
+  }
+
+  function failOp(op, r) {
+    var rec = {
+      id: uid("fail"), kind: "failed", at: new Date().toISOString(),
+      op: { opId: op.opId, type: op.type, partId: op.partId, localId: op.localId,
+            dbId: op.dbId, key: op.key, value: op.value, patch: op.patch },
+      status: r.status, code: (r.data && r.data.code) || "", message: briefErr(r)
+    };
+    cloud.failures.push(rec);
+    saveFailures();
+    setSync("conflict", "서버가 받지 않은 변경이 있습니다");
+    if ($("conflictModal").hidden) openConflict();
+    return "drop";
   }
 
   function findTask(partId, localId) {
@@ -1439,7 +1838,7 @@
 
   function conflictedTask(t) {
     return cloud.conflicts.some(function (c) {
-      return c.kind === "task" && (c.dbId === t.dbId || c.localId === t.id);
+      return (c.kind === "task" || c.kind === "delete") && (c.dbId === t.dbId || c.localId === t.id);
     });
   }
 
@@ -1459,73 +1858,107 @@
     });
   }
 
+  function conflictTask(op, task) {
+    return fetchTask(task.dbId || op.dbId).then(function (remote) {
+      if (!remote) return "deleted";
+      return { kind: "task", dbId: remote.id, partId: op.partId, localId: task.id, op: op, remote: remote };
+    });
+  }
+
+  /* ---------- 큐 비우기 — opId 단위 제거 (TASK B2) ---------- */
   function flushQueue() {
-    if (!cloud.session || cloud.busy) return Promise.resolve();
+    if (cloud.flushPromise) return cloud.flushPromise;                 // 중복 실행 방지
+    if (!cloud.session || !cloud.ownerVerified) return Promise.resolve();
     if (!navigator.onLine) { setSync("offline"); return Promise.resolve(); }
     if (!cloud.queue.length) return Promise.resolve();
     cloud.busy = true;
+    cloud.lastError = null;
     setSync("saving");
-    function step() {
-      if (!cloud.queue.length) return Promise.resolve();
-      var op = cloud.queue[0];
-      return runOp(op).then(function (res) {
-        if (res === "retry") throw new Error("network");
-        if (res === "auth") throw new Error("auth");
-        cloud.queue.shift();
-        saveQueue();
-        if (res === "deleted") {
-          // 서버에서 이미 삭제된 항목 — 로컬에서도 정리
-          removeLocalByDbId(op.dbId);
-        }
-        if (res && res.kind) addConflict(res);
-        return step();
-      });
-    }
-    return ensureToken().then(function (ok) {
-      if (!ok) { throw new Error("auth"); }
+    cloud.flushPromise = ensureToken().then(function (ok) {
+      if (!ok) throw new Error("auth");
+      function step() {
+        if (!cloud.queue.length || !navigator.onLine) return Promise.resolve();
+        var op = cloud.queue[0];
+        var snap = clone(op);                       // 실행 대상 스냅샷(이후 큐 변경과 분리)
+        cloud.inflight = snap;
+        return runOp(snap).then(function (res) {
+          cloud.inflight = null;
+          if (res === "retry") throw new Error("network");
+          if (res === "auth") throw new Error("auth");
+          // 완료된 정확한 opId 만 제거한다. 실행 중 추가된 작업은 남는다.
+          if (findQueueOp(snap.opId)) { removeQueued(snap.opId); saveQueue(); }
+          if (res === "deleted") removeLocalByDbId(snap.dbId);
+          if (res && res.kind === "task" && res.partId && !findTask(res.partId, res.localId) && res.op && res.op.dbId) {
+            /* 삭제된 항목의 충돌은 그대로 기록 */
+          }
+          if (res && res.kind) addConflict(res);
+          return step();
+        });
+      }
       return step();
     }).catch(function (e) {
-      cloud.flushFailed = true;
-      if (e.message === "auth") { setSync("error", "로그인 세션이 만료되었습니다"); }
-      else { setSync("offline", "네트워크가 막혀 변경사항을 보관 중입니다"); }
-      return;
+      cloud.lastError = (e.message === "auth") ? "auth" : "network";
+      setSync(e.message === "auth" ? "error" : "offline",
+        e.message === "auth" ? "로그인 세션이 만료되었습니다" : "네트워크가 막혀 변경을 보관 중입니다");
+      if (cloud.lastError === "network") scheduleRetry();   // 네트워크 복구 시 자동 재시도(백오프)
     }).then(function () {
       cloud.busy = false;
-      if (!cloud.flushFailed && !cloud.queue.length && !cloud.conflicts.length && navigator.onLine) {
-        setLastSynced();
-      }
-      cloud.flushFailed = false;
+      cloud.flushPromise = null;
+      if (!cloud.queue.length) retryDelay = 4000;
+      if (!cloud.conflicts.length && !cloud.failures.length && !$("conflictModal").hidden) closeConflict();
     });
+    return cloud.flushPromise;
   }
 
   function removeLocalByDbId(dbId) {
-    if (!state) return;
+    if (!state || !dbId) return;
+    var removed = false;
     Object.keys(state.parts).forEach(function (pid) {
+      var before = state.parts[pid].tasks.length;
       state.parts[pid].tasks = state.parts[pid].tasks.filter(function (t) { return t.dbId !== dbId; });
+      if (state.parts[pid].tasks.length !== before) removed = true;
     });
-    save(); renderCards(); renderStatus();
+    if (removed) { save(); renderCards(); renderStatus(); if (currentPart) renderModalTasks(); }
   }
 
-  /* ---------- 충돌 ---------- */
+  /* ---------- 충돌·실패 목록 ---------- */
   function loadConflicts() {
+    cloud.conflicts = [];
+    if (!scopeId()) return;
     try {
-      var raw = localStorage.getItem(CONFLICT_KEY);
-      cloud.conflicts = raw ? (JSON.parse(raw) || []) : [];
+      var raw = localStorage.getItem(scopedKey(K_CONFLICT));
+      var arr = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(arr)) cloud.conflicts = arr;
     } catch (e) { cloud.conflicts = []; }
   }
 
   function saveConflicts() {
-    try { localStorage.setItem(CONFLICT_KEY, JSON.stringify(cloud.conflicts)); } catch (e) {}
-    setSync(cloud.conflicts.length ? "conflict" : (navigator.onLine ? "saved" : "offline"));
+    if (!scopeId()) return;
+    try { localStorage.setItem(scopedKey(K_CONFLICT), JSON.stringify(cloud.conflicts)); } catch (e) {}
+  }
+
+  function loadFailures() {
+    cloud.failures = [];
+    if (!scopeId()) return;
+    try {
+      var raw = localStorage.getItem(scopedKey(K_FAILED));
+      var arr = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(arr)) cloud.failures = arr;
+    } catch (e) { cloud.failures = []; }
+  }
+
+  function saveFailures() {
+    if (!scopeId()) return;
+    try { localStorage.setItem(scopedKey(K_FAILED), JSON.stringify(cloud.failures)); } catch (e) {}
   }
 
   function addConflict(c) {
-    if (!c.remote) return;
-    c.id = c.id || "cf-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 5);
-    // 같은 대상의 이전 충돌은 대체
+    if (!c || (!c.remote && c.kind !== "failed")) return;
+    c.id = c.id || uid("cf");
     cloud.conflicts = cloud.conflicts.filter(function (x) {
-      if (c.kind === "task") return x.dbId !== c.dbId;
-      return x.key !== c.key;
+      if (c.kind === "task" || c.kind === "delete") return !((x.kind === "task" || x.kind === "delete") && x.dbId === c.dbId);
+      if (c.kind === "setting") return !(x.kind === "setting" && x.key === c.key);
+      return x.id !== c.id;
     });
     cloud.conflicts.push(c);
     saveConflicts();
@@ -1533,17 +1966,32 @@
     if ($("conflictModal").hidden) openConflict();
   }
 
+  function settingText(key, value) {
+    if (!value) return "(없음)";
+    if (key.indexOf("memo.") === 0) {
+      var t = String(value.text || "");
+      return t ? (t.length > 220 ? t.slice(0, 220) + "…" : t) : "(빈 메모)";
+    }
+    if (key === "ui.motion") return value.enabled ? "모션 ON" : "모션 OFF";
+    if (key.indexOf("links.") === 0) return String(value.url || "") || "(빈 주소)";
+    return JSON.stringify(value);
+  }
+
   function conflictLocal(c) {
     if (c.kind === "task") {
       var t = findTask(c.partId, c.localId);
       return t ? { text: t.text, due: t.due, done: t.done } : {};
     }
+    if (c.kind === "delete") return c.snapshot || { text: "(이 기기에서 삭제함)" };
     return { value: readSettingLocal(c.key) };
   }
 
   function conflictRemote(c) {
     if (c.kind === "task") {
-      return { text: c.remote.title, due: (c.remote.metadata && c.remote.metadata.due_raw) || c.remote.due_date || "", done: c.remote.status === "done" };
+      return { text: c.remote.title, due: remoteDue(c.remote), done: c.remote.status === "done" };
+    }
+    if (c.kind === "delete") {
+      return { text: c.remote.title, due: remoteDue(c.remote), done: c.remote.status === "done" };
     }
     return { value: c.remote.value };
   }
@@ -1552,40 +2000,72 @@
     var box = $("conflictList");
     if (!box) return;
     box.innerHTML = "";
-    if (!cloud.conflicts.length) {
-      box.appendChild(el("p", null, "확인할 충돌이 없습니다."));
+    if (!cloud.conflicts.length && !cloud.failures.length) {
+      box.appendChild(el("p", null, "확인할 항목이 없습니다."));
       return;
+    }
+    if (cloud.conflicts.length) {
+      box.appendChild(el("h4", "cf-head", "동시 수정 충돌 (" + cloud.conflicts.length + "건)"));
     }
     cloud.conflicts.forEach(function (c) {
       var lv = conflictLocal(c), rv = conflictRemote(c);
       var item = el("div", "conflict-item");
-      var title = c.kind === "task" ? (lv.text || "(삭제된 항목)") : c.key;
-      item.appendChild(el("h5", null, title));
-      item.appendChild(el("div", "cf-key", c.kind === "task" ? "다른 기기에서 먼저 수정됨" : "설정 " + c.key));
+      item.setAttribute("data-conflict", c.id);
+      item.appendChild(el("h5", null, c.kind === "setting" ? settingLabel(c.key) : lv.text));
+      item.appendChild(el("div", "cf-key", c.kind === "setting" ? "설정 · " + settingLabel(c.key)
+        : c.kind === "delete" ? "이 기기에서는 지웠지만 서버에서 내용이 바뀌었습니다" : "다른 기기에서 먼저 수정됨"));
       var cols = el("div", "conflict-cols");
       var lbox = el("div", "conflict-box");
-      lbox.appendChild(el("b", null, "내 값"));
-      lbox.appendChild(el("span", null, c.kind === "task"
-        ? (lv.text || "") + (lv.due ? " · " + lv.due : "") + " · " + (lv.done ? "완료" : "미완료")
-        : JSON.stringify(lv.value)));
+      lbox.appendChild(el("b", null, c.kind === "delete" ? "이 기기(삭제함)" : "내 값"));
+      lbox.appendChild(el("span", null, c.kind === "setting" ? settingText(c.key, lv.value)
+        : (lv.text || "") + (lv.due ? " · " + lv.due : "") + " · " + (lv.done ? "완료" : "미완료")));
       var rbox = el("div", "conflict-box");
       rbox.appendChild(el("b", null, "서버 값"));
-      rbox.appendChild(el("span", null, c.kind === "task"
-        ? (rv.text || "") + (rv.due ? " · " + rv.due : "") + " · " + (rv.done ? "완료" : "미완료")
-        : JSON.stringify(rv.value)));
+      rbox.appendChild(el("span", null, c.kind === "setting" ? settingText(c.key, rv.value)
+        : (rv.text || "") + (rv.due ? " · " + rv.due : "") + " · " + (rv.done ? "완료" : "미완료")));
       cols.appendChild(lbox); cols.appendChild(rbox);
       item.appendChild(cols);
       var acts = el("div", "conflict-actions");
-      var mine = el("button", "btn small primary", "내 값 유지");
+      var mine = el("button", "btn small primary", c.kind === "delete" ? "그래도 삭제" : "내 값 유지");
       mine.type = "button";
       mine.addEventListener("click", function () { resolveConflict(c.id, "mine"); });
-      var server = el("button", "btn small", "서버 값 사용");
+      var server = el("button", "btn small", c.kind === "delete" ? "서버 값 유지" : "서버 값 사용");
       server.type = "button";
       server.addEventListener("click", function () { resolveConflict(c.id, "server"); });
       acts.appendChild(mine); acts.appendChild(server);
       item.appendChild(acts);
       box.appendChild(item);
     });
+    if (cloud.failures.length) {
+      box.appendChild(el("h4", "cf-head", "보낼 수 없는 변경 (" + cloud.failures.length + "건)"));
+      cloud.failures.forEach(function (f) {
+        var item = el("div", "conflict-item");
+        item.setAttribute("data-failure", f.id);
+        item.appendChild(el("h5", null, "서버가 받지 않은 변경"));
+        item.appendChild(el("div", "cf-key", f.message + " (" + f.status + " " + f.code + ")"));
+        var acts = el("div", "conflict-actions");
+        var retry = el("button", "btn small primary", "다시 시도");
+        retry.type = "button";
+        retry.addEventListener("click", function () { retryFailure(f.id); });
+        var drop = el("button", "btn small", "이 변경 포기");
+        drop.type = "button";
+        drop.addEventListener("click", function () { dropFailure(f.id); });
+        acts.appendChild(retry); acts.appendChild(drop);
+        item.appendChild(acts);
+        box.appendChild(item);
+      });
+    }
+  }
+
+  function settingLabel(key) {
+    if (key.indexOf("memo.") === 0) {
+      var p = partById(key.slice(5).toLowerCase());
+      return (p ? p.code : key.slice(5)) + " 메모";
+    }
+    if (key === "ui.motion") return "모션 설정";
+    if (key === "links.chatgpt") return "ChatGPT 링크";
+    if (key === "links.hixfield") return "힉스필드 링크";
+    return key;
   }
 
   function resolveConflict(id, choice) {
@@ -1597,33 +2077,98 @@
       var t = findTask(c.partId, c.localId);
       if (t) {
         if (choice === "server") {
-          t.text = rv.text || t.text;
-          t.due = rv.due || "";
-          t.done = !!rv.done;
-          t.version = c.remote.version;
-          t.dbId = c.remote.id;
-          t.sync = "synced";
+          applyRemoteToTask(t, c.remote);
         } else {
           t.version = c.remote.version;
-          enqueue({ type: "task.update", partId: c.partId, localId: t.id, dbId: t.dbId,
-            expectedVersion: c.remote.version,
-            patch: { title: t.text, status: t.done ? "done" : "open",
-              due_date: parseDue(t.due) } });
+          enqueue({ type: "task.update", partId: c.partId, localId: t.id, dbId: t.dbId });
         }
+      }
+    } else if (c.kind === "delete") {
+      if (choice === "server") {
+        // 서버 값 유지: 이 기기에서 지운 업무를 서버 내용으로 되살린다.
+        restoreFromRemote(c.remote);
+      } else {
+        enqueue({ type: "task.delete", partId: c.partId, localId: c.localId, dbId: c.dbId,
+          expectedVersion: c.remote.version, snapshot: c.snapshot });
       }
     } else {
       if (choice === "server") {
         writeSettingLocal(c.key, rv.value);
         state.meta.settingVersions[c.key] = c.remote.version;
       } else {
-        enqueue({ type: "setting", key: c.key, value: readSettingLocal(c.key),
-          expectedVersion: c.remote.version });
+        state.meta.settingVersions[c.key] = c.remote.version;
+        markSettingChanged(c.key);
+        enqueue({ type: "setting", key: c.key, value: readSettingLocal(c.key), expectedVersion: c.remote.version });
       }
     }
     cloud.conflicts.splice(idx, 1);
     save(); saveConflicts(); renderConflicts(); renderAll();
-    if (!cloud.conflicts.length) closeConflict();
+    if (!cloud.conflicts.length && !cloud.failures.length) closeConflict();
     flushQueue();
+  }
+
+  function applyRemoteToTask(t, r) {
+    t.text = r.title || t.text;
+    t.due = remoteDue(r);
+    t.done = r.status === "done";
+    t.version = r.version;
+    t.dbId = r.id;
+    t.metadata = r.metadata || {};
+    t.sync = "synced";
+    var rp = String(r.part_id || "").toLowerCase();
+    if (rp && state.parts[rp]) relocateTask(t, rp);
+  }
+
+  /* 서버 행을 이 기기 상태에 다시 넣는다(파트 정규화 포함). */
+  function restoreFromRemote(r) {
+    var pid = String(r.part_id || "").toLowerCase();
+    if (!state.parts[pid]) return;
+    var id = remoteLocalId(r);
+    var t = findTask(pid, id);
+    if (!t) {
+      t = { id: id, text: r.title, due: remoteDue(r), done: r.status === "done",
+        dbId: r.id, version: r.version, sync: "synced", metadata: r.metadata || {} };
+      state.parts[pid].tasks.push(t);
+    } else {
+      applyRemoteToTask(t, r);
+    }
+  }
+
+  function relocateTask(t, toPart) {
+    var fromPart = null;
+    Object.keys(state.parts).forEach(function (pid) {
+      if (state.parts[pid].tasks.indexOf(t) >= 0) fromPart = pid;
+    });
+    if (!fromPart || fromPart === toPart) return;
+    state.parts[fromPart].tasks = state.parts[fromPart].tasks.filter(function (x) { return x !== t; });
+    if (!state.parts[toPart].tasks.some(function (x) { return x.id === t.id || (t.dbId && x.dbId === t.dbId); })) {
+      state.parts[toPart].tasks.push(t);
+    }
+  }
+
+  function retryFailure(id) {
+    var f = null, idx = -1;
+    for (var i = 0; i < cloud.failures.length; i++) { if (cloud.failures[i].id === id) { f = cloud.failures[i]; idx = i; break; } }
+    if (!f) return;
+    cloud.failures.splice(idx, 1);
+    saveFailures();
+    var op = clone(f.op);
+    op.opId = uid("op");
+    cloud.queue.push(op);
+    saveQueue();
+    renderConflicts();
+    setSync(cloud.conflicts.length || cloud.failures.length ? "conflict" : "saving");
+    flushQueue();
+  }
+
+  function dropFailure(id) {
+    var f = null, idx = -1;
+    for (var i = 0; i < cloud.failures.length; i++) { if (cloud.failures[i].id === id) { f = cloud.failures[i]; idx = i; break; } }
+    if (!f) return;
+    cloud.failures.splice(idx, 1);
+    saveFailures();
+    renderConflicts();
+    setSync(cloud.conflicts.length || cloud.failures.length ? "conflict" : "saved");
   }
 
   function openConflict() { $("conflictModal").hidden = false; renderConflicts(); document.body.style.overflow = "hidden"; }
@@ -1662,219 +2207,399 @@
   }
 
   function queueSetting(key, value, immediate) {
-    if (!cloud.session) return;
+    if (!cloud.session || !state) return;
     markSettingChanged(key);
-    var ver = state.meta.settingVersions[key] || null;
-    enqueue({ type: "setting", key: key, value: value, expectedVersion: ver });
+    enqueue({ type: "setting", key: key, value: value, expectedVersion: state.meta.settingVersions[key] || null });
+    if (immediate) { clearTimeout(flushTimer); flushQueue(); }
   }
 
-  /* ---------- 조회·병합 ---------- */
+  /* ---------- 조회 — 페이지네이션 검증 (TASK C) ---------- */
   function fetchAllTasks() {
-    var all = [], offset = 0, total = null, guard = 0;
-    function page() {
-      guard++;
-      if (guard > 60) return Promise.reject(new Error("too_many_pages"));
-      return api("/rest/v1/tasks?select=*&deleted_at=is.null&order=created_at.asc,id.asc&limit=" + PAGE_SIZE + "&offset=" + offset,
-        { token: token(), headers: { "Prefer": "count=exact" } }).then(function (r) {
-        if (!r.ok) return Promise.reject(r);
-        if (!Array.isArray(r.data)) return Promise.reject(new Error("bad_page"));
-        all = all.concat(r.data);
-        var cr = r.headers ? (r.headers.get("content-range") || r.headers.get("Content-Range") || "") : "";
-        var m = cr.match(/\/(\d+)$/);
-        if (m) total = parseInt(m[1], 10);
-        if (r.data.length < PAGE_SIZE) return { rows: all, total: total };
-        offset += r.data.length;
-        return page();
+    var attempt = 0;
+    function run() {
+      attempt++;
+      var all = [], seen = {}, offset = 0, total = null, drift = false, dup = false, guard = 0;
+      function page() {
+        guard++;
+        if (guard > 60) return Promise.reject(new Error("too_many_pages"));
+        return api("/rest/v1/tasks?select=*&deleted_at=is.null&order=created_at.asc,id.asc&limit=" + PAGE_SIZE + "&offset=" + offset,
+          { token: token(), headers: { "Prefer": "count=exact" } }).then(function (r) {
+          if (!r.ok) return Promise.reject(r);
+          if (!Array.isArray(r.data)) return Promise.reject(new Error("bad_page"));
+          var cr = r.headers ? (r.headers.get("content-range") || r.headers.get("Content-Range") || "") : "";
+          var m = cr.match(/\/(\d+)$/);
+          if (m) {
+            var t = parseInt(m[1], 10);
+            if (total === null) total = t;
+            else if (t !== total) drift = true;       // 조회 중 총계 변화
+          }
+          r.data.forEach(function (row) {
+            if (seen[row.id]) { dup = true; return; } // 중복 ID = 페이지 경계 밀림
+            seen[row.id] = true; all.push(row);
+          });
+          if (r.data.length < PAGE_SIZE) return;
+          offset += r.data.length;
+          return page();
+        });
+      }
+      return page().then(function () {
+        if (dup) throw new Error("duplicate_page");
+        if (drift) throw new Error("total_drift");
+        if (total !== null && all.length !== total) throw new Error("partial_fetch: " + all.length + "/" + total);
+        return { rows: all, total: total === null ? all.length : total };
       });
     }
-    return page().then(function (res) {
-      if (res.total !== null && res.rows.length !== res.total) {
-        throw new Error("partial_fetch: " + res.rows.length + "/" + res.total);
-      }
-      return res;
-    });
+    function retry(e) {
+      if (attempt >= 3) { throw e; }
+      return new Promise(function (res) { setTimeout(res, 120 * attempt); }).then(run);
+    }
+    return run().catch(retry);
   }
 
   function remoteLocalId(r) {
     return (r.metadata && r.metadata.local_id) || r.legacy_id || ("srv-" + String(r.id).slice(0, 8));
   }
 
-  function mergeTasks(rows, complete) {
-    var used = {};
+  function mergeTasks(rows, complete, firstPull) {
     var byDb = {}, byLegacy = {}, byLocal = {};
     rows.forEach(function (r) {
       byDb[r.id] = r;
       if (r.legacy_id) byLegacy[r.legacy_id] = r;
       if (r.metadata && r.metadata.local_id) byLocal[r.metadata.local_id] = r;
     });
-    var remove = [];
+
+    // 새 범위의 첫 조회에서 서버 업무가 있으면, 한 번도 보내지 않은 기본 템플릿은 내린다.
+    if (firstPull && rows.length && !state.meta.seeded) {
+      Object.keys(state.parts).forEach(function (pid) {
+        state.parts[pid].tasks = state.parts[pid].tasks.filter(function (t) {
+          return !(t.sync === "local" && !t.dbId && !pendingForTask(t));
+        });
+      });
+    }
+
+    var remove = [], used = {}, seenLocal = {}, moves = [];
     Object.keys(state.parts).forEach(function (pid) {
       state.parts[pid].tasks.forEach(function (t) {
-        if (pendingForTask(t) || conflictedTask(t)) return;   // 못 보냈거나 충돌 확인 중인 항목은 덮지 않는다
+        if (pendingForTask(t) || conflictedTask(t)) { if (t.dbId && byDb[t.dbId]) used[t.dbId] = true; return; }
         var r = (t.dbId && byDb[t.dbId]) || byLegacy[t.id] || byLocal[t.id];
-        if (r) {
-          used[r.id] = true;
-          t.dbId = r.id;
-          t.version = r.version;
-          t.text = r.title || t.text;
-          t.due = (r.metadata && r.metadata.due_raw) || r.due_date || "";
-          t.done = r.status === "done";
-          t.sync = "synced";
-        } else if (t.dbId && complete) {
-          remove.push({ pid: pid, id: t.id });      // 전체 조회가 확인된 경우에만 삭제로 본다
+        if (!r) {
+          if (t.dbId && complete) remove.push({ pid: pid, id: t.id });
+          return;
         }
+        if (used[r.id] || seenLocal[r.id]) { remove.push({ pid: pid, id: t.id }); return; }  // 같은 서버 행 중복 매핑
+        used[r.id] = true; seenLocal[r.id] = true;
+        t.dbId = r.id;
+        t.version = r.version;
+        t.text = r.title || t.text;
+        t.due = remoteDue(r);
+        t.done = r.status === "done";
+        t.sync = "synced";
+        t.metadata = r.metadata || {};
+        var rp = String(r.part_id || "").toLowerCase();
+        if (rp && state.parts[rp] && rp !== pid) moves.push({ task: t, to: rp });   // 서버에서 파트가 바뀐 업무 정규화(E)
       });
     });
     remove.forEach(function (x) {
       state.parts[x.pid].tasks = state.parts[x.pid].tasks.filter(function (t) { return t.id !== x.id; });
     });
+    moves.forEach(function (m) { relocateTask(m.task, m.to); });
     rows.forEach(function (r) {
       if (used[r.id]) return;
       var pid = String(r.part_id || "").toLowerCase();
       if (!state.parts[pid]) return;
       if (state.parts[pid].tasks.some(function (t) { return t.dbId === r.id; })) return;
       state.parts[pid].tasks.push({
-        id: remoteLocalId(r), text: r.title,
-        due: (r.metadata && r.metadata.due_raw) || r.due_date || "",
-        done: r.status === "done", dbId: r.id, version: r.version, sync: "synced"
+        id: remoteLocalId(r), text: r.title, due: remoteDue(r),
+        done: r.status === "done", dbId: r.id, version: r.version, sync: "synced",
+        metadata: r.metadata || {}
       });
     });
+    if (firstPull && rows.length) state.meta.seeded = true;
     save();
   }
 
   var SETTING_KEYS = ["ui.motion", "links.chatgpt", "links.hixfield"].concat(
     PARTS.map(function (p) { return "memo." + p.code; }));
 
+  function settingIsPristine(key, local) {
+    if (!local) return false;
+    if (state.meta.settingChangedAt[key]) return false;
+    if (key === "ui.motion") return local.enabled === true;
+    if (key === "links.chatgpt") return (local.url || "") === "https://chatgpt.com";
+    if (key === "links.hixfield") return !local.url;
+    if (key.indexOf("memo.") === 0) return !local.text;
+    return false;
+  }
+
+  function hasPendingSettingTimer(key) {
+    if (key.indexOf("memo.") === 0) return !!cloud.memoTimers[key.slice(5).toLowerCase()];
+    if (key.indexOf("links.") === 0) return !!cloud.settingTimers[key.slice(6)];
+    return false;
+  }
+
+  /* version 기반 비교만 한다. 수정 시각으로 자동 덮어쓰기·자동 업로드하지 않는다(B4). */
   function mergeSettings(rows) {
     var map = {};
     (rows || []).forEach(function (r) { map[r.key] = r; });
-    var last = state.meta.lastSyncedAt ? Date.parse(state.meta.lastSyncedAt) : 0;
     SETTING_KEYS.forEach(function (key) {
-      if (pendingForSetting(key) || conflictedSetting(key)) return;
+      if (pendingForSetting(key) || conflictedSetting(key) || hasPendingSettingTimer(key)) return;
       var local = readSettingLocal(key);
-      var changed = state.meta.settingChangedAt[key] ? Date.parse(state.meta.settingChangedAt[key]) : 0;
+      var lv = state.meta.settingVersions[key] || null;
       var r = map[key];
       if (r) {
-        state.meta.settingVersions[key] = r.version;
-        if (local && JSON.stringify(local) === JSON.stringify(r.value)) return;
-        if (changed && changed > last) {
-          enqueue({ type: "setting", key: key, value: local, expectedVersion: r.version });
-        } else {
-          writeSettingLocal(key, r.value);
+        if (local && JSON.stringify(local) === JSON.stringify(r.value)) {
+          state.meta.settingVersions[key] = r.version;
+          return;
         }
-      } else if (local && changed && changed > last) {
+        if (lv === null) {
+          if (settingIsPristine(key, local)) {
+            writeSettingLocal(key, r.value);
+            state.meta.settingVersions[key] = r.version;
+          } else {
+            addConflict({ kind: "setting", key: key, remote: r, local: local });
+          }
+          return;
+        }
+        if (lv < r.version) {
+          addConflict({ kind: "setting", key: key, remote: r, local: local });
+          return;
+        }
+        if (lv === r.version && JSON.stringify(local) !== JSON.stringify(r.value)) {
+          addConflict({ kind: "setting", key: key, remote: r, local: local });
+        }
+        return;
+      }
+      // 서버에 없는 설정: 이 기기에서 편집했으면 올린다(신규).
+      if (local && state.meta.settingChangedAt[key]) {
         enqueue({ type: "setting", key: key, value: local, expectedVersion: null });
       }
     });
     save();
   }
 
-  function pullAll() {
-    return Promise.all([
-      api("/rest/v1/settings?select=key,value,version&limit=100", { token: token() }),
-      fetchAllTasks()
-    ]).then(function (res) {
+  function fetchSettings() {
+    return api("/rest/v1/settings?select=key,value,version&limit=100", { token: token() });
+  }
+
+  function pullAll(firstPull) {
+    return Promise.all([fetchSettings(), fetchAllTasks()]).then(function (res) {
       var s = res[0], t = res[1];
       if (!s.ok) throw s;
       mergeSettings(Array.isArray(s.data) ? s.data : []);
-      mergeTasks(t.rows, t.total === null || t.rows.length === t.total);
-      var first = !state.meta.initialPushDone;
-      if (first) {
-        if (t.rows.length > 0) {
-          state.meta.initialPushDone = true;        // 이미 이관/사용 중인 보드
-        } else if (hadLocalData) {
-          state.meta.initialPushDone = true;        // V1.1 로컬 데이터를 클라우드로 1회 올림
-          Object.keys(state.parts).forEach(function (pid) {
-            state.parts[pid].tasks.forEach(function (task) {
-              if (!task.dbId) enqueue({ type: "task.create", partId: pid, localId: task.id });
-            });
-          });
-        } else {
-          state.meta.initialPushDone = true;        // 새 브라우저: 기본 템플릿은 올리지 않는다
-        }
-        save();
-      }
+      mergeTasks(t.rows, t.total === null || t.rows.length === t.total, !!firstPull);
       renderAll();
+      return t;
     });
   }
 
-  function syncAll() {
-    if (!cloud.session || cloud.syncing) return Promise.resolve();
+  /* ---------- 전체 동기화 (TASK C) ---------- */
+  function ensureVerifiedOnce() {
+    if (cloud.ownerVerified) return Promise.resolve(true);
+    if (!navigator.onLine) return Promise.resolve(false);
+    return verifyOwner().then(function (v) {
+      if (!v.ok) return false;
+      cloud.ownerVerified = true;
+      if (state) {
+        state.meta.ownerVerifiedAt = new Date().toISOString();
+        state.meta.ownerUid = cloud.scope.uid;
+        save();
+      }
+      return true;
+    });
+  }
+
+  function syncAll(opts) {
+    opts = opts || {};
+    if (!cloud.session) return Promise.resolve();
+    if (!cloud.ownerVerified) {
+      if (!navigator.onLine) { setSync("offline"); return Promise.resolve(); }
+      return ensureVerifiedOnce().then(function (ok) { return ok ? syncAll(opts) : Promise.resolve(); });
+    }
     if (!navigator.onLine) { setSync("offline"); return Promise.resolve(); }
+    if (cloud.syncPromise) return cloud.syncPromise;                  // 중복 요청 제한
+    if (opts.auto && Date.now() - cloud.lastSyncAt < 3000) return Promise.resolve();  // throttle
     cloud.syncing = true;
+    cloud.lastError = null;
     setSync("saving");
-    return ensureToken().then(function (ok) {
+    var first = !state.meta.seeded;
+    cloud.syncPromise = ensureToken().then(function (ok) {
       if (!ok) throw new Error("auth");
       return flushQueue();
     }).then(function () {
-      return pullAll();
+      if (cloud.lastError === "network") throw new Error("network");
+      if (cloud.lastError === "auth") throw new Error("auth");
+      return pullAll(first);
     }).then(function () {
       return flushQueue();
     }).then(function () {
-      setLastSynced();
+      cloud.lastSyncAt = Date.now();
+      if (cloud.lastError === "network") throw new Error("network");
+      if (cloud.lastError === "auth") throw new Error("auth");
+      if (!cloud.queue.length && !cloud.conflicts.length && !cloud.failures.length) setLastSynced();
+      else setSync(cloud.conflicts.length || cloud.failures.length ? "conflict" : "saving");
     }).catch(function (e) {
-      if (e && e.message === "auth") setSync("error", "로그인 세션이 만료되었습니다");
-      else if (!navigator.onLine || (e && (e.netError || e.status === 0))) setSync("offline");
-      else setSync("error", "동기화에 실패했습니다");
-    }).then(function () { cloud.syncing = false; });
+      var msg = String((e && e.message) || "");
+      if (msg === "auth") { setSync("error", "로그인 세션이 만료되었습니다"); cloud.lastError = "auth"; }
+      else if (!navigator.onLine || msg === "network") { setSync("offline", "오프라인 — 변경은 이 기기에 보관됩니다"); cloud.lastError = "network"; }
+      else if (e && e.status === 401) { setSync("error", "권한이 없습니다"); cloud.lastError = "auth"; }
+      else { setSync("error", "동기화하지 못했습니다: " + briefErr(e)); cloud.lastError = "error"; }
+    }).then(function () {
+      cloud.syncing = false;
+      cloud.syncPromise = null;
+    });
+    return cloud.syncPromise;
   }
 
-  /* ---------- 로그인 / 로그아웃 ---------- */
-  function showAuth() {
+  /* ---------- 세션 ---------- */
+  function sessionIdentity(s) {
+    var uid_ = (s && s.user && s.user.id) || "";
+    var ref = (s && s.project_ref) || "";
+    if (!uid_) {
+      var p = decodeJwt(s && s.access_token);
+      if (p && p.sub) uid_ = p.sub;
+    }
+    return { uid: uid_ || "", ref: ref || "" };
+  }
+
+  function rememberScope(ref, uid_) {
+    try {
+      var raw = localStorage.getItem(K_SCOPES);
+      var arr = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(arr)) arr = [];
+      var key = ref + ":" + uid_;
+      if (arr.indexOf(key) < 0) arr.push(key);
+      localStorage.setItem(K_SCOPES, JSON.stringify(arr.slice(-20)));
+    } catch (e) {}
+  }
+
+  function loadSession() {
+    var ref = cfg().projectRef;
+    if (!ref) return null;
+    var prefix = K_SESSION + ref + ":";
+    var found = null;
+    try {
+      var last = localStorage.getItem(K_LAST) || "";
+      if (last.indexOf(ref + ":") === 0) {
+        var rawLast = localStorage.getItem(K_SESSION + last);
+        var sLast = rawLast ? JSON.parse(rawLast) : null;
+        if (sLast && sLast.access_token) found = sLast;
+      }
+      if (!found) {
+        for (var i = 0; i < localStorage.length; i++) {
+          var k = localStorage.key(i);
+          if (k && k.indexOf(prefix) === 0) {
+            var s = JSON.parse(localStorage.getItem(k));
+            if (s && s.access_token) found = s;
+          }
+        }
+      }
+    } catch (e) { found = null; }
+    if (!found) return null;
+    var id = sessionIdentity(found);
+    if (!id.uid || id.ref !== ref) return null;      // 다른 프로젝트/사용자 세션은 쓰지 않는다
+    cloud.scope = { ref: ref, uid: id.uid };
+    return found;
+  }
+
+  function saveSession(s) {
+    var ref = cfg().projectRef;
+    var id = sessionIdentity(s);
+    if (!ref || !id.uid) { clearSession(); return false; }
+    var rec = {
+      access_token: s.access_token,
+      refresh_token: s.refresh_token,
+      expires_at: s.expires_at || (Date.now() + 3600000),
+      user: s.user || null,
+      project_ref: ref,
+      user_uid: id.uid
+    };
+    cloud.session = rec;
+    cloud.scope = { ref: ref, uid: id.uid };
+    rememberScope(ref, id.uid);
+    try { localStorage.setItem(K_LAST, ref + ":" + id.uid); } catch (e) {}
+    try { localStorage.setItem(K_SESSION + ref + ":" + id.uid, JSON.stringify(rec)); return true; }
+    catch (e) { storageWarn("세션을 이 기기에 저장하지 못했습니다."); return false; }
+  }
+
+  function clearSession() {
+    cloud.session = null;
+    var ref = (cloud.scope && cloud.scope.ref) || cfg().projectRef;
+    var uid_ = (cloud.scope && cloud.scope.uid) || "";
+    try {
+      if (ref && uid_) localStorage.removeItem(K_SESSION + ref + ":" + uid_);
+      else {
+        for (var i = localStorage.length - 1; i >= 0; i--) {
+          var k = localStorage.key(i);
+          if (k && k.indexOf(K_SESSION) === 0) localStorage.removeItem(k);
+        }
+      }
+      localStorage.removeItem("b-office-session-v1");   // V1.2 초기 키 정리
+      localStorage.removeItem(K_LAST);
+    } catch (e) {}
+  }
+
+  function requireReauth(msg) {
+    clearSession();
+    cloud.ownerVerified = false;
+    state = null;
+    renderSignedOut();
+    showAuth(msg || "로그인이 만료되었습니다. 다시 로그인해 주세요.");
+  }
+
+  function renderSignedOut() {
+    ["pins", "partCards", "boards", "tplList", "jointParts", "memoList", "partRows", "taskList", "mTasks"].forEach(function (id) {
+      var n = $(id); if (n) n.innerHTML = "";
+    });
+    var shell = $("appShell"); if (shell) shell.hidden = true;
+    closeConflict();
+    $("modal").hidden = true;
+  }
+
+  /* ---------- 로그인 화면 ---------- */
+  function showAuth(msg, retry) {
+    var b = $("bootScreen"); if (b) b.hidden = true;
     var a = $("authScreen");
     if (a) a.hidden = false;
     $("appShell").hidden = true;
     var c = cfg();
-    $("cfgUrl").value = c.url;
-    $("cfgKey").value = c.key;
+    var u = $("cfgUrl"), k = $("cfgKey");
+    if (u) { u.value = c.url; u.readOnly = true; }
+    if (k) { k.value = c.key ? (c.key.slice(0, 16) + "…") : ""; k.readOnly = true; }
+    var badge = $("envBadge");
+    if (badge) badge.textContent = (c.env || DEPLOY_ENV).toUpperCase();
+    var ce = $("connEnvLabel");
+    if (ce) ce.textContent = (c.env || DEPLOY_ENV).toUpperCase();
+    var notice = $("authNotice");
+    if (notice) { notice.textContent = msg || ""; notice.hidden = !msg; }
+    var rb = $("authRetry");
+    if (rb) rb.hidden = !retry;
     setTimeout(function () { var e = $("loginEmail"); if (e) e.focus(); }, 60);
-  }
-
-  function bootApp() {
-    if (!cloud.session) { showAuth(); return; }
-    $("authScreen").hidden = true;
-    $("appShell").hidden = false;
-    hadLocalData = !!localStorage.getItem(KEY);
-    state = load();
-    loadQueue(); loadConflicts();
-    applyMotion(); renderPins(); renderCards(); renderBoards(); renderTemplates();
-    renderJointParts(); renderMemos(); renderStatus(); renderLinks(); bind();
-    setSync(navigator.onLine ? "saving" : "offline");
-    renderConflicts();
-    syncAll();
-  }
-
-  function loginError(msg) {
-    var box = $("loginErr");
-    box.textContent = msg;
-    box.hidden = false;
   }
 
   function doLogin(ev) {
     if (ev) ev.preventDefault();
     var email = $("loginEmail").value.trim();
     var pw = $("loginPw").value;
-    var url = $("cfgUrl").value.trim();
-    var key = $("cfgKey").value.trim();
+    var conn = cfg();
     $("loginErr").hidden = true;
+    var notice = $("authNotice"); if (notice) notice.hidden = true;
     if (!email || !pw) { loginError("이메일과 비밀번호를 넣어 주세요."); return; }
-    if (!url || !key) { loginError("연결 설정의 Supabase URL 과 publishable 키를 확인해 주세요."); $("connBox").open = true; return; }
-    saveCfg(url, key);
+    if (!conn.url || !conn.key) { loginError("허용된 서버 설정을 찾지 못했습니다. 관리자에게 문의해 주세요."); return; }
     var btn = $("loginBtn");
     btn.disabled = true;
     btn.innerHTML = "<span class=\"auth-spin\"></span>로그인 중…";
     authRequest("/auth/v1/token?grant_type=password", { email: email, password: pw }).then(function (r) {
       btn.disabled = false;
       btn.textContent = "로그인";
-      if (r.netError) { loginError("서버에 연결할 수 없습니다. 주소와 네트워크를 확인해 주세요."); return; }
+      if (r.netError) { loginError("서버에 연결할 수 없습니다. 네트워크를 확인해 주세요."); return; }
       if (r.status === 200 && r.data && r.data.access_token) {
+        $("loginPw").value = "";
         saveSession({
           access_token: r.data.access_token,
           refresh_token: r.data.refresh_token,
           expires_at: Date.now() + ((r.data.expires_in || 3600) * 1000),
           user: r.data.user || null
         });
-        $("loginPw").value = "";
         bootApp();
         return;
       }
@@ -1886,24 +2611,670 @@
     });
   }
 
-  function doLogout() {
-    if (cloud.queue.length && !window.confirm("아직 서버로 보내지 못한 변경이 " + cloud.queue.length + "건 있습니다.\n로컬에 보관되고 다음 로그인 때 다시 시도합니다. 로그아웃할까요?")) return;
+  function loginError(msg) {
+    var box = $("loginErr");
+    box.textContent = msg;
+    box.hidden = false;
+  }
+
+  /* ---------- 소유자 검증 (TASK D) ---------- */
+  function verifyOwner() {
+    // 전용 whoami RPC 가 배포되어 있으면 그것을 쓰고(별도 제안서), 없으면 기존 RPC 로 확인한다.
+    return api("/rest/v1/rpc/whoami", { method: "POST", token: token(), body: {} }).then(function (r) {
+      if (r.status === 404 && r.data && r.data.code === "PGRST202") return probeOwner();
+      var c = classify(r);
+      if (c === "auth") return { ok: false, reason: (r.status === 403 || (r.data && r.data.code === "42501")) ? "not_owner" : "auth" };
+      if (c === "retry") return { ok: false, reason: "network" };
+      if (r.ok && r.data && r.data.is_owner === true) return { ok: true, via: "whoami" };
+      return probeOwner();
+    });
+  }
+
+  /* update_task 는 첫 문장에서 private.assert_human_owner() 를 실행한다.
+     p_id=null 이면 소유자는 22023, 비소유자는 42501 — 쓰기가 일어나지 않는 확인이다. */
+  function probeOwner() {
+    return api("/rest/v1/rpc/update_task", { method: "POST", token: token(), body: {
+      p_id: null, p_expected_version: 1, p_patch: {}
+    } }).then(function (r) {
+      if (r.netError || r.status === 0) return { ok: false, reason: "network" };
+      if (r.status === 401) return { ok: false, reason: "auth" };
+      if (r.status === 403 || (r.data && r.data.code === "42501")) return { ok: false, reason: "not_owner" };
+      if (r.status === 400 && (r.data && (r.data.code === "22023" || /invalid_id/.test(r.text || "")))) return { ok: true, via: "probe" };
+      if (r.ok) return { ok: true, via: "probe" };
+      return { ok: false, reason: "unverified", status: r.status };
+    });
+  }
+
+  function bootApp() {
+    if (!cloud.session || !cloud.scope) { showAuth(); return; }
+    $("authScreen").hidden = true;
+    $("appShell").hidden = true;                        // 소유자 확인 전에는 업무 화면을 열지 않는다
+    var bs = $("bootScreen"); if (bs) bs.hidden = false;
+    setSync("saving", "소유자 확인 중");
+    verifyOwner().then(function (v) {
+      if (v.ok) {
+        if (bs) bs.hidden = true;
+        cloud.ownerVerified = true;
+        openWorkspace(v.via);
+        return;
+      }
+      if (bs) bs.hidden = true;
+      if (v.reason === "not_owner") {
+        clearSession();
+        cloud.scope = null;
+        showAuth("이 계정은 이 보드의 소유자로 등록되어 있지 않습니다. 보드 소유자 계정으로 로그인해 주세요.");
+        return;
+      }
+      if (v.reason === "auth") { requireReauth("세션이 만료되었습니다. 다시 로그인해 주세요."); return; }
+      // 네트워크로 확인 불가: 이 범위에서 이전에 서버 확인을 통과한 기록이 있으면 캐시로 연다.
+      var t = loadScopedState();
+      state = t.state;
+      if (t.existed && state.meta.ownerVerifiedAt && state.meta.ownerUid === cloud.scope.uid) {
+        cloud.ownerVerified = false;
+        openWorkspace("cached-offline");
+        setSync("offline", "오프라인 — 소유자 확인은 마지막 성공 시점 기준입니다");
+        return;
+      }
+      showAuth("서버에서 소유자를 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.", true);
+    });
+  }
+
+  function openWorkspace(via) {
+    var bs = $("bootScreen"); if (bs) bs.hidden = true;
+    var loaded = loadScopedState();
+    state = loaded.state;
+    if (cloud.ownerVerified) {
+      state.meta.ownerVerifiedAt = new Date().toISOString();
+      state.meta.ownerUid = cloud.scope.uid;
+      save();
+    }
+    loadQueue(); loadConflicts(); loadFailures();
+    $("authScreen").hidden = true;
+    $("appShell").hidden = false;
+    applyMotion(); renderPins(); renderCards(); renderBoards(); renderTemplates();
+    renderJointParts(); renderMemos(); renderStatus(); renderLinks(); bind();
+    var sw = $("storageWarn"); if (sw) sw.hidden = !cloud.storageFailed;
+    updateMigrationBanner();
+    setSync(navigator.onLine ? "saving" : "offline");
+    renderConflicts();
+    if (cloud.ownerVerified) syncAll();
+  }
+
+  /* ---------- 로그아웃 ---------- */
+  function flushDebouncedSettings() {
+    Object.keys(cloud.memoTimers).forEach(function (pid) {
+      if (!cloud.memoTimers[pid]) return;
+      clearTimeout(cloud.memoTimers[pid]);
+      cloud.memoTimers[pid] = null;
+      if (state && state.parts[pid]) {
+        markSettingChanged("memo." + partCode(pid));
+        enqueue({ type: "setting", key: "memo." + partCode(pid), value: { text: state.parts[pid].memo } });
+      }
+    });
+    Object.keys(cloud.settingTimers).forEach(function (which) {
+      if (!cloud.settingTimers[which]) return;
+      clearTimeout(cloud.settingTimers[which]);
+      cloud.settingTimers[which] = null;
+      if (state) {
+        markSettingChanged("links." + which);
+        enqueue({ type: "setting", key: "links." + which, value: { url: state.links[which] || "" } });
+      }
+    });
+    saveQueue();
+  }
+
+  function askLogout() {
+    flushDebouncedSettings();
+    closeModal();                       // 열린 파트 시트가 로그아웃 창을 가리지 않게 한다
+    closeConflict();
+    var msg = $("logoutMsg");
+    if (msg) {
+      msg.textContent = (cloud.queue.length ? "아직 서버로 보내지 못한 변경이 " + cloud.queue.length + "건 있습니다. " : "") +
+        "로그아웃하면 이 기기의 화면에서 업무 데이터가 사라집니다.";
+    }
+    $("logoutModal").hidden = false;
+    document.body.style.overflow = "hidden";
+  }
+
+  function doLogout(wipe) {
+    flushDebouncedSettings();
     var t = token();
+    var ref = cloud.scope && cloud.scope.ref;
+    var uid_ = cloud.scope && cloud.scope.uid;
     function finish() {
+      if (wipe && ref && uid_) {
+        [K_STATE, K_QUEUE, K_CONFLICT, K_FAILED, K_MIGRATION].forEach(function (p) {
+          try { localStorage.removeItem(p + ref + ":" + uid_); } catch (e) {}
+        });
+      }
       clearSession();
+      cloud.scope = null;
+      cloud.ownerVerified = false;
       state = null;
-      closeConflict();
-      ["pins", "partCards", "boards", "tplList", "jointParts", "memoList", "partRows", "taskList", "mTasks"].forEach(function (id) {
-        var n = $(id); if (n) n.innerHTML = "";
-      });
-      $("appShell").hidden = true;
+      cloud.queue = []; cloud.conflicts = []; cloud.failures = [];
+      renderSignedOut();
+      $("logoutModal").hidden = true;
+      document.body.style.overflow = "";
       location.reload();   // 메모리·DOM 에서 업무 데이터를 완전히 지운다
     }
-    if (!t) { finish(); return; }
+    if (!t || !navigator.onLine) { finish(); return; }
     authRequest("/auth/v1/logout", {}, t).then(finish).catch(finish);
   }
 
-  /* ---------- 백업 → 클라우드 이관 ---------- */
+  /* =========================================================
+     데이터 이전 — 미리보기·검증·승인 (TASK A)
+     ========================================================= */
+  var mig = { open: false, source: null, label: "", preview: null, batchId: null,
+    decisions: { tasks: {}, missing: {}, settings: {} }, forced: [], forcedSettings: [] };
+
+  function legacySnapshot() {
+    try {
+      var raw = localStorage.getItem(LEGACY_STATE_KEY);
+      if (!raw) return null;
+      var o = JSON.parse(raw);
+      return (o && o.parts) ? o : null;
+    } catch (e) { return null; }
+  }
+
+  function legacySummary() {
+    var o = legacySnapshot();
+    if (!o) return "이 브라우저에는 예전 데이터가 없습니다.";
+    var n = 0, m = 0;
+    PARTS.forEach(function (p) {
+      var sp = o.parts[p.id];
+      if (!sp) return;
+      if (typeof sp.memo === "string" && sp.memo.trim()) m++;
+      if (Object.prototype.toString.call(sp.tasks) === "[object Array]") n += sp.tasks.filter(function (t) { return t && t.text; }).length;
+    });
+    return "예전 데이터: 업무 " + n + "건 · 메모 " + m + "개 (원본은 그대로 둡니다)";
+  }
+
+  function updateMigrationBanner() {
+    var bar = $("migrationBanner");
+    if (!bar) return;
+    var o = legacySnapshot();
+    var show = !!o && !(state && state.meta.migrationDone);
+    bar.hidden = !show;
+    var t = $("migrationBannerText");
+    if (t && show) t.textContent = legacySummary() + " · 검토 후 승인해야 서버로 보냅니다.";
+  }
+
+  function openMigrate(sourceKind) {
+    if (!cloud.ownerVerified) return;
+    mig.open = true;
+    mig.preview = null;
+    mig.forced = []; mig.forcedSettings = [];
+    mig.decisions = { tasks: {}, missing: {}, settings: {} };
+    $("migrateModal").hidden = false;
+    document.body.style.overflow = "hidden";
+    migStep("source");
+    $("migLegacyInfo").textContent = legacySummary();
+    $("migApply").disabled = true;
+    $("migApply").hidden = false;
+    if (sourceKind === "legacy") {
+      var o = legacySnapshot();
+      if (!o) { $("migLegacyInfo").textContent = "이 브라우저에는 예전 데이터가 없습니다."; return; }
+      buildPreview(o, "이 브라우저의 예전 데이터");
+    }
+  }
+
+  function closeMigrate() {
+    mig.open = false;
+    $("migrateModal").hidden = true;
+    document.body.style.overflow = "";
+  }
+
+  function migStep(step) {
+    $("migStepSource").hidden = step !== "source";
+    $("migStepPreview").hidden = step !== "preview";
+    $("migStepApply").hidden = step !== "apply";
+  }
+
+  function readJsonFile(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        try { resolve(JSON.parse(String(reader.result))); }
+        catch (e) { reject(new Error("JSON 형식이 아닙니다")); }
+      };
+      reader.onerror = function () { reject(new Error("파일을 읽지 못했습니다")); };
+      reader.readAsText(file);
+    });
+  }
+
+  function collectLocalItems(obj) {
+    var items = [], invalid = [], seen = {};
+    PARTS.forEach(function (p) {
+      var sp = obj.parts && obj.parts[p.id];
+      if (!sp) return;
+      var arr = Object.prototype.toString.call(sp.tasks) === "[object Array]" ? sp.tasks : [];
+      arr.forEach(function (t, i) {
+        if (!t || typeof t.text !== "string" || !t.text.trim()) return;
+        var id = String(t.id || (p.id + "-s" + i));
+        var item = { partId: p.id, id: id, text: t.text.trim(), due: String(t.due || ""), done: !!t.done };
+        if (item.text.length > 500) { invalid.push({ item: item, reason: "제목이 500자를 넘습니다" }); return; }
+        if (seen[id]) { invalid.push({ item: item, reason: "같은 ID가 여러 번 있습니다" }); return; }
+        seen[id] = true;
+        items.push(item);
+      });
+    });
+    return { items: items, invalid: invalid };
+  }
+
+  function localSettingFrom(obj, key) {
+    if (key === "ui.motion") return { enabled: !!obj.motion };
+    if (key === "links.chatgpt") return { url: (obj.links && obj.links.chatgpt) || "" };
+    if (key === "links.hixfield") return { url: (obj.links && obj.links.hixfield) || "" };
+    if (key.indexOf("memo.") === 0) {
+      var pid = key.slice(5).toLowerCase();
+      var sp = obj.parts && obj.parts[pid];
+      return { text: (sp && typeof sp.memo === "string") ? sp.memo : "" };
+    }
+    return null;
+  }
+
+  function buildPreview(obj, label) {
+    mig.source = obj;
+    mig.label = label;
+    migStep("preview");
+    $("migSummary").textContent = "서버의 현재 내용과 비교하는 중…";
+    $("migLists").innerHTML = "";
+    $("migApply").disabled = true;
+
+    var local = collectLocalItems(obj);
+    Promise.all([fetchSettings(), fetchAllTasks()]).then(function (res) {
+      var s = res[0], t = res[1];
+      if (!s.ok || !t) throw new Error("서버 내용을 불러오지 못했습니다");
+      var sRows = Array.isArray(s.data) ? s.data : [];
+      var rows = t.rows || [];
+
+      var byLegacy = {}, byMeta = {};
+      rows.forEach(function (r) {
+        if (r.legacy_id) byLegacy[String(r.legacy_id)] = r;
+        if (r.metadata && r.metadata.local_id) byMeta[String(r.metadata.local_id)] = r;
+      });
+
+      var p = { tasks: [], settings: [], invalid: local.invalid, counts: {}, missing: [] };
+      var usedRow = {};
+
+      local.items.forEach(function (item) {
+        var row = byLegacy[item.id] || byMeta[item.id] || null;
+        var rec = { item: item, row: row };
+        if (!row) { rec.category = "new"; }
+        else if (row.deleted_at) { rec.category = "deleted"; }
+        else {
+          var same = String(row.part_id || "").toLowerCase() === item.partId &&
+            (row.title || "") === item.text &&
+            (row.status === "done") === item.done &&
+            (remoteDue(row) || "") === item.due;
+          if (same) { rec.category = "same"; usedRow[row.id] = true; }
+          else { rec.category = row.user_edited ? "protected" : "changed"; usedRow[row.id] = true; }
+        }
+        p.tasks.push(rec);
+      });
+
+      rows.forEach(function (r) {
+        if (usedRow[r.id]) return;
+        p.missing.push({ row: r });
+      });
+
+      SETTING_KEYS.forEach(function (key) {
+        var lv = localSettingFrom(obj, key);
+        if (!lv) return;
+        var row = sRows.filter(function (x) { return x.key === key; })[0] || null;
+        var same = row && JSON.stringify(row.value) === JSON.stringify(lv);
+        var rec = { key: key, localValue: lv, row: row, same: !!same };
+        rec.defaultChoice = (!row || same) ? "local" : ((row.user_edited && row.version > 1) ? "server" : "local");
+        p.settings.push(rec);
+      });
+
+      var c = { new: 0, same: 0, changed: 0, protected: 0, deleted: 0, missing: p.missing.length, invalid: p.invalid.length };
+      p.tasks.forEach(function (x) { c[x.category] = (c[x.category] || 0) + 1; });
+      p.counts = c;
+      mig.preview = p;
+
+      p.settings.forEach(function (srec) {
+        mig.decisions.settings[srec.key] = srec.defaultChoice;
+      });
+      p.missing.forEach(function (m) { mig.decisions.missing[m.row.id] = "keep"; });
+
+      renderMigrate();
+      migStep("preview");
+    }).catch(function (e) {
+      $("migSummary").textContent = "미리보기를 만들지 못했습니다: " + (e && e.message ? e.message : "서버 연결을 확인해 주세요");
+      $("migApply").disabled = true;
+    });
+  }
+
+  function renderMigrate() {
+    var p = mig.preview;
+    if (!p) return;
+    var c = p.counts;
+    $("migSummary").textContent = "업무 " + (p.tasks.length + p.missing.length) + "건 비교 — 신규 " + c.new +
+      " · 변경 " + c.changed + " · 동일 " + c.same + (c.protected ? " · 서버 수정됨 " + c.protected : "") +
+      (c.deleted ? " · 서버에서 삭제 " + c.deleted : "") + " · 서버에만 " + c.missing +
+      (c.invalid ? " · 형식 오류 " + c.invalid : "");
+
+    var box = $("migLists");
+    box.innerHTML = "";
+
+    function section(title, note) {
+      var sec = el("div", "mig-sec");
+      sec.appendChild(el("h4", null, title));
+      if (note) sec.appendChild(el("p", "hint", note));
+      box.appendChild(sec);
+      return sec;
+    }
+
+    var newRows = p.tasks.filter(function (x) { return x.category === "new"; });
+    if (newRows.length) {
+      var s1 = section("신규로 추가할 업무 " + newRows.length + "건", "이 기기에만 있습니다. 체크를 끄면 보내지 않습니다.");
+      newRows.forEach(function (x) {
+        var row = el("label", "mig-row");
+        var cb = document.createElement("input");
+        cb.type = "checkbox"; cb.checked = true;
+        cb.setAttribute("data-mig-task", x.item.id);
+        cb.setAttribute("data-mig-choice", "upload");
+        cb.addEventListener("change", function () { mig.decisions.tasks[x.item.id] = cb.checked ? "upload" : "skip"; });
+        if (mig.decisions.tasks[x.item.id] === undefined) mig.decisions.tasks[x.item.id] = "upload";
+        row.appendChild(cb);
+        row.appendChild(el("span", "t", partCode(x.item.partId) + " · " + x.item.text + (x.item.due ? " (" + x.item.due + ")" : "")));
+        s1.appendChild(row);
+      });
+    }
+
+    var diffRows = p.tasks.filter(function (x) { return x.category === "changed" || x.category === "protected"; });
+    if (diffRows.length) {
+      var s2 = section("같은 ID인데 내용이 다른 업무 " + diffRows.length + "건", "어느 값을 쓸지 항목별로 골라 주세요.");
+      diffRows.forEach(function (x) {
+        var wrap = el("div", "mig-item");
+        wrap.setAttribute("data-mig-item", x.item.id);
+        wrap.appendChild(el("b", null, partCode(x.item.partId) + " · " + x.item.text));
+        wrap.appendChild(el("div", "cf-key", x.category === "protected"
+          ? "서버에서 직접 수정된 항목입니다(보호됨)"
+          : "서버 값과 다릅니다"));
+        wrap.appendChild(el("div", "mig-vals", "내 값: " + x.item.text + (x.item.due ? " · " + x.item.due : "") +
+          (x.item.done ? " · 완료" : "") + "  |  서버 값: " + x.row.title + (remoteDue(x.row) ? " · " + remoteDue(x.row) : "") +
+          (x.row.status === "done" ? " · 완료" : "")));
+        var lab1 = el("label", "mig-radio");
+        var r1 = document.createElement("input");
+        r1.type = "radio"; r1.name = "mig-" + x.item.id; r1.value = "upload";
+        r1.setAttribute("data-mig-task", x.item.id);
+        r1.setAttribute("data-mig-choice", "upload");
+        r1.checked = x.category !== "protected";
+        r1.addEventListener("change", function () { mig.decisions.tasks[x.item.id] = "upload"; });
+        if (mig.decisions.tasks[x.item.id] === undefined) mig.decisions.tasks[x.item.id] = x.category === "protected" ? "server" : "upload";
+        lab1.appendChild(r1); lab1.appendChild(el("span", null, "내 값으로"));
+        var lab2 = el("label", "mig-radio");
+        var r2 = document.createElement("input");
+        r2.type = "radio"; r2.name = "mig-" + x.item.id; r2.value = "server";
+        r2.setAttribute("data-mig-task", x.item.id);
+        r2.setAttribute("data-mig-choice", "server");
+        r2.checked = x.category === "protected";
+        r2.addEventListener("change", function () { mig.decisions.tasks[x.item.id] = "server"; });
+        if (mig.decisions.tasks[x.item.id] === undefined) mig.decisions.tasks[x.item.id] = "server";
+        lab2.appendChild(r2); lab2.appendChild(el("span", null, "서버 값 유지"));
+        wrap.appendChild(lab1); wrap.appendChild(lab2);
+        s2.appendChild(wrap);
+      });
+    }
+
+    if (c.same) {
+      var s3 = section("이미 같은 내용으로 서버에 있는 업무 " + c.same + "건", "그대로 두면 됩니다.");
+      s3.appendChild(el("p", "hint", "변경 없음"));
+    }
+    if (c.deleted) {
+      var s4 = section("서버에서 삭제된 업무 " + c.deleted + "건", "이전하지 않습니다. 필요하면 서버에서 복원 요청을 따로 해야 합니다.");
+    }
+    if (p.missing.length) {
+      var s5 = section("서버에만 있는 업무 " + p.missing.length + "건", "이 브라우저에는 없습니다. 기본은 서버 값을 그대로 둡니다.");
+      p.missing.forEach(function (m) {
+        var row = el("label", "mig-row");
+        row.appendChild(el("span", "t", "서버: " + partCode(m.row.part_id) + " · " + m.row.title));
+        var cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.setAttribute("data-mig-missing", m.row.id);
+        cb.addEventListener("change", function () { mig.decisions.missing[m.row.id] = cb.checked ? "delete" : "keep"; });
+        row.appendChild(cb);
+        row.appendChild(el("span", "hint", " 서버에서 삭제"));
+        s5.appendChild(row);
+      });
+    }
+    if (p.invalid.length) {
+      var s6 = section("형식이 맞지 않아 제외되는 항목 " + p.invalid.length + "건", "원본은 그대로 남습니다.");
+      p.invalid.forEach(function (x) {
+        s6.appendChild(el("p", "mig-bad", x.item.id + " · " + x.reason));
+      });
+    }
+
+    var s7 = section("메모·링크·모션 설정", "서버 값과 다른 항목만 표시합니다.");
+    p.settings.forEach(function (srec) {
+      if (srec.same) {
+        s7.appendChild(el("p", "hint", settingLabel(srec.key) + " — 같음"));
+        return;
+      }
+      var wrap = el("div", "mig-item");
+      wrap.setAttribute("data-mig-setting", srec.key);
+      wrap.appendChild(el("b", null, settingLabel(srec.key)));
+      wrap.appendChild(el("div", "mig-vals", "내 값: " + settingText(srec.key, srec.localValue) +
+        "  |  서버 값: " + (srec.row ? settingText(srec.key, srec.row.value) : "(없음)")));
+      var l1 = el("label", "mig-radio");
+      var a = document.createElement("input");
+      a.type = "radio"; a.name = "mset-" + srec.key; a.value = "local";
+      a.setAttribute("data-mig-schoice", srec.key + ":local");
+      a.checked = mig.decisions.settings[srec.key] === "local";
+      a.addEventListener("change", function () { mig.decisions.settings[srec.key] = "local"; });
+      l1.appendChild(a); l1.appendChild(el("span", null, "내 값 사용"));
+      var l2 = el("label", "mig-radio");
+      var b = document.createElement("input");
+      b.type = "radio"; b.name = "mset-" + srec.key; b.value = "server";
+      b.setAttribute("data-mig-schoice", srec.key + ":server");
+      b.checked = mig.decisions.settings[srec.key] === "server";
+      b.addEventListener("change", function () { mig.decisions.settings[srec.key] = "server"; });
+      l2.appendChild(b); l2.appendChild(el("span", null, "서버 값 유지"));
+      wrap.appendChild(l1); wrap.appendChild(l2);
+      s7.appendChild(wrap);
+    });
+
+    $("migApply").disabled = false;
+  }
+
+  function buildMigPayload() {
+    var p = mig.preview;
+    var payload = { schema_version: 1, tasks: [], memos: {}, links: {} };
+    var src = mig.source || {};
+    mig.forced = []; mig.forcedSettings = [];
+
+    p.settings.forEach(function (srec) {
+      var pick = mig.decisions.settings[srec.key] || srec.defaultChoice;
+      if (pick !== "local") return;
+      if (srec.row && srec.row.user_edited) mig.forcedSettings.push({ key: srec.key, value: srec.localValue });
+      if (srec.key === "ui.motion") payload.motion = !!srec.localValue.enabled;
+      else if (srec.key === "links.chatgpt") payload.links.chatgpt = srec.localValue.url || "";
+      else if (srec.key === "links.hixfield") payload.links.hixfield = srec.localValue.url || "";
+      else if (srec.key.indexOf("memo.") === 0) payload.memos[srec.key.slice(5)] = srec.localValue.text || "";
+    });
+
+    p.tasks.forEach(function (x) {
+      var cat = x.category;
+      if (cat !== "new" && cat !== "changed" && cat !== "protected") return;
+      var pick = mig.decisions.tasks[x.item.id] || (cat === "protected" ? "server" : "upload");
+      if (pick !== "upload") return;
+      payload.tasks.push({
+        legacy_id: x.item.id,
+        part_id: partCode(x.item.partId),
+        title: x.item.text,
+        due_raw: x.item.due || null,
+        due_date: parseDue(x.item.due),
+        status: x.item.done ? "done" : "open",
+        done_source: "localStorage",
+        metadata: {}
+      });
+      if (cat === "protected" && x.row) mig.forced.push({ dbId: x.row.id, item: x.item });
+    });
+    return payload;
+  }
+
+  function loadPendingMigration() {
+    try {
+      var raw = localStorage.getItem(scopedKey(K_MIGRATION));
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+
+  function savePendingMigration(rec) {
+    try { localStorage.setItem(scopedKey(K_MIGRATION), JSON.stringify(rec)); return true; }
+    catch (e) { storageWarn("이전 배치 정보를 저장하지 못했습니다."); return false; }
+  }
+
+  function clearPendingMigration() {
+    try { localStorage.removeItem(scopedKey(K_MIGRATION)); } catch (e) {}
+  }
+
+  function migApplyMessage(msg, canRetry) {
+    $("migStepApply").hidden = false;
+    $("migStepPreview").hidden = true;
+    $("migApplyMsg").textContent = msg;
+    $("migRetry").hidden = !canRetry;
+    $("migApply").hidden = true;
+  }
+
+  function applyMigration() {
+    if (!mig.preview) return;
+    var payload = buildMigPayload();
+    var hasAny = payload.tasks.length || Object.keys(payload.memos).length ||
+      Object.keys(payload.links).length || typeof payload.motion === "boolean";
+    if (!hasAny) { toast("서버에 반영할 항목이 없습니다"); return; }
+
+    var json = JSON.stringify(payload);
+    var rec = loadPendingMigration();
+    mig.batchId = (rec && rec.payload_json === json) ? rec.batch_id
+      : ("mig-" + (cloud.scope.ref.slice(0, 8)) + "-" + cloud.scope.uid.slice(0, 8) + "-" + Date.now().toString(36));
+    if (!savePendingMigration({ batch_id: mig.batchId, payload_json: json, payload: payload,
+      created_at: new Date().toISOString(), source: mig.label })) return;
+
+    var btn = $("migApply");
+    btn.disabled = true;
+    btn.hidden = false;
+    btn.textContent = "반영 중…";
+    var rb = $("migRetry"); if (rb) rb.hidden = true;
+    migStep("preview");
+
+    api("/rest/v1/rpc/import_local_backup", { method: "POST", token: token(),
+      body: { p_batch_id: mig.batchId, p_payload: payload } }).then(function (r) {
+      btn.disabled = false;
+      btn.textContent = "승인하고 서버에 반영";
+      var c = classify(r);
+      if (c === "retry") {
+        migApplyMessage("서버 응답을 받지 못했습니다. 원본과 백업 파일은 그대로입니다. 같은 배치(" + mig.batchId + ")로 다시 시도할 수 있습니다.", true);
+        return;
+      }
+      if (c === "auth") {
+        migApplyMessage("로그인이 만료되었습니다. 다시 로그인한 뒤 같은 배치로 재시도하세요(원본 유지).", true);
+        return;
+      }
+      if (c !== "ok") {
+        migApplyMessage("서버가 거부했습니다: " + briefErr(r) + " — 원본은 그대로입니다.", true);
+        return;
+      }
+      onMigrated(r.data || {});
+    });
+  }
+
+  function onMigrated(sum) {
+    state.meta.migrationDone = { at: new Date().toISOString(), batch_id: mig.batchId, summary: sum };
+    save();
+    var deletes = (mig.preview.missing || []).filter(function (m) {
+      return mig.decisions.missing[m.row.id] === "delete";
+    });
+    deletes.forEach(function (m) {
+      enqueue({ type: "task.delete", partId: String(m.row.part_id || "").toLowerCase(),
+        localId: "srv-" + String(m.row.id).slice(0, 8), dbId: m.row.id,
+        expectedVersion: m.row.version, snapshot: { text: m.row.title, due: remoteDue(m.row), done: m.row.status === "done" } });
+    });
+    var forced = mig.forced.slice();
+    var forcedSettings = mig.forcedSettings.slice();
+    clearPendingMigration();
+    closeMigrate();
+    updateMigrationBanner();
+    toast("이전 승인 완료 · 신규 " + (sum.inserted || 0) + " · 변경 " + (sum.updated || 0) +
+      " · 보호 " + (sum.protected || 0) + (sum.replayed ? " · 재실행" : ""));
+    syncAll().then(function () {
+      applyForcedSettings(forcedSettings).then(function () {
+        return Promise.all(forced.map(applyForcedTask));
+      }).then(function () { flushQueue(); syncAll(); });
+    });
+  }
+
+  function applyForcedTask(f) {
+    return fetchTask(f.dbId).then(function (remote) {
+      if (!remote || remote.deleted_at) return null;
+      var patch = {
+        title: f.item.text,
+        status: f.item.done ? "done" : "open",
+        due_date: parseDue(f.item.due),
+        metadata: Object.assign({}, remote.metadata || {}, { due_raw: f.item.due || null, local_id: f.item.id })
+      };
+      return api("/rest/v1/rpc/update_task", { method: "POST", token: token(),
+        body: { p_id: f.dbId, p_expected_version: remote.version, p_patch: patch } });
+    });
+  }
+
+  function applyForcedSettings(list) {
+    if (!list || !list.length) return Promise.resolve();
+    return list.reduce(function (p, s) {
+      return p.then(function () {
+        return fetchSetting(s.key).then(function (row) {
+          if (!row) return;
+          return api("/rest/v1/rpc/upsert_setting", { method: "POST", token: token(),
+            body: { p_key: s.key, p_value: s.value, p_expected_version: row.version } });
+        });
+      });
+    }, Promise.resolve());
+  }
+
+  /* ---------- 초기화 동작 정의 (TASK E) ---------- */
+  function askReset() {
+    var msg = $("resetMsg");
+    if (msg) {
+      msg.textContent = cloud.session
+        ? "이 기기 화면만 초기화하면 서버 업무는 그대로 남고, 다음 동기화에서 다시 내려옵니다. 클라우드 삭제는 되돌리기 어렵습니다."
+        : "이 기기의 화면만 초기화합니다.";
+    }
+    var m = document.querySelector('input[name="resetMode"][value="cloud"]');
+    if (m) { m.disabled = !cloud.session; m.checked = false; }
+    var l = document.querySelector('input[name="resetMode"][value="local"]');
+    if (l) l.checked = true;
+    $("resetModal").hidden = false;
+    document.body.style.overflow = "hidden";
+  }
+
+  function doReset(mode) {
+    if (!state) return;
+    if (mode === "cloud") {
+      Object.keys(state.parts).forEach(function (pid) {
+        state.parts[pid].tasks.forEach(function (t) {
+          if (t.dbId) enqueue({ type: "task.delete", partId: pid, localId: t.id, dbId: t.dbId,
+            expectedVersion: t.version || 1, snapshot: { text: t.text, due: t.due, done: t.done } });
+        });
+      });
+    }
+    var scoped = { meta: clone(state.meta) };
+    state = defaults();
+    state.meta = scoped.meta;
+    state.meta.seeded = false;
+    save();
+    applyMotion();
+    renderCards(); renderStatus(); renderMemos(); renderLinks();
+    closeModal();
+    $("resetModal").hidden = true;
+    document.body.style.overflow = "";
+    toast(mode === "cloud" ? "화면을 초기화하고 서버 업무 삭제를 요청했습니다" : "이 기기 화면만 초기화했습니다 (서버 유지)");
+    if (cloud.session) syncAll();
+  }
+
+
+  /* ---------- 백업 파일 검사 도구(순수 함수, 서버 쓰기 없음) ---------- */
   function backupDuplicates(obj) {
     obj = obj || {};
     var seenId = {}, seenTitle = {}, dups = [];
@@ -1950,26 +3321,30 @@
     return payload;
   }
 
-  function importBackupToCloud(obj) {
-    if (!cloud.session) return Promise.resolve(null);
-    var payload = backupToImportPayload(obj);
-    var batch = "web-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
-    return api("/rest/v1/rpc/import_local_backup", { method: "POST", token: token(),
-      body: { p_batch_id: batch, p_payload: payload } }).then(function (r) {
-      return r.ok ? r.data : null;
-    });
-  }
-
   /* ---------- 이벤트 ---------- */
   function bindCloudUI() {
     if (cloud.uiBound) return;
     cloud.uiBound = true;
+
     $("loginForm").addEventListener("submit", doLogin);
-    $("btnLogout").addEventListener("click", doLogout);
+    $("btnLogout").addEventListener("click", askLogout);
     var foot = $("btnLogoutFoot");
-    if (foot) foot.addEventListener("click", doLogout);
+    if (foot) foot.addEventListener("click", askLogout);
+    $("logoutCancel").addEventListener("click", function () {
+      $("logoutModal").hidden = true; document.body.style.overflow = "";
+    });
+    $("logoutKeep").addEventListener("click", function () { doLogout(false); });
+    $("logoutWipe").addEventListener("click", function () {
+      var msg = (cloud.queue.length ? "아직 보내지 못한 변경 " + cloud.queue.length + "건도 함께 삭제됩니다.\n" : "") +
+        "이 기기에 저장된 업무·메모·큐를 모두 지웁니다. 계속할까요?";
+      if (!window.confirm(msg)) return;
+      doLogout(true);
+    });
+    var retry = $("authRetry");
+    if (retry) retry.addEventListener("click", function () { bootApp(); });
+
     $("syncBtn").addEventListener("click", function () {
-      if (cloud.conflicts.length) { openConflict(); return; }
+      if (cloud.conflicts.length || cloud.failures.length) { openConflict(); return; }
       syncAll();
     });
     $("syncBarOpen").addEventListener("click", openConflict);
@@ -1981,48 +3356,104 @@
     $("conflictAllMine").addEventListener("click", function () {
       cloud.conflicts.slice().forEach(function (c) { resolveConflict(c.id, "mine"); });
     });
-    window.addEventListener("online", function () { setSync("saving"); syncAll(); });
-    window.addEventListener("offline", function () { setSync("offline"); });
-    setInterval(function () {
-      if (cloud.session && navigator.onLine && (cloud.queue.length || cloud.conflicts.length)) syncAll();
-    }, 60000);
 
+    // 이전(마이그레이션) UI
+    $("migrationBannerOpen").addEventListener("click", function () { openMigrate("legacy"); });
+    $("migrationBannerLater").addEventListener("click", function () { $("migrationBanner").hidden = true; });
+    $("migClose").addEventListener("click", closeMigrate);
+    $("migCancel").addEventListener("click", closeMigrate);
+    $("migrateModal").addEventListener("click", function (e) { if (e.target === $("migrateModal")) closeMigrate(); });
+    $("migSrcLegacy").addEventListener("click", function () {
+      var o = legacySnapshot();
+      if (!o) { $("migLegacyInfo").textContent = "이 브라우저에는 예전 데이터가 없습니다."; return; }
+      buildPreview(o, "이 브라우저의 예전 데이터");
+    });
+    $("migSrcFile").addEventListener("click", function () { $("migFile").click(); });
+    $("migFile").addEventListener("change", function () {
+      var f = this.files && this.files[0];
+      this.value = "";
+      if (!f) return;
+      readJsonFile(f).then(function (obj) {
+        if (!obj || !obj.parts) throw new Error("이 보드의 백업 파일이 아닙니다(parts 없음)");
+        buildPreview(obj, "백업 파일: " + f.name);
+      }).catch(function (e) {
+        $("migLegacyInfo").textContent = "불러오지 못했습니다: " + e.message;
+      });
+    });
+    $("migApply").addEventListener("click", applyMigration);
+    $("migRetry").addEventListener("click", function () {
+      $("migRetry").hidden = true;
+      applyMigration();
+    });
+
+    // 초기화
+    var btnReset = $("btnReset");
+    if (btnReset) btnReset.addEventListener("click", askReset);
+    $("resetCancel").addEventListener("click", function () {
+      $("resetModal").hidden = true; document.body.style.overflow = "";
+    });
+    $("resetConfirm").addEventListener("click", function () {
+      var sel = document.querySelector('input[name="resetMode"]:checked');
+      var mode = sel ? sel.value : "local";
+      if (mode === "cloud" && !window.confirm("서버의 업무를 모두 삭제 요청합니다. 되돌리려면 별도 복구 절차가 필요합니다. 계속할까요?")) return;
+      doReset(mode);
+    });
+
+    window.addEventListener("online", function () {
+      setSync("saving");
+      if (!cloud.ownerVerified) bootApp();
+      else syncAll({ auto: true });
+    });
+    window.addEventListener("offline", function () { setSync("offline"); });
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "hidden") { flushDebouncedSettings(); return; }
+      if (cloud.session && cloud.ownerVerified && navigator.onLine) syncAll({ auto: true });
+    });
+    window.addEventListener("focus", function () {
+      if (cloud.session && cloud.ownerVerified && navigator.onLine) syncAll({ auto: true });
+    });
+    window.addEventListener("pagehide", function () { flushDebouncedSettings(); });
+
+    setInterval(function () {
+      if (cloud.session && cloud.ownerVerified && navigator.onLine &&
+          (cloud.queue.length || cloud.conflicts.length || cloud.failures.length)) syncAll({ auto: true });
+    }, 60000);
   }
 
   function renderAll() {
+    if (!state) return;
     applyMotion(); renderCards(); renderStatus(); renderMemos(); renderLinks();
     if (currentPart) { renderModalTasks(); $("mMemo").value = state.parts[currentPart].memo; }
   }
 
   /* ---------- 변경 훅 ---------- */
   function cloudTaskCreated(partId, task) {
-    if (!cloud.session) return;
+    if (!cloud.session || !state) return;
     enqueue({ type: "task.create", partId: partId, localId: task.id });
   }
 
   function cloudTaskUpdated(partId, task) {
-    if (!cloud.session) return;
+    if (!cloud.session || !state) return;
     if (!task.dbId) { cloudTaskCreated(partId, task); return; }
     enqueue({ type: "task.update", partId: partId, localId: task.id, dbId: task.dbId,
-      expectedVersion: task.version || 1,
-      patch: { title: task.text, status: task.done ? "done" : "open",
-        due_date: parseDue(task.due) } });   // metadata 는 건드리지 않는다(이관 추적 키 보존)
+      expectedVersion: task.version || 1, patch: {} });
   }
 
   function cloudTaskDeleted(partId, task) {
-    if (!cloud.session) return;
+    if (!cloud.session || !state) return;
     if (!task.dbId) {
-      cloud.queue = cloud.queue.filter(function (q) { return !(q.localId === task.id); });
+      cloud.queue = cloud.queue.filter(function (q) { return !(q.type === "task.create" && q.localId === task.id); });
       saveQueue(); return;
     }
     enqueue({ type: "task.delete", partId: partId, localId: task.id, dbId: task.dbId,
-      expectedVersion: task.version || 1 });
+      expectedVersion: task.version || 1, snapshot: { text: task.text, due: task.due, done: task.done } });
   }
 
   function cloudMemoChanged(partId) {
     if (!cloud.session || !state) return;
     clearTimeout(cloud.memoTimers[partId]);
     cloud.memoTimers[partId] = setTimeout(function () {
+      cloud.memoTimers[partId] = null;
       queueSetting("memo." + partCode(partId), { text: state.parts[partId].memo });
     }, 700);
   }
@@ -2031,6 +3462,7 @@
     if (!cloud.session || !state) return;
     clearTimeout(cloud.settingTimers[which]);
     cloud.settingTimers[which] = setTimeout(function () {
+      cloud.settingTimers[which] = null;
       queueSetting("links." + which, { url: state.links[which] || "" });
     }, 600);
   }
@@ -2043,7 +3475,7 @@
   function init() {
     bindCloudUI();
     var s = loadSession();
-    if (!s) { showAuth(); return; }
+    if (!s) { showAuth(""); return; }
     cloud.session = s;
     bootApp();
   }
@@ -2052,19 +3484,41 @@
   if (DEBUG_HOOK) window.__bOffice = {
     get state() { return state; },
     cloud: cloud,
+    cfg: cfg,
+    env: DEPLOY_ENV,
+    scopeId: scopeId,
+    keys: { state: K_STATE, queue: K_QUEUE, conflict: K_CONFLICT, failed: K_FAILED, session: K_SESSION, migration: K_MIGRATION },
+    validateConnection: validateConnection,
+    saveCfg: saveCfg,
     syncAll: syncAll,
     flushQueue: flushQueue,
-    importBackupToCloud: importBackupToCloud,
-    backupToImportPayload: backupToImportPayload,
     backupDuplicates: backupDuplicates,
+    backupToImportPayload: backupToImportPayload,
+    flushDebouncedSettings: flushDebouncedSettings,
     fetchAllTasks: fetchAllTasks,
     mergeTasks: mergeTasks,
+    mergeSettings: mergeSettings,
     pullAll: pullAll,
     parseDue: parseDue,
+    remoteDue: remoteDue,
+    addTask: addTask,
+    toggleTask: toggleTask,
+    removeTask: removeTask,
     openConflict: openConflict,
+    resolveConflict: resolveConflict,
+    openMigrate: openMigrate,
+    buildPreview: buildPreview,
+    applyMigration: applyMigration,
+    mig: mig,
+    legacySnapshot: legacySnapshot,
+    doReset: doReset,
+    verifyOwner: verifyOwner,
+    requireReauth: requireReauth,
     setToken: function (s) { saveSession(s); },
+    session: function () { return cloud.session; },
     boot: bootApp,
-    logout: doLogout
+    logout: doLogout,
+    setSync: setSync
   };
 
   function partById(id) {
@@ -2542,10 +3996,19 @@
     if (!text) return;
     var due = "";
     var m = text.match(/(\d{1,2}\/\d{1,2})\s*$/);
-    if (m) { due = m[1]; text = text.replace(/\s*\d{1,2}\/\d{1,2}\s*$/, ""); }
+    if (m) {
+      // 형식이 맞는 날짜만 기한으로 뺀다. 02/30·평년 02/29 처럼 없는 날짜는 제목에 그대로 남긴다(E).
+      if (parseDue(m[1])) {
+        due = m[1];
+        text = text.replace(/\s*\d{1,2}\/\d{1,2}\s*$/, "").trim();
+        if (!text) { text = m[1]; due = ""; }
+      } else {
+        toast("‘" + m[1] + "’은(는) 없는 날짜예요. 기한 없이 제목에 남겼습니다");
+      }
+    }
     var ts = state.parts[partId].tasks;
     var task = { id: partId + "-" + Date.now().toString(36), text: text, due: due, done: false,
-      dbId: null, version: 0, sync: "pending" };
+      dbId: null, version: 0, sync: "pending", metadata: {} };
     ts.push(task);
     save();
     renderCards();
@@ -2661,36 +4124,19 @@
     toast("백업 파일을 내려받았어요");
   }
 
+  /* 파일 불러오기 = 검토 화면만 연다. 실제 서버 반영은 승인 버튼을 눌러야 한다(TASK A). */
   function importJSON(file) {
-    var reader = new FileReader();
-    reader.onload = function () {
-      try {
-        var obj = JSON.parse(String(reader.result));
-        var dups = backupDuplicates(obj);
-        state = merge(defaults(), obj);
-        save();
-        applyMotion();
-        renderCards();
-        renderStatus();
-        renderMemos();
-        renderLinks();
-        if (currentPart) { renderModalTasks(); $("mMemo").value = state.parts[currentPart].memo; }
-        toast("불러왔어요" + (dups.length ? " · 중복 후보 " + dups.length + "건" : ""));
-        // V1.2: 로그인 상태면 서버 이관 RPC 로도 반영한다(legacy_id 기준 중복·보호 규칙은 서버가 판단).
-        if (cloud.session) {
-          importBackupToCloud(obj).then(function (sum) {
-            if (sum) {
-              toast("클라우드 반영 · 신규 " + (sum.inserted || 0) + " · 변경 " + (sum.updated || 0) +
-                " · 보호 " + (sum.protected || 0) + " · 삭제건너뜀 " + (sum.skipped_deleted || 0));
-            }
-            syncAll();
-          });
-        }
-      } catch (e) {
-        toast("JSON 파일을 읽지 못했어요");
+    readJsonFile(file).then(function (obj) {
+      if (!obj || typeof obj !== "object" || !obj.parts) {
+        toast("이 보드의 백업 파일이 아닙니다");
+        return;
       }
-    };
-    reader.readAsText(file);
+      if (!cloud.ownerVerified) { toast("로그인과 소유자 확인 후에 이전할 수 있습니다"); return; }
+      openMigrate("file");
+      buildPreview(obj, "백업 파일: " + file.name);
+    }).catch(function () {
+      toast("JSON 파일을 읽지 못했어요");
+    });
   }
 
   /* =========================================================
@@ -2782,37 +4228,7 @@
       if (this.files && this.files[0]) importJSON(this.files[0]);
       this.value = "";
     });
-    $("btnReset").addEventListener("click", function () {
-      var msg = cloud.session
-        ? "초기 데이터로 되돌릴까요?\n지금 체크리스트와 메모가 사라지고, 클라우드에서도 삭제됩니다."
-        : "초기 데이터로 되돌릴까요?\n지금 체크리스트와 메모가 사라집니다.";
-      var ok = window.confirm(msg);
-      if (!ok) return;
-      if (cloud.session && state) {
-        Object.keys(state.parts).forEach(function (pid) {
-          state.parts[pid].tasks.forEach(function (t) {
-            if (t.dbId) enqueue({ type: "task.delete", partId: pid, localId: t.id, dbId: t.dbId, expectedVersion: t.version || 1 });
-          });
-        });
-      }
-      state = defaults();
-      save();
-      applyMotion();
-      renderCards();
-      renderStatus();
-      renderMemos();
-      renderLinks();
-      closeModal();
-      toast("초기 데이터로 되돌렸어요");
-      if (cloud.session) {
-        Object.keys(state.parts).forEach(function (pid) {
-          state.parts[pid].tasks.forEach(function (t) {
-            enqueue({ type: "task.create", partId: pid, localId: t.id });
-          });
-        });
-        syncAll();
-      }
-    });
+    $("btnReset").addEventListener("click", askReset);
   }
 
   /* =========================================================

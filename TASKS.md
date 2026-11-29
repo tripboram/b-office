@@ -7,6 +7,26 @@
 
 ---
 
+
+## V1.2 — 최종 안정화 (2026-11-29, Cel CTO 검수 지시 TASK A~E)
+
+기준: `dev @ 9a01d43` → 이번 커밋. **`main` 병합·운영 배포 없음**, SQL `01`~`03` 재실행 요청 없음(변경 없음).
+
+| TASK | 내용 | 결과 | 근거 |
+|---|---|---|---|
+| A | 데이터 이전 승인 절차(자동 업로드 제거, 미리보기·항목 선택·승인·배치 재시도) | ✅ | `index.html`, 브라우저 검사 A군 |
+| B | 쓰기 큐(B1 생성 2단계·B2 opId 큐·B3 삭제 충돌·B4 설정 버전 충돌) | ✅ | 브라우저 검사 B군 |
+| C | 동기화 상태 정확성·오류 분류·활성화 동기화·페이지네이션 검증 | ✅ | 브라우저 검사 C군 |
+| D | 범위 격리 키·서버 소유자 검증·세션 만료·로그아웃/캐시 삭제·연결 허용목록 | ✅ | 브라우저 검사 D군 |
+| E | MM/DD 연도·윤년, due_raw 일관성, part_id 정규화, 초기화 범위, 기존 기능 보존 | ✅ | 브라우저 검사 E군 |
+| — | 회귀·실패 주입 테스트 | ✅ **140/140 PASS** | `supabase/tools/browser_test_v12.py` |
+| — | 이관 드라이런(합성) | ✅ 23/23 PASS | `supabase/tools/migration_dryrun.py` |
+| — | 정적 검사·음성 시험 | ✅ ERROR 0 / 3-3 PASS | `sql_static_check.py`, `negative_tests.py` |
+| — | 스테이징 검증 도구·안내서 | ✅ | `http_security_check.html`, `docs/CEO_STAGING_TEST_GUIDE.md` |
+
+- 미검증(그대로 남긴 것): **실제 스테이징 대표 로그인 후 동기화**(안내서 1~11), 실제 plpgsql `import_local_backup` 실행, iPhone 실기 Safari.
+- 분리 제안: `supabase/proposals/04_owner_probe_rpc.sql`(소유자 확인 전용 RPC, 미적용).
+
 ## V1.1 — 운영 배포 (✅ 완료, 2026-11-28)
 
 | # | 단계 | 결과 | 근거 |
