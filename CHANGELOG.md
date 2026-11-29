@@ -31,7 +31,7 @@
 - `mock_supabase.py` 의 이관 설정 쓰기를 실제 `private.import_setting` 과 같게 맞췄다(대표가 쓴 설정 보호·같은 값은 version 불변).
 
 **도구·문서**
-- `browser_test_v12.py` 140 → **209항목**(F1·F2·F4·패널 F3/F4 포함). `docs/CEO_STAGING_TEST_GUIDE.md` 를 Mac/iPhone 접속 경로·비소유자 계정 절차·다중 탭·후속 보호 검사까지 다시 썼다(선택 항목 없음). `documents/b-office-v1.2-staging-test-package.zip` 추가.
+- `browser_test_v12.py` 140 → **215항목**(F1·F2·F4·패널 F3/F4 포함). `docs/CEO_STAGING_TEST_GUIDE.md` 를 Mac/iPhone 접속 경로·비소유자 계정 절차·다중 탭·후속 보호 검사까지 다시 썼다(선택 항목 없음). `documents/b-office-v1.2-staging-test-package.zip` 추가.
 
 ### Changed (2026-11-29, V1.2 최종 안정화 TASK A~E — Cel CTO 검수 지시 반영, `dev` 전용)
 

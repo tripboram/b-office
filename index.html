@@ -2145,7 +2145,9 @@
     var box = $("conflictList");
     if (!box) return;
     box.innerHTML = "";
-    if (!cloud.conflicts.length && !cloud.failures.length) {
+    var recNow = state ? loadPendingMigration() : null;
+    var migFailed = migFailedItems(recNow);
+    if (!cloud.conflicts.length && !cloud.failures.length && !migFailed.length) {
       box.appendChild(el("p", null, "확인할 항목이 없습니다."));
       return;
     }
@@ -2204,6 +2206,25 @@
         box.appendChild(item);
       });
     }
+    if (migFailed.length) {
+      box.appendChild(el("h4", "cf-head", "이전 승인 항목 반영 실패 (" + migFailed.length + "건)"));
+      migFailed.forEach(function (f) {
+        var item = el("div", "conflict-item");
+        item.setAttribute("data-mig-failed", f.kind + ":" + f.key);
+        var title = f.kind === "setting" ? settingLabel(f.key)
+          : (f.item.item ? f.item.item.text : (f.item.snapshot && f.item.snapshot.text) || String(f.key).slice(0, 8));
+        item.appendChild(el("h5", null, title));
+        item.appendChild(el("div", "cf-key", "서버가 받지 않아 반영되지 않았습니다: " +
+          (f.info.message || "오류") + (f.info.status ? " (HTTP " + f.info.status + ")" : "")));
+        var acts = el("div", "conflict-actions");
+        var again = el("button", "btn small primary", "다시 시도");
+        again.type = "button";
+        again.addEventListener("click", function () { retryMigFailed(f.kind, f.key); });
+        acts.appendChild(again);
+        item.appendChild(acts);
+        box.appendChild(item);
+      });
+    }
   }
 
   function settingLabel(key) {
@@ -2229,7 +2250,7 @@
   /* 이전 승인 후속 항목의 충돌 처리(F2). “승인한 값”은 지금 서버 version 으로만 다시 쓴다. */
   function resolveMigrationConflict(c, choice) {
     var rec = loadPendingMigration();
-    if (!rec) return Promise.resolve();
+    if (!rec || !state) return Promise.resolve(false);
     var t = token();
     if (c.kind === "migration-task") {
       if (choice === "server") {
@@ -3514,6 +3535,31 @@
     return out;
   }
 
+  /* 영구 실패(4xx) 항목 — 자동 재시도하지 않고 사용자가 확인 후 다시 시도한다. */
+  function migFailedItems(rec) {
+    var out = [];
+    var ap = (rec && rec.approved) || {};
+    ["setting", "task", "delete"].forEach(function (kind) {
+      (ap[MIG_FU[kind]] || []).forEach(function (it) {
+        var key = it.dbId || it.key;
+        var st = ((rec && rec.followup || {})[MIG_FU[kind]] || {})[key];
+        if (st && st.state === "failed") out.push({ kind: kind, key: key, item: it, info: st });
+      });
+    });
+    return out;
+  }
+
+  function retryMigFailed(kind, key) {
+    var rec = loadPendingMigration();
+    if (!rec) return;
+    if (!requireWriteTab()) return;
+    migFollowupTable(rec, kind)[key] = { state: "pending", at: new Date().toISOString(), message: "재시도" };
+    savePendingMigration(rec);
+    renderConflicts();
+    updateMigrationBanner();
+    runMigrationFollowup();
+  }
+
   /* 후속 항목은 승인 시점(미리보기) version 으로만 쓴다. 최신 version 으로 덮어쓰지 않는다(F2). */
   function migApplyOne(entry) {
     var it = entry.item;
@@ -3592,38 +3638,39 @@
     if (!rec || !rec.import || rec.import.done !== true) return Promise.resolve({ skipped: true, reason: "no-import" });
     if (!cloud.session || !cloud.ownerVerified) return Promise.resolve({ skipped: true, reason: "auth" });
     if (!navigator.onLine) return Promise.resolve({ skipped: true, reason: "offline" });
-    migRun = (function loop() {
-      var next = migFollowupPending(rec);
-      if (!next.length) {
-        migRun = null;
-        finishMigration(rec);
-        return Promise.resolve({ done: true });
-      }
-      var entry = next[0];
-      return migApplyOne(entry).then(function (res) {
-        if (res.state === "retry") {
-          migSetItemState(rec, entry.kind, entry.key, "pending", { message: res.message || "재시도 대기" });
+    migRun = new Promise(function (resolve) {
+      (function loop() {
+        var next = migFollowupPending(rec);
+        if (!next.length) {
+          finishMigration(rec);
+          resolve({ done: true });
+          return;
+        }
+        var entry = next[0];
+        migApplyOne(entry).then(function (res) {
+          if (res.state === "retry") {
+            migSetItemState(rec, entry.kind, entry.key, "pending", { message: res.message || "재시도 대기" });
+            savePendingMigration(rec);
+            updateMigrationBanner();
+            scheduleMigrationResume();
+            resolve({ done: false, reason: res.message || "retry" });
+            return;
+          }
+          migSetItemState(rec, entry.kind, entry.key, res.state,
+            { message: res.message || "", version: res.version || null });
           savePendingMigration(rec);
-          migRun = null;
+          if (res.state === "conflict") migConflictFor(entry, res);
+          updateMigrationBanner();
+          loop();
+        }, function () {
+          migSetItemState(rec, entry.kind, entry.key, "pending", { message: "network" });
+          savePendingMigration(rec);
           updateMigrationBanner();
           scheduleMigrationResume();
-          return { done: false, reason: res.message || "retry" };
-        }
-        migSetItemState(rec, entry.kind, entry.key, res.state,
-          { message: res.message || "", version: res.version || null });
-        savePendingMigration(rec);
-        if (res.state === "conflict") migConflictFor(entry, res);
-        updateMigrationBanner();
-        return loop();
-      }, function () {
-        migSetItemState(rec, entry.kind, entry.key, "pending", { message: "network" });
-        savePendingMigration(rec);
-        migRun = null;
-        updateMigrationBanner();
-        scheduleMigrationResume();
-        return { done: false, reason: "network" };
-      });
-    })();
+          resolve({ done: false, reason: "network" });
+        });
+      })();
+    }).then(function (r) { migRun = null; return r; });
     return migRun;
   }
 
@@ -3638,6 +3685,7 @@
 
   /* 모든 승인 항목이 확인된 뒤에만 이전 완료를 표시하고 장부를 지운다(F1). */
   function finishMigration(rec) {
+    if (!state) return false;
     var c = migFollowupCounts(rec);
     if (c.total !== c.done) { updateMigrationBanner(); return false; }
     state.meta.migrationDone = {
