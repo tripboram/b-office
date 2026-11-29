@@ -74,3 +74,18 @@ python3 supabase/tools/sql_static_check.py \
 | 공백 정규화의 `regexp_replace` → 4인자 `replace` | `replace_arity` ERROR |
 | `defaclobjtype::text \|\| ':'` → `defaclobjtype \|\| ':'` | `char_concat` ERROR |
 | `on conflict (a,b) where a is not null` 의 조건을 다른 것으로 바꿈 | `on_conflict_inference: 조건이 인덱스 정의와 다르다` ERROR |
+
+## V1.2 후속 개발 도구 (2026-11-29)
+
+| 도구 | 역할 | 실행 |
+|---|---|---|
+| `http_security_check.py` | 실제 HTTP 보안 검증(익명·publishable 키). secret 키 불필요 | `B_OFFICE_PUBLISHABLE_KEY=… python3 supabase/tools/http_security_check.py --url https://adqnpldmoqmzrvzjcwxl.supabase.co --json out.json` |
+| `http_security_check.html` | 대표 로그인 후 C1~C7(조회·직접 쓰기 거부·V1.4 RPC 차단·허용 RPC)을 실행하는 브라우저 패널. 비밀번호 저장 없음 | 로컬 서버로 열고 URL·키 입력 → 로그인 후 검사 |
+| `mock_supabase.py` | 프런트엔드 검증용 Supabase 테스트 대역(메모리 전용). Auth·PostgREST·RPC 응답 형태를 흉내 낸다 | `python3 supabase/tools/mock_supabase.py --port 8899` |
+| `browser_test_v12.py` | 실제 Chromium 으로 로그인·동기화·오프라인·충돌·회귀·모바일 검증(테스트 대역 사용) | `python3 supabase/tools/browser_test_v12.py` |
+| `migration_dryrun.py` | 합성 JSON 이관 드라이런(매핑·중복·보호·재이관·원자성·충돌) | `python3 supabase/tools/migration_dryrun.py` |
+| `concurrency_driver.py` | DB 직결 없이 같은 동시성을 RPC 로 재현(대표 JWT, `--write-test`) | `B_OFFICE_STAGING_OK=1 python3 supabase/tools/concurrency_driver.py --url … --key … --write-test` |
+| `negative_tests.py` | 정적 검사기 검출력 시험(4인자 `replace`, `"char" ||`) | `python3 supabase/tools/negative_tests.py` |
+
+- `mock_supabase.py`·`browser_test_v12.py`·`migration_dryrun.py` 는 **테스트 대역**이다. 실제 스테이징·운영 DB 에 연결하지 않는다.
+- `browser_test_v12.py` 는 `B_OFFICE_CHROMIUM` 환경 변수로 Chromium 경로를 바꿀 수 있다(기본값은 이 작업 환경의 임시 경로).

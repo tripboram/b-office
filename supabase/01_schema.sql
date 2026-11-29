@@ -1,7 +1,7 @@
 -- =============================================================================
 -- B. Office — V1.2 / 01_schema.sql
 -- 대상 프로젝트: b-office-staging (Supabase, Northeast Asia (Seoul))
---                https://adqnpldmoqmzrvjcwxl.supabase.co
+--                https://adqnpldmoqmzrvzjcwxl.supabase.co
 -- 기준 문서   : docs/SUPABASE_DESIGN.md (2026-11-29, CTO TASK 01~05 재반영본)
 --                docs/V1.2_MIGRATION_AND_TEST_PLAN.md
 -- 작성        : CHIEF & COO Bella (dev 브랜치 전용, Pre-SQL 준비 단계)

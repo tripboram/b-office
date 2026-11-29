@@ -7,6 +7,34 @@
 
 ## [Unreleased]
 
+### Added (2026-11-29, V1.2 후속 개발 TASK 02~05 — 실제 HTTP 검증·프런트엔드·이관 드라이런, `dev` 전용)
+
+**스테이징 주소 정정**
+- 실제 ref 는 **`adqnpldmoqmzrvzjcwxl`** (`…rvjcwxl` 은 `z` 누락 오타). 저장소 문서·SQL 헤더·스크립트의 옛 표기를 모두 고쳤다.
+
+**TASK 02 — 실제 HTTP 보안 검증 (14 PASS / 0 FAIL / 3 SKIP)**
+- `supabase/tools/http_security_check.py` — 익명(키 없음)·publishable 키 기반 검사를 실제 HTTP 로 수행하고 JSON 을 남긴다. secret 키·DB 비밀번호는 쓰지 않는다.
+- `supabase/tools/http_security_check.html` — 대표 로그인 후 항목(소유자 조회·직접 쓰기 거부·V1.4 RPC 차단·허용 RPC)을 비밀번호를 저장하지 않는 브라우저 패널로 제공.
+- 실제 결과: 키 없이 401(5건), `disable_signup=true`, 익명 로그인 OFF, key-only 조회 401(42501), OpenAPI 비노출(secret 키 전용), `private` 테이블 404(PGRST205), `Accept-Profile: private` 406(PGRST106, **exposed schemas = public 단독**), 가입 422(`signup_disabled`).
+
+**TASK 03 — 동시성 도구**
+- `verify_import_concurrency.sh` 보완: 비밀번호를 명령줄·URI 에서 받지 않고 `PGPASSWORD` 프롬프트, owner UUID 존재 확인, 같은 batch 동일/상이 payload 두 시나리오, 재시도, 장부·감사 로그 검사, `--cleanup`.
+- `concurrency_driver.py` 신설: DB 직결 없이 같은 경쟁을 RPC 로 재현(대표 JWT, `--write-test`). 테스트 대역에서 13/13 PASS. **실 스테이징은 미실행.**
+
+**TASK 04 — V1.2 프런트엔드 (`index.html`)**
+- 대표 전용 이메일 로그인(`signInWithPassword`), 세션 유지·refresh·로그아웃, 인증 실패 문구. 로그인 전에는 업무 데이터를 `state` 에 읽지 않고 DOM 도 그리지 않는다.
+- 7개 파트 업무 읽기·쓰기(`create_task`·`update_task`·`delete_task`), 메모·모션·링크 설정(`upsert_setting`), **1,000행 페이지네이션 + `Content-Range` 총계 대조**(불일치 시 병합 중단).
+- 저장 상태 칩: 저장 중 / 저장됨 / 오프라인 / 동기화 실패 / 충돌 / 마지막 동기화 시각.
+- 오프라인 큐(`b-office-sync-queue-v1`)·재접속 재시도(online 이벤트·60초), `version` 충돌 시 양쪽 값 선택 모달, 확인 전 항목 병합 제외.
+- 기존 디자인·일러스트·7파트·5탭 유지. 스테이징 URL·publishable 키를 기본 연결 설정으로 내장(둘 다 공개 가능).
+- `supabase/tools/browser_test_v12.py` — 실제 Chromium 데스크톱·모바일 **50/50 PASS**, 스크린샷 `documents/b-office-v1.2-shots/`.
+- `supabase/tools/mock_supabase.py` — 프런트엔드 검증용 로컬 테스트 대역(메모리 전용, 운영 아님).
+
+**TASK 05 — 이관 드라이런 (23/23 PASS)**
+- `supabase/tools/fixtures/synthetic_backup_v1.json` — 실제 데이터 0건인 합성 V1.1 백업.
+- `supabase/tools/migration_dryrun.py` — 매핑·중복 검출·재이관 unchanged·batch replay·편집 보호·삭제 복원 방지·400 원자성·40001 충돌·로컬 매핑 검증.
+- `index.html` — `backupDuplicates`(같은 id/같은 파트·제목) 추가, JSON 불러오기 시 중복 후보 안내 및 `import_local_backup` 연동.
+
 ### Fixed (2026-11-29, V1.2 후속 개발 TASK 01 — Cel CTO 스테이징 핫픽스 `dev` 소스 동기화)
 
 **배경**: Cel CTO 가 `b-office-staging` 에서 직접 수정해 통과시킨 핫픽스가 `dev` 소스(`99df8ae`)에 없었다. 스테이징에는 `01`·`02` 가 이미 정상 적용된 상태이므로, **소스만 스테이징과 일치시켰다**(CEO 재실행 요청 없음, `02_rpc.sql` 변경 없음).

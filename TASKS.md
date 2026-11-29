@@ -136,7 +136,7 @@ CTO & CSO 지시서 5절(TASK 01~06)을 `docs/SUPABASE_DESIGN.md`에 반영했�
 
 ## V1.2 — Pre-SQL 준비 (🟡 완료, Cel CTO 검수 대기, 2026-11-29)
 
-CEO가 `b-office-staging`(`https://adqnpldmoqmzrvjcwxl.supabase.co`, Northeast Asia/Seoul)을 만들고 Cel CTO가 "SQL 실행 전 검수"를 지시한 데 따른 **실행 준비 단계**다. `dev`에만 있고, **스테이징에 SQL을 실행하지 않았다**.
+CEO가 `b-office-staging`(`https://adqnpldmoqmzrvzjcwxl.supabase.co`, Northeast Asia/Seoul)을 만들고 Cel CTO가 "SQL 실행 전 검수"를 지시한 데 따른 **실행 준비 단계**다. `dev`에만 있고, **스테이징에 SQL을 실행하지 않았다**.
 
 | # | 산출물 | 상태 | 내용 |
 |---|---|---|---|
@@ -187,12 +187,19 @@ Cel CTO 후속 개발 지시서(2026-11-29)에 따라 스테이징 DB 구축 완
 
 | # | 작업 | 상태 | 결과 |
 |---|---|---|---|
-| TASK 01 | GitHub `dev` 소스 동기화 | 🟡 | Cel CTO 스테이징 핫픽스 반영: `01` 정규화 2곳 `regexp_replace`, `03` S18 2곳 + S14 `defaclobjtype::text`. `02` 변경 없음. 정적 검사기 `replace_arity`·`char_concat` + 음성 시험 3종. `static-check.json` ERROR 0 / WARN 1 |
-| TASK 02 | 실제 HTTP 보안 검증 | 🟡 | 익명 요청 실측(키 없이 401/404) + 브라우저·CLI 도구(`http_security_check`)로 publishable key 필요 항목 분리 |
-| TASK 03 | 독립 세션 동시성 검증 | 🟡 | psql 2세션 스크립트 보완 + RPC 기반 동시성 드라이버. 실 DB 실행은 CEO/로컬 환경 필요 |
-| TASK 04 | V1.2 프론트엔드 구현 | 🟡 | 로그인·세션·로그아웃, 7파트 동기화, 저장 상태, 오프라인 큐, version 충돌 UI. Playwright 모바일·PC 검증 |
-| TASK 05 | 데이터 이관 드라이런 | 🟡 | 합성 JSON(실데이터 0건)으로 이관·호환·중복·보호·재이관·롤백 검증 |
-| TASK 09 | 검수 자료·번들 | 🟡 | `documents/b-office-v1.2-implementation-report.md` + `b-office-v1.2-review-bundle.zip` |
+| TASK 01 | GitHub `dev` 소스 동기화 | 🟡 | ✅ Cel CTO 핫픽스 반영(`d5835e7`): `01` 정규화 2곳 `regexp_replace`, `03` S18 2곳 + S14 `defaclobjtype::text`, `02` 변경 없음. 정적 검사기 `replace_arity`·`char_concat` + 음성 시험 **3/3 PASS**, `static-check.json` ERROR 0 / WARN 1. 스테이징 재실행 요청 없음 |
+| TASK 02 | 실제 HTTP 보안 검증 | 🟡 | ✅ 익명·키 기반 **14 PASS / 0 FAIL / 3 SKIP** (실제 `https://adqnpldmoqmzrvzjcwxl.supabase.co`): 키 없이 401 5건, 가입 차단 422, 익명 로그인 OFF, key-only 조회 401, OpenAPI 비노출, `private` 404/406, **exposed schemas = public 단독**. ⚠️ 소유자 로그인 항목(C)은 비밀번호 미요청 → `http_security_check.html` 로 남김 |
+| TASK 03 | 독립 세션 동시성 검증 | 🟡 | psql 2세션 스크립트 보완(비밀번호 프롬프트·동일/상이 payload·재시도·감사 로그) + RPC 드라이버 신설. 테스트 대역 **13/13 PASS**. ❌ **실 스테이징 미실행**(DB 비번·JWT 필요) — 통과로 주장하지 않음 |
+| TASK 04 | V1.2 프런트엔드 구현 | 🟡 | ✅ 로그인·세션·로그아웃, 미로그인 데이터 비노출, 7파트 RPC 동기화, 메모·설정, 1,000행 페이지네이션, 저장 상태 6종, 오프라인 큐, version 충돌 모달. Playwright **50/50 PASS**(데스크톱·모바일, 기존 기능 회귀 포함). ❌ 실 스테이징 로그인 후 동기화는 미검증 |
+| TASK 05 | 데이터 이관 드라이런 | 🟡 | ✅ 합성 JSON(실데이터 0건) **23/23 PASS**: 필드 매핑·중복 검출·재이관 unchanged·batch replay·편집 보호·삭제 복원 방지·400 원자성·40001 충돌. 백엔드는 테스트 대역(실 plpgsql 실행 아님) |
+| TASK 09 | 검수 자료·번들 | 🟡 | `documents/b-office-v1.2-implementation-report.md` + `b-office-v1.2-review-bundle.zip` + `MANIFEST.sha256` |
+
+**미검증으로 남긴 것 (통과로 쓰지 않는다)**
+
+- 소유자 로그인 후 실제 스테이징 C1~C7(조회·직접 쓰기 거부·V1.4 RPC 차단·허용 RPC) — 비밀번호 미요청
+- 실제 스테이징 독립 세션 동시성(psql 2세션 또는 RPC 드라이버)
+- 실제 plpgsql `import_local_backup` 으로의 합성 이관 — `03` B계열/스테이징에서 확인
+- iPhone Safari 실기, 실사용자 데이터 이관(금지 범위)
 
 ## CEO 완료 설정 및 확인 결과
 

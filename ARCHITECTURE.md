@@ -337,7 +337,7 @@ FORBIDDEN  Resource not accessible by integration
 
 ### 4.6 SQL 적용 단위와 검증 (2026-11-29 Pre-SQL 준비)
 
-설계 문서를 실제 실행 파일로 옮겼다. **아직 어떤 프로젝트에도 실행하지 않았다**(Cel CTO 검수 → CEO 실행 확인 후).
+설계 문서를 실제 실행 파일로 옮겼다. 2026-11-29 CEO·Cel CTO 가 `b-office-staging` 에 `01`·`02`·`03` 을 실행해 **53 PASS / 0 FAIL / 0 SKIP / Z01 PASS** 를 확인했고, 이후 발견된 3건(정책식 4인자 `replace`, `"char" ||`, `pg_get_expr` 전환)을 수정해 `dev` 소스와 스테이징을 일치시켰다. **운영 프로젝트에는 아직 실행하지 않았다.**
 
 | 파일 | 역할 | 실행 단위 |
 |---|---|---|
@@ -345,9 +345,13 @@ FORBIDDEN  Resource not accessible by integration
 | `supabase/02_rpc.sql` | RPC 11개(사람용 8 · V1.4용 3은 **정의만, 실행 권한 0**) + 권한 + 자기점검 | 1회(재실행 안전) |
 | `supabase/03_verify_security_and_concurrency.sql` | 스테이징 전용 검증 **53개 검사**(S20·B26·C06·Z01). 검증 본문 전체가 **단일 트랜잭션이고 항상 롤백**된다(sentinel 예외) — 실행 흔적 0, 롤백 뒤 Z01 이 네 테이블의 행 수·내용·version 해시 불변을 증명한다 | 검증할 때마다 |
 | `supabase/tools/sql_static_check.py` | 재현 가능한 정적 검사(구문·plpgsql·생성 순서·`ON CONFLICT`·컬럼) | SQL 변경 시마다 |
-| `supabase/tools/verify_import_concurrency.sh` | 별도 세션 2개의 동시 이관 시험(같은 `batch_id` → 한 번만 적용·다른 쪽 `replayed=true`) | 스테이징에서 1회 |
+| `supabase/tools/verify_import_concurrency.sh` | 별도 psql 세션 2개의 동시 이관 시험(같은 batch 동일/상이 payload, 재시도, 장부·감사 로그) | 스테이징에서 1회(DB 직결) |
+| `supabase/tools/concurrency_driver.py` | DB 비밀번호 없이 같은 경쟁을 RPC 로 재현하는 대안(대표 JWT 사용) | 스테이징에서 1회 |
+| `supabase/tools/http_security_check.py` · `.html` | 실제 HTTP 익명/키/소유자 세션 검증(CLI·브라우저 패널) | 스테이징에서 수시 |
+| `supabase/tools/browser_test_v12.py` | 로그인·동기화·오프라인·충돌·회귀·모바일 실제 Chromium 검증(테스트 대역 사용) | 프런트엔드 변경 시 |
+| `supabase/tools/migration_dryrun.py` | 합성 JSON 이관 드라이런(매핑·중복·보호·재이관·원자성) | 이관 로직 변경 시 |
 
-- **스테이징 프로젝트**: `b-office-staging` — Supabase 조직 `B.Office`(Free), 리전 Northeast Asia (Seoul), `https://adqnpldmoqmzrvjcwxl.supabase.co`. 운영 프로젝트는 아직 없다.
+- **스테이징 프로젝트**: `b-office-staging` — Supabase 조직 `B.Office`(Free), 리전 Northeast Asia (Seoul), `https://adqnpldmoqmzrvzjcwxl.supabase.co`. 운영 프로젝트는 아직 없다.
 - **권한 모델**: 도메인 7개 테이블은 `authenticated`에게 **select만** 준다(6.4 A안). 쓰기는 전부 `security definer` RPC. `activity_logs`는 select 외 전면 차단.
 - **`private` 스키마**: 테이블·함수 권한은 회수하되 **USAGE만 `authenticated`에 부여**한다. RLS 정책이 `private.is_owner()`를 호출할 때 스키마 USAGE가 없으면 조회 자체가 권한 오류가 되기 때문이다(설계 3.3의 "미부여"에서 변경).
 - **검증 한계**: 이 단계에서는 파서(libpg_query PG18.6)·plpgsql 본문·생성 순서·컬럼 대조·`ON CONFLICT` 추론 대조까지만 했다. RLS 실제 차단·트리거·`SET ROLE`·`auth.uid()`는 스테이징에서 `03` 스크립트로 확인한다. 이 작업 환경에는 **실행 가능한 PostgreSQL 서버가 없다** — 번들 16.2 바이너리는 있으나 컨테이너에 `/etc/passwd` 가 없어 `getpwuid(1000)` 이 실패하고 비특권 user namespace 도 막혀 `initdb`/`postgres` 를 띄울 수 없다. 상세는 `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` 11·15절.
@@ -355,6 +359,26 @@ FORBIDDEN  Resource not accessible by integration
 - **배치 선점은 도메인 쓰기보다 앞**이다. `import_local_backup` 은 advisory lock + `insert … on conflict do nothing` 으로 장부 행을 먼저 만들고(1행=선점), 그 다음 hash 를 확인한다. 재실행은 `replay_count` 만 올리고 `tasks`·`settings` 에 쓰지 않는다. 내용 비교에서 `migration_batch` 는 제외하므로 새 `batch_id` + 같은 내용은 `version` 을 올리지 않는다(TASK A·B).
 - **검증 스크립트는 데이터를 바꾸지 않는다.** `03` 은 본문 전체를 한 트랜잭션으로 돌리고 항상 롤백하며, 롤백 **뒤에** 기존 데이터 불변(Z01)을 계산해 보여 준다. Supabase SQL Editor 는 마지막 결과 집합만 표시하므로 최상위 `ROLLBACK;` 대신 sentinel 예외를 쓴다(TASK C).
 - **실행 안내**: `docs/CEO_STAGING_SQL_GUIDE.md` — 순서(01→02→03), `<CEO_TEST_USER_UUID>` 교체 방법, 성공 기준, 실패 복구(TASK D).
+
+### 4.7 V1.2 프런트엔드 구현 (2026-11-29, `dev` 전용)
+
+`index.html` 단일 파일 구조를 유지한 채 로그인·클라우드 동기화를 넣었다. 기존 오피스 일러스트·7파트·5탭·CSS는 그대로 두고, 로그인 화면·저장 상태 칩·충돌 모달만 추가했다.
+
+| 영역 | 구현 |
+|---|---|
+| 로그인 | Supabase Auth `POST /auth/v1/token?grant_type=password`. 세션(access·refresh·만료시각)은 `localStorage[b-office-session-v1]` 에 둔다. 새로고침 시 refresh token 으로 갱신한다 |
+| 접근 보호 | 세션이 없으면 `#appShell` 을 숨기고 `state` 를 **null** 로 둔다. 로그인 전에는 업무 데이터를 읽지도 그리지도 않는다. 로그아웃은 세션 삭제 → DOM 비우기 → 새로고침 |
+| 연결 설정 | `CLOUD_DEFAULT` 에 스테이징 URL·**publishable 키**를 기본값으로 둔다(둘 다 공개 가능). 로그인 화면의 “연결 설정”에서 바꿀 수 있고 `localStorage[b-office-cloud-config-v1]` 에 저장된다. secret 키는 넣지 않는다 |
+| 업무 동기화 | 읽기는 PostgREST `GET /rest/v1/tasks` 를 `limit=1000&offset` 으로 페이지네이션하고 `Prefer: count=exact` 의 `Content-Range` 총계와 대조한다. 총계가 다르면 **부분 조회로 간주해 병합·삭제 반영을 중단**한다. 쓰기는 `create_task`·`update_task`·`delete_task` RPC 만 쓴다(직접 테이블 쓰기 없음) |
+| 설정 동기화 | `ui.motion`·`links.chatgpt`·`links.hixfield`·`memo.<PART>` 7개를 `upsert_setting` 으로 쓴다. 값이 같으면 서버가 version 을 올리지 않는다 |
+| 저장 상태 | 상단 칩: 저장 중 · 저장됨 · 오프라인 · 동기화 실패 · 충돌 + 마지막 동기화 시각 |
+| 오프라인 | 변경은 로컬에 먼저 반영하고 `localStorage[b-office-sync-queue-v1]` 큐에 쌓는다. 네트워크 실패·5xx 는 큐를 유지하고, `online` 이벤트·60초 주기·수동 클릭에서 재시도한다 |
+| 충돌 | `version` 낙관적 잠금(40001). 충돌 시 서버 행을 다시 읽어 **내 값 / 서버 값**을 모달에 나란히 보여 주고, 선택에 따라 재시도하거나 서버 값을 채택한다. 확인 전에는 그 항목을 병합에서 제외해 덮어쓰지 않는다 |
+| 이관 | “JSON 불러오기”는 기존 백업 포맷을 그대로 읽고, 로그인 상태면 같은 내용을 `import_local_backup` payload 로 변환해 서버에도 반영한다. 중복 후보(같은 id 또는 같은 파트·제목)를 먼저 알려 준다 |
+
+- **클라이언트에 두는 키는 publishable 키뿐**이다. RLS·권한이 실제 경계이고, 키는 공개를 전제로 한다(4.2).
+- **1,000행 제한**: 한 번에 1,000행까지만 오므로 마지막 페이지가 1,000행이면 다음 페이지를 이어 읽는다. 총계와 받은 행 수가 다르면 “전체 동기화 완료”로 표시하지 않는다.
+- **로그아웃 후 토큰**: Supabase access token 은 만료(기본 1시간) 전까지 서버에서 유효하고, 로그아웃은 refresh token 을 폐기한다. 화면은 세션을 즉시 지우지만, 서버 측 즉시 무효화가 필요하면 토큰 수명 단축·서버 세션 폐기를 별도로 설계해야 한다(현재 범위 아님).
 
 ---
 

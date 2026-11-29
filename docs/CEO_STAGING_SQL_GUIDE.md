@@ -127,14 +127,20 @@ c_owner text := '<CEO_TEST_USER_UUID>';   -- ← 실행할 때만 대표 계정 
 `03` 은 한 세션에서 돌기 때문에 "동시에 두 번 이관"을 만들 수 없다. 그 항목만 psql 로 확인한다.
 
 ```bash
-# psql 설치 필요. 스테이징 연결 문자열 + 대표 UUID
+# psql 설치 필요. 비밀번호는 URI 에 넣지 않는다 — 실행하면 조용히 물어본다.
 B_OFFICE_STAGING_OK=1 supabase/tools/verify_import_concurrency.sh \
-  "postgresql://postgres:<비밀번호>@<staging-host>:5432/postgres" <CEO_OWNER_UUID> --cleanup
+  "postgresql://postgres@<staging-host>:5432/postgres" <CEO_OWNER_UUID> --cleanup
 ```
 
-- 확인하는 것: 같은 `batch_id` 동시 2세션 → 한 번만 적용(합계 `inserted`=1), 다른 쪽은 첫 세션 커밋을 기다렸다가 `replayed=true`, `replay_count=1`.
-- 이 스크립트만 **실제 행을 커밋**한다(합성 값 1건 + 장부 1행). `--cleanup` 을 주면 그 실행이 만든 행만 지운다.
-- 연결 문자열이 `b-office-staging` 으로 보이지 않으면 스크립트가 스스로 거부한다.
+- 확인하는 것: 같은 `batch_id` 동시 2세션 → 한 번만 적용(합계 `inserted`=1), 다른 쪽은 첫 세션 커밋을 기다렸다가 `replayed=true`, `replay_count=1`. 다른 payload 를 동시에 보내면 `batch_payload_mismatch` 로 거부되고 부분 쓰기가 0이다.
+- 이 스크립트만 **실제 행을 커밋**한다(합성 값 + 장부·감사 로그). `--cleanup` 을 주면 그 실행이 만든 행만 지운다.
+- 연결 문자열이 `b-office-staging` 으로 보이지 않으면, 비밀번호가 URI 에 들어 있으면 스크립트가 스스로 거부한다.
+- **DB 비밀번호 없이** 하려면 RPC 드라이버를 쓴다(대표 세션 토큰 필요):
+  ```bash
+  B_OFFICE_STAGING_OK=1 python3 supabase/tools/concurrency_driver.py \
+    --url https://adqnpldmoqmzrvzjcwxl.supabase.co --key sb_publishable_… --write-test
+  ```
+  합성 업무는 끝에 소프트 삭제되고, 장부·감사 로그 정리 SQL 을 출력한다.
 
 ---
 
@@ -163,3 +169,22 @@ B_OFFICE_STAGING_OK=1 supabase/tools/verify_import_concurrency.sh \
 4. `private.app_owners` 에 대표 1행, 앱 로그인 후 본인 업무만 보인다.
 
 여기까지가 V1.2 **스테이징 준비**다. 실제 데이터 이관(`migration.state='live'`)은 별도 단계(설계 11.4)이며, 그 전에 이 문서의 실행을 마쳐야 한다.
+
+---
+
+## 8. V1.2 프런트엔드 로그인 (스테이징)
+
+`dev` 의 `index.html` 은 로그인 후에만 업무 화면을 그린다. 연결 정보는 로그인 화면의 **연결 설정**에 미리 들어 있다.
+
+| 항목 | 값 |
+|---|---|
+| Supabase URL | `https://adqnpldmoqmzrvzjcwxl.supabase.co` |
+| Publishable 키 | `sb_publishable_Ecl2i4qqKmb9C1nOR325wg_IG6g0S4L` (공개 가능, secret 아님) |
+| 계정 | 대표 계정 이메일·비밀번호 (입력값은 저장되지 않음) |
+
+- 로그인하면 상단 칩에 **저장 중 → 저장됨** 과 마지막 동기화 시각이 보인다. 오프라인이면 **오프라인**으로 바뀌고 변경은 로컬에 쌓였다가 재접속 때 반영된다.
+- 다른 기기에서 같은 항목을 먼저 고쳤으면 **충돌** 칩과 모달이 뜨고, 내 값/서버 값 중 하나를 고른다.
+- 로그아웃은 상단(모바일은 하단) **로그아웃** 버튼이다. 세션과 화면의 업무 데이터를 지운다.
+- 소유자 세션 HTTP 검증은 `supabase/tools/http_security_check.html` 을 열어 같은 URL·키로 로그인하면 C1~C7 을 실행한다(비밀번호는 페이지 메모리에만 있고 저장하지 않는다).
+
+**아직 검증하지 않은 것**: 실제 대표 계정으로 로그인한 뒤의 실 스테이징 동기화, 실 스테이징 독립 세션 동시성. 이 두 가지는 대표 확인이 필요하다.
