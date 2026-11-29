@@ -1897,7 +1897,8 @@
     if (!navigator.onLine) { n.textContent = "이 기기에 저장됨 · 서버 전송 대기(오프라인)"; return; }
     if (cloud.reconnecting) { n.textContent = "이 기기에 저장됨 · 연결을 다시 확인하는 중"; return; }
     if (st === "error" || st === "conflict") { n.textContent = "이 기기에 저장됨 · 서버 확인 필요"; return; }
-    if (cloud.queue.length || st === "saving") { n.textContent = "이 기기에 저장됨 · 서버 전송 대기 " + cloud.queue.length + "건"; return; }
+    if (cloud.queue.length) { n.textContent = "이 기기에 저장됨 · 서버 전송 대기 " + cloud.queue.length + "건"; return; }
+    if (st === "saving") { n.textContent = "이 기기에 저장됨 · 서버에 저장하는 중"; return; }
     if (st === "saved") { n.textContent = "기기·클라우드 동기화 완료" + (t ? " · " + t : ""); return; }
     n.textContent = "이 기기에 저장됨 · 서버 동기화 대기";
   }
