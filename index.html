@@ -2048,7 +2048,8 @@
     bootApp();
   }
 
-  window.__bOffice = {
+  var DEBUG_HOOK = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || /[?&]debug=1/.test(location.search);
+  if (DEBUG_HOOK) window.__bOffice = {
     get state() { return state; },
     cloud: cloud,
     syncAll: syncAll,
