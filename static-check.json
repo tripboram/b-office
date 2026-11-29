@@ -71,9 +71,26 @@
           "message": "'todo' 문자열 — task_status enum 에는 없는 값이다(테스트에서 거부 확인용이면 정상)"
         }
       ]
+    },
+    {
+      "path": "supabase/04_v12_import_concurrency_protection.sql",
+      "statements": 8,
+      "plpgsql_bodies": 3,
+      "plpgsql_namespace_shim": 1,
+      "plpgsql_sql_statements": 18,
+      "sql_function_bodies": 0,
+      "sql_function_statements": 0,
+      "statement_kinds": {
+        "CreateFunctionStmt": 2,
+        "CommentStmt": 2,
+        "GrantStmt": 3,
+        "DoStmt": 1
+      },
+      "errors": [],
+      "warnings": []
     }
   ],
-  "on_conflict_targets_checked": 6,
+  "on_conflict_targets_checked": 7,
   "total_errors": 0,
   "total_warnings": 1,
   "catalog": {
@@ -557,6 +574,7 @@
       "private.assert_pickle_caller()",
       "private.caller_role()",
       "private.import_setting(?,?,?)",
+      "private.import_setting_guarded(?,?,?,?,?,?)",
       "private.is_owner()",
       "private.log_event(?,?,?,?,?,?,?,?,?,?,?)",
       "private.owner_id()",

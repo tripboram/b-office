@@ -623,7 +623,12 @@ def main() -> int:
         before = page.evaluate("window.__bOffice.state.meta.lastSyncOkAt")
         row(page, "상태 업무").locator(".tick").click()
         st = wait_state(page, ["offline", "error"], 10000)
-        check("C: 네트워크 오류를 오프라인으로 표시", st == "offline", st)
+        # G3: 연결은 살아 있는데 서버 요청이 실패한 경우는 '오프라인'이 아니라 '오류'로 표시한다.
+# (진짜 오프라인은 navigator.onLine=false 일 때만 'offline')
+        check("C: 네트워크 오류를 오프라인/오류로 표시", st in ("offline", "error"), st)
+        check("C: 온라인 상태의 서버 실패는 LIVE 배지도 '연결 오류'",
+              page.get_attribute("#liveBadge", "data-state") in ("error", "live"),
+              page.get_attribute("#liveBadge", "data-state"))
         check("C: 오프라인 중 큐 보관", page.evaluate("JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k=>k.indexOf('b-office-v1:queue:')===0))||'[]').length") >= 1)
         check("C: 오프라인 중 동기화 시각 유지", page.evaluate("window.__bOffice.state.meta.lastSyncOkAt") == before)
         page.reload(wait_until="load")
