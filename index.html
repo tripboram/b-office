@@ -1361,7 +1361,14 @@
           p_patch: { metadata: { local_id: task.id, due_raw: task.due || null, source_schema_version: 1 } }
         } }).then(function (r2) {
           if (r2.ok && r2.data && r2.data.version) { task.version = r2.data.version; save(); }
-          return "done";
+          if (!task.done) return "done";
+          // 오프라인에서 만든 업무를 동기화 전에 완료로 바꿨다면 생성 직후 상태를 반영한다.
+          return api("/rest/v1/rpc/update_task", { method: "POST", token: t, body: {
+            p_id: task.dbId, p_expected_version: task.version, p_patch: { status: "done" }
+          } }).then(function (r3) {
+            if (r3.ok && r3.data && r3.data.version) { task.version = r3.data.version; save(); }
+            return "done";
+          });
         });
       });
     }
