@@ -62,12 +62,17 @@ python3 supabase/tools/sync_panel_manifest.py --check  # 패널 내장본 드리
 ## 브라우저 검증 (로컬 테스트 대역)
 
 ```bash
+python3 supabase/tools/browser_test_j1.py      # J1 37항목 (큐 유실·로컬 유실·응답 유실·재접속·설정 row_missing·포기 구분)
 python3 supabase/tools/browser_test_i1_i5.py   # I1~I5 54항목 (재연결·이관 기본값/결과 장부·저장 문구)
 python3 supabase/tools/browser_test_i6.py      # I6 36항목 (390·375·320 뷰포트·확대·키보드 잘림)
 python3 supabase/tools/browser_test_v12.py     # 기존 회귀 219항목
 python3 supabase/tools/browser_test_g1_g7.py   # G1~G7 98항목 (레이아웃·오프라인·패널·동시성)
 python3 supabase/tools/migration_dryrun.py     # 이관 드라이런 23항목
 ```
+
+`browser_test_j1.py` 는 이관 장부의 복구 안전성을 실패 주입으로 본다: 큐 유실·로컬 항목 유실·응답 유실·오프라인 재접속·
+설정 `row_missing` 응답 유실. **로컬/큐에 없다는 이유로 `done` 으로 마감하지 않는지**, 서버 조회로 확인된 경우에만
+완료되고 중복 생성이 0인지, 명시적 포기(`abandoned`)와 저장 성공(`done`)이 구분되는지를 확인한다.
 
 `browser_test_i6.py` 는 390×844 · 375×812 · 320×568 에서 **가로 넘침 0**, 입력칸 16px, 키보드로 visualViewport 가
 줄어든 상태의 시트 푸터 노출, 160% 확대에서의 레이아웃 폭·가로 이동을 측정한다.
@@ -140,6 +145,7 @@ python3 supabase/tools/sql_static_check.py \
 | `http_security_check.py` | 실제 HTTP 보안 검증(익명·publishable 키). secret 키 불필요. 직접 쓰기 검사는 **존재하지 않는 합성 id 1건**만 대상으로 한다 | `B_OFFICE_PUBLISHABLE_KEY=… python3 supabase/tools/http_security_check.py --url https://adqnpldmoqmzrvzjcwxl.supabase.co --json out.json` |
 | `http_security_check.html` | 대표 로그인 후 C1~C8·M1/M2·**N1~N5 동시성 5종**을 실행하는 브라우저 패널. 비밀번호 저장 없음(메모리만) | 로컬 서버로 열고 URL·키 입력 → 로그인 후 검사 → 동시성 5종 실행 |
 | `mock_supabase.py` | 프런트엔드 검증용 Supabase 테스트 대역(메모리 전용). Auth·PostgREST·RPC 응답 형태를 흉내 낸다 | `python3 supabase/tools/mock_supabase.py --port 8899` |
+| `browser_test_j1.py` | J1 이관 장부 복구 안전성: 큐 유실·로컬 유실·응답 유실·재접속·설정 row_missing·포기 구분(37항목) | `python3 supabase/tools/browser_test_j1.py` |
 | `browser_test_i1_i5.py` | I1 재연결·I2 기본값·I3 결과 패널·I4 장부/중복·I5 문구 검증(54항목) | `python3 supabase/tools/browser_test_i1_i5.py` |
 | `browser_test_i6.py` | iPhone 뷰포트·확대·키보드 잘림·가로 넘침 검증(36항목) | `python3 supabase/tools/browser_test_i6.py` |
 | `browser_test_v12.py` | 실제 Chromium 으로 **TASK A~E 안정화 + F1~F4 보완 + 실패 주입** 검증(219항목, 테스트 대역 사용) | `python3 supabase/tools/browser_test_v12.py` |

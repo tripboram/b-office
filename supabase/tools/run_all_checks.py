@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""V1.2 I1~I6 검증 전체 실행 — 로그·JSON 을 documents/b-office-v1.2-i1-i6-results/ 에 남긴다."""
+"""V1.2 J1~J3 검증 전체 실행 — 로그·JSON 을 documents/b-office-v1.2-j1-j3-results/ 에 남긴다."""
 import json
 import os
 import pathlib
@@ -8,10 +8,11 @@ import subprocess
 import sys
 
 REPO = pathlib.Path("/workspace/work/b-office-deploy")
-OUT = pathlib.Path("/workspace/documents/b-office-v1.2-i1-i6-results")
+OUT = pathlib.Path("/workspace/documents/b-office-v1.2-j1-j3-results")
 OUT.mkdir(parents=True, exist_ok=True)
 
 STEPS = [
+    ("browser_j1", [sys.executable, "supabase/tools/browser_test_j1.py"]),
     ("browser_i1_i5", [sys.executable, "supabase/tools/browser_test_i1_i5.py"]),
     ("browser_i6", [sys.executable, "supabase/tools/browser_test_i6.py"]),
     ("browser_g1_g7", [sys.executable, "supabase/tools/browser_test_g1_g7.py"]),

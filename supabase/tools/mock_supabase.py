@@ -161,6 +161,11 @@ def filters_match(row: dict, params: dict, owner: str) -> bool:
             if row.get("legacy_id") != v[3:]:
                 return False
             continue
+        # J1 — 서버 저장 확인은 안정적 멱등 키(`v1:<local id>`)로 조회한다(실제 PostgREST 와 같은 필터).
+        if key == "idempotency_key" and v.startswith("eq."):
+            if row.get("idempotency_key") != v[3:]:
+                return False
+            continue
     return True
 
 
