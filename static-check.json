@@ -5,20 +5,6 @@
   ],
   "files": [
     {
-      "path": "supabase/00_diagnose_rollback.sql",
-      "statements": 1,
-      "plpgsql_bodies": 0,
-      "plpgsql_namespace_shim": 0,
-      "plpgsql_sql_statements": 0,
-      "sql_function_bodies": 0,
-      "sql_function_statements": 0,
-      "statement_kinds": {
-        "SelectStmt": 1
-      },
-      "errors": [],
-      "warnings": []
-    },
-    {
       "path": "supabase/01_schema.sql",
       "statements": 173,
       "plpgsql_bodies": 11,

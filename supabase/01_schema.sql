@@ -1181,7 +1181,7 @@ begin
            pg_catalog.regexp_replace(
              pg_catalog.replace(
                pg_catalog.replace(
-                 pg_catalog.replace(
+                 pg_catalog.regexp_replace(
                    pg_catalog.regexp_replace(
                      pg_catalog.replace(
                        pg_catalog.regexp_replace(
@@ -1196,7 +1196,7 @@ begin
            pg_catalog.regexp_replace(
              pg_catalog.replace(
                pg_catalog.replace(
-                 pg_catalog.replace(
+                 pg_catalog.regexp_replace(
                    pg_catalog.regexp_replace(
                      pg_catalog.replace(
                        pg_catalog.regexp_replace(

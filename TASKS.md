@@ -181,6 +181,19 @@ CEO가 `b-office-staging`(`https://adqnpldmoqmzrvjcwxl.supabase.co`, Northeast A
 
 - `private` 스키마 USAGE를 `authenticated`에 부여했다(설계 3.3의 "미부여"에서 변경). 이유: RLS 정책이 `private.is_owner()`를 호출하는데, PostgreSQL은 스키마 USAGE 없이 그 스키마 함수를 호출할 수 없다. 테이블·함수 권한은 그대로 회수 상태다.
 
+## V1.2 — 후속 개발 (TASK 01~05, 2026-11-29, `dev` 전용)
+
+Cel CTO 후속 개발 지시서(2026-11-29)에 따라 스테이징 DB 구축 완료 이후 단계를 진행한다. `main` 병합·운영 배포·실제 데이터 이전은 없다.
+
+| # | 작업 | 상태 | 결과 |
+|---|---|---|---|
+| TASK 01 | GitHub `dev` 소스 동기화 | 🟡 | Cel CTO 스테이징 핫픽스 반영: `01` 정규화 2곳 `regexp_replace`, `03` S18 2곳 + S14 `defaclobjtype::text`. `02` 변경 없음. 정적 검사기 `replace_arity`·`char_concat` + 음성 시험 3종. `static-check.json` ERROR 0 / WARN 1 |
+| TASK 02 | 실제 HTTP 보안 검증 | 🟡 | 익명 요청 실측(키 없이 401/404) + 브라우저·CLI 도구(`http_security_check`)로 publishable key 필요 항목 분리 |
+| TASK 03 | 독립 세션 동시성 검증 | 🟡 | psql 2세션 스크립트 보완 + RPC 기반 동시성 드라이버. 실 DB 실행은 CEO/로컬 환경 필요 |
+| TASK 04 | V1.2 프론트엔드 구현 | 🟡 | 로그인·세션·로그아웃, 7파트 동기화, 저장 상태, 오프라인 큐, version 충돌 UI. Playwright 모바일·PC 검증 |
+| TASK 05 | 데이터 이관 드라이런 | 🟡 | 합성 JSON(실데이터 0건)으로 이관·호환·중복·보호·재이관·롤백 검증 |
+| TASK 09 | 검수 자료·번들 | 🟡 | `documents/b-office-v1.2-implementation-report.md` + `b-office-v1.2-review-bundle.zip` |
+
 ## CEO 완료 설정 및 확인 결과
 
 | # | 항목 | CEO 완료 | AI 확인 |

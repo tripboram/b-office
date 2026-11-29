@@ -55,6 +55,16 @@ SQL_SPECIAL = {
 # uuid 집계가 없는 이름
 NO_UUID_AGG = {"min", "max"}
 
+# PostgreSQL 카탈로그의 "char"(단일 바이트) 타입 컬럼.
+# text 와 || 로 바로 이어 붙이면 "operator is not unique" 또는 "could not determine" 로 실패한다
+# (예: pg_default_acl.defaclobjtype || ':'). 반드시 ::text 로 캐스팅한다.
+CHAR_COLUMNS = {
+    "defaclobjtype", "polcmd", "relkind", "relpersistence", "relreplident",
+    "contype", "confdeltype", "confupdtype", "confmatchtype",
+    "typtype", "typcategory", "objtype", "provolatile", "proparallel",
+    "attidentity", "attgenerated", "attstorage", "attalign",
+}
+
 LOC_KEYS = {"location", "stmt_location", "stmt_len", "queryLocation", "end_location"}
 
 
@@ -329,8 +339,56 @@ class Checker:
             self.types.add(name)
             rep.objects.append(("type", name, idx))
 
+    # -- 표현식 공통 검사 -------------------------------------------------
+    def check_expr_rules(self, rep: FileReport, body: dict, line: int, scope: str = ""):
+        """파싱된 SQL 표현식에서 함수 인자 수·"char" 연결 오류를 찾는다.
+
+        · replace(a, b, c) 는 3인자만 존재한다. 4인자(정규식 플래그 'g')는 regexp_replace 의 사용법이다.
+        · pg_default_acl.defaclobjtype 같은 "char" 컬럼을 ::text 없이 || 로 이으면 타입 해석에 실패한다.
+        """
+        where = f" :: {scope}" if scope else ""
+        for fc in walk_kind(body, "FuncCall"):
+            names = funcname_list(fc)
+            if names and names[-1].lower() == "replace":
+                nargs = len(fc.get("args") or [])
+                if nargs != 3:
+                    rep.error("replace_arity", line,
+                              f"replace() 인자 {nargs}개 — replace 는 3개(string, from, to)만 받는다. "
+                              f"정규식 치환은 regexp_replace() 를 쓴다{where}")
+        for ae in walk_kind(body, "A_Expr"):
+            if "AEXPR_OP" not in str(ae.get("kind")):
+                continue
+            ops = [string_val(x) for x in ae.get("name", [])]
+            if "||" not in ops:
+                continue
+            for side in ("lexpr", "rexpr"):
+                self._check_char_concat_operand(rep, ae.get(side), line, where)
+
+    def _check_char_concat_operand(self, rep: FileReport, node: Any, line: int, where: str):
+        if not isinstance(node, dict):
+            return
+        k = node_kind(node)
+        if k in ("TypeCast", "CollateClause", "ParenExpr"):
+            inner = node.get(k, {})
+            # ::text 캐스팅이면 안전하다. 괄호는 안쪽을 계속 본다.
+            if k == "ParenExpr":
+                self._check_char_concat_operand(rep, inner.get("arg"), line, where)
+            return
+        if k == "ColumnRef":
+            fields = node["ColumnRef"].get("fields", [])
+            last = string_val(fields[-1]) if fields else None
+            if last in CHAR_COLUMNS:
+                rep.error("char_concat", line,
+                          f'"char" 컬럼 {last} 를 ::text 없이 || 로 연결했다 — 타입 오류(operator is not unique){where}')
+            return
+        if k == "A_Expr":
+            inner = node["A_Expr"]
+            for side in ("lexpr", "rexpr"):
+                self._check_char_concat_operand(rep, inner.get(side), line, where)
+
     # -- 문장별 검사 -------------------------------------------------------
     def check_statement(self, rep: FileReport, kind: str | None, body: dict, raw: str, line: int, idx: int):
+        self.check_expr_rules(rep, body, line)
         # (3) SQL 특수 구문의 pg_catalog 한정
         for fc in walk_kind(body, "FuncCall"):
             names = funcname_list(fc)
@@ -526,6 +584,7 @@ class Checker:
                         if len(names) == 2 and names[0] == "pg_catalog" and names[1].lower() in SQL_SPECIAL:
                             rep.error("sql_special_qualified", line,
                                       f"pg_catalog.{names[1]}() — SQL 특수 구문은 스키마 한정 불가 :: {query[:80]}")
+                    self.check_expr_rules(rep, b, line, f"plpgsql: {query[:60]}")
                     if k == "InsertStmt":
                         self.check_insert_columns(rep, b, line)
                         self.check_on_conflict(rep, b, line)
@@ -558,6 +617,7 @@ class Checker:
                 if len(names) == 2 and names[0] == "pg_catalog" and names[1].lower() in SQL_SPECIAL:
                     rep.error("sql_special_qualified", line,
                               f"pg_catalog.{names[1]}() — SQL 특수 구문은 스키마 한정 불가")
+            self.check_expr_rules(rep, b, line, f"sql function: {src[:60]}")
             if k == "InsertStmt":
                 self.check_insert_columns(rep, b, line)
                 self.check_on_conflict(rep, b, line)
@@ -582,6 +642,16 @@ class Checker:
         for m in re.finditer(r"\b(min|max)\s*\(\s*(?:[a-z_]+\.)?(user_id|\w*_uuid)\s*\)", sql):
             rep.error("uuid_aggregate", line_of(sql_bytes, m.start()),
                       f"{m.group(1)}({m.group(2)}) — uuid 에는 {m.group(1)} 집계가 없다")
+
+        # replace() 에 정규식 플래그를 넣는 오용(4인자) — 파싱되지 않는 plpgsql 표현식도 잡는다
+        for m in re.finditer(r"\b(?:pg_catalog\.)?replace\s*\([^()]*'\[\[:space:\]\]'", sql):
+            rep.error("replace_arity", line_of(sql_bytes, m.start()),
+                      "replace(…, '[[:space:]]+', …, 'g') — replace 는 3인자만 받는다. regexp_replace() 를 쓴다")
+
+        # "char" 카탈로그 컬럼을 ::text 없이 || 로 연결
+        for m in re.finditer(r"\b(" + "|".join(sorted(CHAR_COLUMNS)) + r")\s*\|\|", sql):
+            rep.error("char_concat", line_of(sql_bytes, m.start()),
+                      f'"char" 컬럼 {m.group(1)} 를 ::text 없이 || 로 연결했다')
 
         # todo/doing
         for m in re.finditer(r"'(todo|doing)'", sql):

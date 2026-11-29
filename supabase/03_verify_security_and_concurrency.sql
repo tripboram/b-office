@@ -564,7 +564,7 @@ begin
     -- S14) 새 함수의 기본 EXECUTE 가 anon/PUBLIC 에 붙지 않는다(ALTER DEFAULT PRIVILEGES)
     declare v_bad text;
     begin
-      select pg_catalog.string_agg(d.defaclobjtype || ':' || d.defaclacl::text, ' | ')
+      select pg_catalog.string_agg(d.defaclobjtype::text || ':' || d.defaclacl::text, ' | ')
         into v_bad
         from pg_catalog.pg_default_acl d
         join pg_catalog.pg_namespace n on n.oid = d.defaclnamespace
@@ -732,7 +732,7 @@ begin
                pg_catalog.regexp_replace(
                  pg_catalog.replace(
                    pg_catalog.replace(
-                     pg_catalog.replace(
+                     pg_catalog.regexp_replace(
                        pg_catalog.regexp_replace(
                          pg_catalog.replace(
                            pg_catalog.regexp_replace(
@@ -747,7 +747,7 @@ begin
                pg_catalog.regexp_replace(
                  pg_catalog.replace(
                    pg_catalog.replace(
-                     pg_catalog.replace(
+                     pg_catalog.regexp_replace(
                        pg_catalog.regexp_replace(
                          pg_catalog.replace(
                            pg_catalog.regexp_replace(

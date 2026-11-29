@@ -7,6 +7,19 @@
 
 ## [Unreleased]
 
+### Fixed (2026-11-29, V1.2 후속 개발 TASK 01 — Cel CTO 스테이징 핫픽스 `dev` 소스 동기화)
+
+**배경**: Cel CTO 가 `b-office-staging` 에서 직접 수정해 통과시킨 핫픽스가 `dev` 소스(`99df8ae`)에 없었다. 스테이징에는 `01`·`02` 가 이미 정상 적용된 상태이므로, **소스만 스테이징과 일치시켰다**(CEO 재실행 요청 없음, `02_rpc.sql` 변경 없음).
+
+- `supabase/01_schema.sql` 12절 정책 자기점검 — `qual_n`·`chk_n` 의 공백 정규화 **2곳**을 `pg_catalog.replace(…, '[[:space:]]+', '', 'g')`(존재하지 않는 4인자) → `pg_catalog.regexp_replace(…)` 로 수정.
+- `supabase/03_verify_security_and_concurrency.sql` — S18 정책 정규화 **2곳**을 같은 방식으로 수정. S14 의 `d.defaclobjtype || ':'` → **`d.defaclobjtype::text || ':'`** (`"char"` 타입은 text 와 바로 `||` 할 수 없다).
+- `supabase/tools/sql_static_check.py` — 두 오류를 정적 단계에서 잡는 규칙 추가:
+  - `replace_arity`: `replace()` 인자 수가 3개가 아니면 ERROR. 4번째 `'g'` 인자는 `regexp_replace` 의 사용법이다.
+  - `char_concat`: `defaclobjtype`·`polcmd`·`relkind` 등 `"char"` 카탈로그 컬럼을 `::text` 없이 `||` 로 이으면 ERROR(AST + 정규식 보조).
+- `supabase/tools/negative_tests.py` 신설 — 기준 파일 0 ERROR + 위반 2종 주입 검출을 실제로 확인(`PASS 3 / FAIL 0`).
+- `static-check.json` 재생성: **ERROR 0 / WARN 1**(의도된 `'todo'` 거부 테스트).
+- `docs/CEO_STAGING_SQL_GUIDE.md` 에 "이미 적용된 스테이징 재실행 금지"와 이번 핫픽스의 의미를 명시.
+
 ### Fixed (2026-11-29, V1.2 SQL hotfix — 스테이징 `01_schema.sql` 첫 실행 실패 대응, `dev` 전용, 스테이징 재실행은 CEO)
 
 **증상**: CEO 가 `b-office-staging` 에서 `01_schema.sql` 을 실행했으나 `P0001 self_check: 정책 정의 불일치` (정책 25개 전체)로 중단. `02`·`03` 은 보류.

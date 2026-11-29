@@ -17,6 +17,15 @@ B_OFFICE_STAGING_OK=1 supabase/tools/verify_import_concurrency.sh \
 - 이 스크립트만 **실제 행을 커밋**한다(합성 업무 1 + 장부 1). `--cleanup` 으로 그 실행이 만든 행만 지운다.
 - 종료 코드 0 = PASS, 1 = FAIL, 2 = 사용법·환경 오류.
 
+## 음성 시험 — 검사기가 실제로 잡는지 확인
+
+```bash
+python3 supabase/tools/negative_tests.py
+```
+
+기준 파일이 0 ERROR 인지, 그리고 알려진 위반 2종(4인자 `replace`, `"char"` 무캐스팅 연결)을
+실제로 검출하는지 확인한다. `PASS 3 / FAIL 0` 이면 정상이다.
+
 ## 실행
 
 ```bash
@@ -39,6 +48,8 @@ python3 supabase/tools/sql_static_check.py \
 | plpgsql | `CREATE FUNCTION`·`DO` 본문 파싱 + 본문 안의 SQL 문장 재파싱 |
 | SQL 함수 | `language sql` 함수 본문을 SQL 로 파싱(생성 시점에 실제로 해석됨) |
 | `sql_special_qualified` | `pg_catalog.nullif`·`coalesce`·`cast`·`extract`·`current_timestamp` 등 **문법 요소를 스키마 한정**한 경우 |
+| `replace_arity` | `replace()` 에 인자가 3개가 아닌 경우(4인자 `'g'` 플래그는 `regexp_replace` 의 사용법) |
+| `char_concat` | `pg_default_acl.defaclobjtype`·`pg_policy.polcmd` 같은 `"char"` 컬럼을 `::text` 없이 `\|\|` 로 연결한 경우 |
 | `uuid_aggregate` | `min(uuid)`·`max(uuid)` — PostgreSQL 에 없는 집계 |
 | `dependency_order` | 참조 객체가 나중에 만들어지는 경우. SQL 함수 본문·인덱스·트리거·정책은 생성 시점 검사(ERROR), plpgsql 본문은 실행 시점이라 WARN |
 | `on_conflict_inference` | `ON CONFLICT` 대상 컬럼·조건이 부분 고유 인덱스 정의와 일치하는지(42P10 위험) |
@@ -60,4 +71,6 @@ python3 supabase/tools/sql_static_check.py \
 | `private.log_event` 를 `activity_logs` 앞으로 이동 | `dependency_order: public.activity_logs(…)` ERROR |
 | `insert into public.settings (…, no_such_col)` | `column_unknown: INSERT settings: 없는 컬럼 'no_such_col'` ERROR |
 | `nullif` → `pg_catalog.nullif` | `sql_special_qualified` ERROR |
+| 공백 정규화의 `regexp_replace` → 4인자 `replace` | `replace_arity` ERROR |
+| `defaclobjtype::text \|\| ':'` → `defaclobjtype \|\| ':'` | `char_concat` ERROR |
 | `on conflict (a,b) where a is not null` 의 조건을 다른 것으로 바꿈 | `on_conflict_inference: 조건이 인덱스 정의와 다르다` ERROR |
