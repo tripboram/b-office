@@ -591,6 +591,55 @@
   .reset-opt input{margin-top:3px}
   .reset-opt b{display:block; font-size:13px}
   .reset-opt span{color:var(--muted)}
+  /* ---------- V1.2 G2: 모바일 가로 넘침 방지 ---------- */
+  html{overflow-x:clip}                     /* 안전망 — 실제 넘침은 별도 측정 테스트로 검사한다 */
+  img,svg,canvas,video{max-width:100%}
+  .topbar .wrap,.tabs .wrap,main,footer .wrap{max-width:100%}
+  .brand,.card-top>div,.sheet-head>div,.tr-main,.t-main,.lc-head>div,.board-top>div,
+  .stat-top>div,.memo-head,.role,.sec,.syncbar>span,.sync,.migbar>.t,.tabbar>.t{min-width:0}
+  .syncbar,.migbar,.tabbar{flex-wrap:wrap}
+  .syncbar>span{flex:1 1 180px}
+  .conflict-wrap,.conflict-item,.conflict-cols,.conflict-box,.conflict-actions{min-width:0}
+  .cf-key,.conflict-box,.conflict-box span,.mig-vals,.mig-item,.persona,.role p,
+  .tr-text,.card-name,.memo-head b,.lc-head p{overflow-wrap:break-word; word-break:normal}
+  .live,.env,.sync{white-space:nowrap}
+  .cards{grid-template-columns:repeat(auto-fill,minmax(min(232px,100%),1fr))}
+  .memo-grid{grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))}
+  .boards,.link-grid{grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr))}
+  .conflict-cols{grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
+  @media (max-width:720px){
+    .cards{grid-template-columns:repeat(auto-fill,minmax(min(160px,100%),1fr))}
+    .memo-grid,.boards,.link-grid,.roles{grid-template-columns:minmax(0,1fr)}
+  }
+  @media (max-width:400px){
+    .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
+  @media (max-width:430px){
+    .topbar .wrap{gap:8px}
+    .sync{flex:0 1 auto; padding:5px 8px}
+    .sync time{display:none}
+    .env{padding:4px 7px; letter-spacing:.08em}
+    .live{padding:4px 7px; letter-spacing:.06em}
+    .add-row input,.auth input{font-size:16px}   /* iOS 자동 확대 방지 */
+  }
+  /* ---------- V1.2 G3: 연결(LIVE/OFFLINE) 배지 ---------- */
+  .live[data-state="idle"]{border-color:#e4e8ef; background:#f5f7fa; color:#64748b}
+  .live[data-state="idle"] i{background:#94a3b8; animation:none}
+  .live[data-state="live"]{border-color:#d6efdf; background:#f2fbf5; color:#127a39}
+  .live[data-state="live"] i{background:var(--green); animation:live 2.4s ease-out infinite}
+  .live[data-state="offline"]{border-color:#f3ddc2; background:#fdf3e7; color:#8a5314}
+  .live[data-state="offline"] i{background:#f59e0b; animation:none; box-shadow:none}
+  .live[data-state="error"]{border-color:#f3c4c0; background:#fff7f6; color:#b42318}
+  .live[data-state="error"] i{background:#dc2626; animation:none; box-shadow:none}
+  .sync[data-state="local"] .sdot{background:#0ea5e9}
+  .seed-row{display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:10px;
+    padding:10px 12px; border:1px dashed #cfd8e5; border-radius:12px; background:#fbfcfe; min-width:0}
+  .seed-row .hint{margin:0; font-size:11.5px; color:var(--muted); min-width:0; flex:1 1 160px}
+  .wk-load{display:flex; align-items:center; gap:8px; padding:14px 6px; color:var(--muted); font-size:12.5px}
+  .wk-load .sp{width:13px; height:13px; border-radius:50%; border:2px solid #dbe1ea; border-top-color:#64748b;
+    display:inline-block; animation:authspin .8s linear infinite}
+  .empty .btn{margin-top:8px}
+
   @media (prefers-reduced-motion:reduce){
     *{animation-duration:.001ms !important; animation-iteration-count:1 !important; transition-duration:.001ms !important}
   }
@@ -611,7 +660,7 @@
       <span class="sdot" aria-hidden="true"></span><span class="lbl" id="syncLabel">동기화</span><time id="syncTime"></time>
     </button>
     <span class="env" id="envBadge">STAGING</span>
-    <span class="live"><i aria-hidden="true"></i>LIVE</span>
+    <span class="live" id="liveBadge" data-state="idle" role="status" aria-live="polite" title="네트워크 연결 상태"><i aria-hidden="true"></i><span id="liveLabel">연결 확인</span></span>
     <button class="btn ghost logout-btn" id="btnLogout" type="button">로그아웃</button>
   </div>
 </header>
@@ -1285,14 +1334,11 @@
         seeded: false
       }
     };
+    /* G1 — 예시 업무를 기본값으로 만들지 않는다.
+       저장된 적 없는 예시가 실제 업무처럼 보였다가 첫 동기화에서 사라지는 문제를 없앤다.
+       예시는 대표가 [기본 체크리스트 예시 추가]를 눌렀을 때만 만든다. */
     PARTS.forEach(function (p) {
-      d.parts[p.id] = {
-        memo: "",
-        tasks: p.tasks.map(function (t, i) {
-          return { id: p.id + "-" + i, text: t.text, due: t.due || "", done: false,
-            dbId: null, version: 0, sync: "local", metadata: {} };
-        })
-      };
+      d.parts[p.id] = { memo: "", tasks: [] };
     });
     return d;
   }
@@ -1344,6 +1390,18 @@
   var state = null;          // 로그인 전에는 업무 데이터를 메모리에 두지 않는다
   var currentPart = null;
   var statusFilter = "open";
+
+  /* G1 — 첫 pullAll() 이 끝나기 전에는 업무 목록을 '불러오는 중'으로만 그린다. */
+  var boot = { phase: "loading", at: null, reason: "" };
+  function loadingTasks() {
+    return !!state && boot.phase === "loading" && !!cloud.ownerVerified;
+  }
+  function setBootPhase(phase, reason) {
+    if (boot.phase === phase && !reason) return;
+    boot.phase = phase;
+    boot.at = new Date().toISOString();
+    boot.reason = reason || "";
+  }
 
   function scopeId() {
     return (cloud.scope && cloud.scope.ref && cloud.scope.uid)
@@ -1493,6 +1551,11 @@
       localStorage.setItem(scopedKey(K_STATE), JSON.stringify(state));
       var note = $("savedNote");
       if (note) note.textContent = "이 브라우저에 저장됨 · " + timeLabel(new Date());
+      /* 이 기기에는 저장됐고 아직 서버로 보내지 않은 상태를 따로 보여 준다(G3 ②). */
+      if (cloud.ownerVerified && navigator.onLine && !cloud.syncing &&
+          !cloud.queue.length && !cloud.conflicts.length && !cloud.failures.length) {
+        setSync("local");
+      }
       if (cloud.storageFailed) {
         cloud.storageFailed = false;
         var w = $("storageWarn"); if (w) w.hidden = true;
@@ -1642,15 +1705,42 @@
   function partCode(id) { return String(id || "").toUpperCase(); }
 
   /* ---------- 저장 상태 표시 (TASK C) ---------- */
-  var syncLabel = { idle: "동기화", saving: "저장 중", saved: "저장됨", offline: "오프라인",
-    error: "동기화 실패", conflict: "확인 필요" };
+  /* G3 — 다섯 상태를 대표가 바로 구분할 수 있는 말로 쓴다.
+     ① offline ② local(이 기기에 저장) ③ saving(서버 전송 중) ④ saved(동기화 완료) ⑤ error/conflict */
+  var syncLabel = { idle: "연결 확인", local: "기기에 저장됨", saving: "서버 전송 중",
+    saved: "동기화 완료", offline: "오프라인 · 기기에 저장", error: "오류 — 서버 확인 실패",
+    conflict: "확인 필요(충돌)" };
+
+  /* LIVE 배지는 '네트워크·서버 연결' 상태만 뜻한다. 오프라인이면 OFFLINE. */
+  function renderLive() {
+    var b = $("liveBadge");
+    if (!b) return;
+    var online = (typeof navigator === "undefined") ? true : navigator.onLine !== false;
+    var err = !!(cloud.lastError === "auth" || cloud.lastError === "error");
+    var st = !online ? "offline" : (err ? "error" : "live");
+    b.setAttribute("data-state", st);
+    b.setAttribute("aria-label", st === "offline" ? "오프라인" : (st === "error" ? "연결 오류" : "온라인"));
+    var l = $("liveLabel");
+    if (l) l.textContent = st === "offline" ? "OFFLINE" : (st === "error" ? "연결 오류" : "LIVE");
+    b.title = st === "offline" ? "네트워크 연결 없음 — 변경은 이 기기에 저장됩니다"
+      : st === "error" ? "서버에 연결하지 못했습니다 — 이 기기에 저장된 변경은 그대로입니다"
+      : "네트워크·서버 연결 정상";
+  }
 
   function setSync(s, detail) {
     var btn = $("syncBtn");
     if (!btn) return;
+    /* 저장 상태(동기화)와 연결 상태(LIVE/OFFLINE)는 서로 다른 사실이다(G3). */
+    if (!navigator.onLine && s !== "conflict" && s !== "error") s = "offline";
     btn.setAttribute("data-state", s);
+    if (s === "saved") btn.setAttribute("data-synced", "1"); else btn.removeAttribute("data-synced");
     var lbl = $("syncLabel");
-    if (lbl) lbl.textContent = syncLabel[s] || "동기화";
+    if (lbl) {
+      var text = syncLabel[s] || "동기화";
+      if (s === "saving" && cloud.queue.length) text = "전송 대기 " + cloud.queue.length + "건";
+      lbl.textContent = text;
+    }
+    renderLive();
     var t = $("syncTime");
     if (t) t.textContent = (state && state.meta.lastSyncOkAt) ? timeLabel(new Date(state.meta.lastSyncOkAt)) : "";
     btn.title = detail || (s === "conflict" ? "확인할 항목이 있습니다" : "클릭하면 지금 동기화합니다");
@@ -1784,11 +1874,28 @@
     flushTimer = setTimeout(function () { flushQueue(); }, 350);
   }
 
+  /* PostgREST 는 PostgreSQL SQLSTATE 40* (직렬화 실패·40001 충돌)를 HTTP 500 으로 보낸다.
+     그래서 500 을 모두 '일시 장애(재시도)'로 보면 진짜 충돌이 영원히 재시도되고,
+     사용자가 그 사이 고친 값이 조용히 덮인다. 본문의 SQLSTATE 를 먼저 본다(G5). */
+  function responseCode(r) {
+    return String((r && r.data && r.data.code) || "");
+  }
+  function isVersionConflict(r) {
+    if (!r || r.netError) return false;
+    var code = responseCode(r);
+    if (code === "40001") return true;
+    if (r.status === 409 && (!code || code === "40001")) return true;
+    /* 본문 전체(text)로 판정하지 않는다 — 정상 응답의 summary 에도 version_conflict 키가 있다. */
+    var d = r.data || {};
+    var msg = String(d.message || d.details || "");
+    return /^version_conflict\b/.test(msg) || /serialization failure|could not serialize/i.test(msg);
+  }
   function classify(r) {
-    if (!r || r.netError || r.status === 0 || r.status >= 500) return "retry";
+    if (!r || r.netError || r.status === 0) return "retry";
+    if (isVersionConflict(r)) return "conflict";            // 409 또는 (500 + code 40001)
+    if (r.status >= 500) return "retry";                   // 그 밖의 5xx = 일시적 서버·네트워크 장애
     if (r.status === 401 || r.status === 403 || (r.data && r.data.code === "42501")) return "auth";
     if (r.status === 408 || r.status === 429) return "retry";
-    if (r.status === 409 || (r.data && r.data.code === "40001")) return "conflict";
     if (r.status === 404 && r.data && r.data.code === "P0002") return "missing";
     if (r.status >= 400) return "permanent";
     return "ok";
@@ -1797,7 +1904,9 @@
   function briefErr(r) {
     if (!r) return "응답 없음";
     var d = r.data || {};
-    return (d.message || d.details || r.text || r.message || ("HTTP " + r.status)).toString().slice(0, 140);
+    var code = d.code ? " [" + d.code + "]" : "";
+    var msg = (d.message || d.details || r.text || r.message || ("HTTP " + r.status)).toString();
+    return (msg.length > 120 ? msg.slice(0, 120) + "…" : msg) + code;
   }
 
   function serverTimeOf(r) { return (r && r.data && r.data.version) ? r.data.version : null; }
@@ -2036,13 +2145,19 @@
       return step();
     }).catch(function (e) {
       cloud.lastError = (e.message === "auth") ? "auth" : "network";
-      setSync(e.message === "auth" ? "error" : "offline",
-        e.message === "auth" ? "로그인 세션이 만료되었습니다" : "네트워크가 막혀 변경을 보관 중입니다");
+      /* G3 — 연결이 살아 있는데 서버가 응답하지 못한 경우와 진짜 오프라인을 구분한다. */
+      var offline = !navigator.onLine;
+      setSync(e.message === "auth" ? "error" : (offline ? "offline" : "error"),
+        e.message === "auth" ? "로그인 세션이 만료되었습니다"
+          : offline ? "네트워크가 막혀 변경을 보관 중입니다"
+          : "서버가 응답하지 않아 이 기기에 보관 중입니다");
       if (cloud.lastError === "network") scheduleRetry();   // 네트워크 복구 시 자동 재시도(백오프)
     }).then(function () {
       cloud.busy = false;
       cloud.flushPromise = null;
       if (!cloud.queue.length) retryDelay = 4000;
+      /* 보낼 변경이 모두 반영됐으면 저장 표시를 '동기화 완료'로 마감한다(G3). */
+      if (!cloud.queue.length && !cloud.lastError) setLastSynced();
       if (!cloud.conflicts.length && !cloud.failures.length && !$("conflictModal").hidden) closeConflict();
     });
     return cloud.flushPromise;
@@ -2105,6 +2220,7 @@
     cloud.conflicts.push(c);
     saveConflicts();
     renderConflicts();
+    setSync("conflict", "확인할 항목이 있습니다");
     if ($("conflictModal").hidden) openConflict();
   }
 
@@ -2592,7 +2708,7 @@
         metadata: r.metadata || {}
       });
     });
-    if (firstPull && rows.length) state.meta.seeded = true;
+    if (firstPull) state.meta.seeded = true;   // 서버에 한 번이라도 닿았으면 '첫 조회'는 끝난 것이다
     save();
   }
 
@@ -2665,6 +2781,7 @@
       if (!s.ok) throw s;
       mergeSettings(Array.isArray(s.data) ? s.data : []);
       mergeTasks(t.rows, t.total === null || t.rows.length === t.total, !!firstPull);
+      setBootPhase("ready");                 // 첫 동기화 완료 — 이제 실제 저장된 업무만 그린다(G1)
       renderAll();
       return t;
     });
@@ -2718,9 +2835,11 @@
     }).catch(function (e) {
       var msg = String((e && e.message) || "");
       if (msg === "auth") { setSync("error", "로그인 세션이 만료되었습니다"); cloud.lastError = "auth"; }
-      else if (!navigator.onLine || msg === "network") { setSync("offline", "오프라인 — 변경은 이 기기에 보관됩니다"); cloud.lastError = "network"; }
+      else if (!navigator.onLine) { setSync("offline", "오프라인 — 변경은 이 기기에 보관됩니다"); cloud.lastError = "network"; }
+      else if (msg === "network") { setSync("error", "서버에 연결하지 못했습니다 — 변경은 이 기기에 보관됩니다"); cloud.lastError = "network"; }
       else if (e && e.status === 401) { setSync("error", "권한이 없습니다"); cloud.lastError = "auth"; }
       else { setSync("error", "동기화하지 못했습니다: " + briefErr(e)); cloud.lastError = "error"; }
+      if (boot.phase === "loading") setBootPhase("error", msg || "sync");
     }).then(function () {
       cloud.syncing = false;
       cloud.syncPromise = null;
@@ -2961,6 +3080,8 @@
     var bs = $("bootScreen"); if (bs) bs.hidden = true;
     var loaded = loadScopedState();
     state = loaded.state;
+    /* 이 기기에 저장된 기록이 있으면 바로 그리고(실제 데이터), 없으면 첫 동기화까지 '불러오는 중'이다. */
+    setBootPhase(loaded.existed ? "ready" : "loading");
     startTabLock();                                    // 쓰기 탭 잠금을 먼저 잡는다(F4)
     if (cloud.ownerVerified && tab.active) {
       state.meta.ownerVerifiedAt = new Date().toISOString();
@@ -3389,6 +3510,8 @@
 
   function buildMigPayload() {
     var p = mig.preview;
+    /* G6 — 승인 당시(미리보기) version 을 함께 보낸다.
+       이관 RPC 가 서버의 현재 version 과 원자적으로 대조해, 그 사이 바뀐 행은 덮지 않고 충돌로 돌려준다. */
     var payload = { schema_version: 1, tasks: [], memos: {}, links: {} };
     var src = mig.source || {};
     mig.forced = []; mig.forcedSettings = []; mig.deletes = [];
@@ -3404,6 +3527,10 @@
       else if (srec.key === "links.chatgpt") payload.links.chatgpt = srec.localValue.url || "";
       else if (srec.key === "links.hixfield") payload.links.hixfield = srec.localValue.url || "";
       else if (srec.key.indexOf("memo.") === 0) payload.memos[srec.key.slice(5)] = srec.localValue.text || "";
+      if (srec.row && srec.row.version) {
+        payload.setting_versions = payload.setting_versions || {};
+        payload.setting_versions[srec.key] = srec.row.version;
+      }
     });
 
     p.tasks.forEach(function (x) {
@@ -3411,7 +3538,7 @@
       if (cat !== "new" && cat !== "changed" && cat !== "protected") return;
       var pick = mig.decisions.tasks[x.item.id] || (cat === "protected" ? "server" : "upload");
       if (pick !== "upload") return;
-      payload.tasks.push({
+      var taskRec = {
         legacy_id: x.item.id,
         part_id: partCode(x.item.partId),
         title: x.item.text,
@@ -3420,7 +3547,11 @@
         status: x.item.done ? "done" : "open",
         done_source: "localStorage",
         metadata: {}
-      });
+      };
+      /* G6 — 있던 행이면 그 version, 미리보기에 없던 항목이면 0(행이 없어야 함).
+         승인 전에 다른 기기가 같은 legacy_id 를 만들었다면 0 과 서버 version 이 달라 충돌로 돌아온다. */
+      taskRec.expected_version = (x.row && x.row.version) ? x.row.version : 0;
+      payload.tasks.push(taskRec);
       if (cat === "protected" && x.row) {
         mig.forced.push({ dbId: x.row.id, legacyId: x.item.id, item: x.item,
           previewVersion: x.row.version });
@@ -3802,6 +3933,62 @@
   }
 
   /* 이관 RPC 성공 = 승인 접수. 이전 완료 표시는 후속 항목이 모두 확인된 뒤에만 켼다(F1). */
+  /* 이관 RPC 가 version 불일치로 쓰지 않은 항목 — 덮지 않고 '충돌 검토'로 넘긴다(G6).
+     장부(approved)에 항목이 없으면(미리보기에 '신규'였던 항목) 여기서 추가해,
+     충돌을 풀기 전에 장부가 완료로 마감되지 않게 한다. */
+  function registerImportConflicts(rec, sum) {
+    var items = (sum && Array.isArray(sum.conflicts)) ? sum.conflicts : [];
+    if (!items.length) return Promise.resolve(0);
+    var ap = rec.approved || (rec.approved = { tasks: [], settings: [], deletes: [] });
+    ap.tasks = ap.tasks || []; ap.settings = ap.settings || []; ap.deletes = ap.deletes || [];
+    var payloadTasks = (rec.payload && Array.isArray(rec.payload.tasks)) ? rec.payload.tasks : [];
+
+    var jobs = items.map(function (c) {
+      if (c.type !== "setting") {
+        return fetchTask(c.id).then(function (remote) {
+          if (!remote || remote.deleted_at) return 0;
+          var entry = ap.tasks.filter(function (x) { return x.legacyId === c.legacy_id; })[0];
+          if (!entry) {
+            var p = payloadTasks.filter(function (t) { return t.legacy_id === c.legacy_id; })[0] || {};
+            entry = { dbId: remote.id, legacyId: c.legacy_id,
+              item: { id: c.legacy_id, text: p.title || remote.title, due: p.due_raw || "",
+                      done: p.status === "done" },
+              previewVersion: c.expected_version };
+            ap.tasks.push(entry);
+          }
+          entry.dbId = entry.dbId || remote.id;
+          migSetItemState(rec, "task", entry.dbId, "conflict",
+            { message: "이관 시점 version 불일치 — 서버 " + c.server_version + " (승인 당시 " + c.expected_version + ")",
+              version: c.server_version });
+          addConflict({ kind: "migration-task", dbId: remote.id, legacyId: c.legacy_id,
+            item: entry.item, previewVersion: c.expected_version, remote: remote });
+          return 1;
+        });
+      }
+      return fetchSetting(c.key).then(function (remote) {
+        if (!remote) return 0;
+        var se = ap.settings.filter(function (x) { return x.key === c.key; })[0];
+        if (!se) {
+          var val = null;
+          if (c.key === "ui.motion") val = { enabled: !!rec.payload.motion };
+          else if (c.key.indexOf("links.") === 0) val = { url: (rec.payload.links || {})[c.key.slice(6)] || "" };
+          else if (c.key.indexOf("memo.") === 0) val = { text: (rec.payload.memos || {})[c.key.slice(5)] || "" };
+          se = { key: c.key, value: val, previewVersion: c.expected_version };
+          ap.settings.push(se);
+        }
+        migSetItemState(rec, "setting", c.key, "conflict",
+          { message: "이관 시점 version 불일치 — 서버 " + c.server_version + " (승인 당시 " + c.expected_version + ")",
+            version: c.server_version });
+        addConflict({ kind: "migration-setting", key: c.key, value: se.value,
+          previewVersion: c.expected_version, remote: remote });
+        return 1;
+      });
+    });
+    return Promise.all(jobs).then(function (n) {
+      return n.reduce(function (a, b) { return a + (b || 0); }, 0);
+    });
+  }
+
   function onMigrated(sum) {
     var rec = loadPendingMigration() || {};
     rec.v = 2;
@@ -3809,15 +3996,21 @@
     rec.import = { done: true, at: new Date().toISOString(), summary: sum || {} };
     if (!rec.approved) rec.approved = { tasks: [], settings: [], deletes: [] };
     if (!rec.followup) rec.followup = { tasks: {}, settings: {}, deletes: {} };
-    savePendingMigration(rec);
+    var c0 = migFollowupCounts(rec);
     closeMigrate();
-    updateMigrationBanner();
-    var c = migFollowupCounts(rec);
-    toast("이전 승인 접수 · 신규 " + (sum.inserted || 0) + " · 변경 " + (sum.updated || 0) +
-      " · 보호 " + (sum.protected || 0) + (sum.replayed ? " · 재실행" : "") +
-      (c.total ? " · 후속 " + c.total + "건 확인 중" : ""));
-    runMigrationFollowup().then(function () {
-      syncAll();
+    /* 충돌 항목을 장부에 먼저 넣은 뒤에 저장·마감한다(충돌을 풀기 전 장부가 사라지지 않게). */
+    return registerImportConflicts(rec, sum || {}).then(function () {
+      savePendingMigration(rec);
+      updateMigrationBanner();
+      var c = migFollowupCounts(rec);
+      var vc = (sum.version_conflict || 0) + (sum.conflict || 0);
+      toast("이전 승인 접수 · 신규 " + (sum.inserted || 0) + " · 변경 " + (sum.updated || 0) +
+        " · 보호 " + (sum.protected || 0) + (sum.replayed ? " · 재실행" : "") +
+        (vc ? " · 충돌 " + vc + "건(보존)" : "") +
+        (c.total ? " · 후속 " + c.total + "건 확인 중" : ""));
+      if (vc) setSync("conflict", "이관 충돌 " + vc + "건 — 확인이 필요합니다");
+      runMigrationFollowup().then(function () { syncAll(); });
+      return true;
     });
   }
 
@@ -4008,7 +4201,8 @@
       if (!cloud.ownerVerified) bootApp();
       else syncAll({ auto: true });
     });
-    window.addEventListener("offline", function () { setSync("offline"); });
+    window.addEventListener("offline", function () { renderLive(); setSync("offline"); });
+    window.addEventListener("online", function () { renderLive(); });
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "hidden") { flushDebouncedSettings(); return; }
       if (cloud.session && cloud.ownerVerified && navigator.onLine) syncAll({ auto: true });
@@ -4132,7 +4326,16 @@
     session: function () { return cloud.session; },
     boot: bootApp,
     logout: doLogout,
-    setSync: setSync
+    setSync: setSync,
+    bootPhase: function () { return { phase: boot.phase, reason: boot.reason, at: boot.at, loading: loadingTasks() }; },
+    setBootPhase: setBootPhase,
+    seedSamples: seedSamples,
+    taskTotal: taskTotal,
+    renderLive: renderLive,
+    classify: classify,
+    isVersionConflict: isVersionConflict,
+    responseCode: responseCode,
+    briefErr: briefErr
   };
 
   function partById(id) {
@@ -4153,6 +4356,61 @@
     if (cls) n.className = cls;
     if (text !== undefined && text !== null) n.textContent = text;
     return n;
+  }
+
+  /* ---------- G1: 불러오는 중 / 빈 상태 / 예시 추가 ---------- */
+  function loadingRow() {
+    var box = el("div", "wk-load");
+    box.setAttribute("data-loading", "1");
+    box.appendChild(el("span", "sp"));
+    box.appendChild(el("span", null, "서버에서 체크리스트를 불러오는 중…"));
+    return box;
+  }
+
+  function seedButton(label, partId) {
+    var b = el("button", "btn small seed-btn", label);
+    b.type = "button";
+    b.setAttribute("data-seed", partId || "all");
+    b.addEventListener("click", function (e) {
+      e.preventDefault();
+      seedSamples(partId || "");
+    });
+    return b;
+  }
+
+  function taskTotal() {
+    if (!state) return 0;
+    var n = 0;
+    Object.keys(state.parts).forEach(function (pid) { n += state.parts[pid].tasks.length; });
+    return n;
+  }
+
+  /* 예시 체크리스트는 대표가 이 버튼을 눌렀을 때만 만든다(자동 생성·자동 업로드 금지). */
+  function seedSamples(partId) {
+    if (!state) return 0;
+    if (!requireWriteTab()) return 0;
+    if (loadingTasks()) { toast("서버에서 먼저 불러온 뒤에 추가할 수 있어요"); return 0; }
+    var ids = partId ? [partId] : PARTS.map(function (p) { return p.id; });
+    var added = 0;
+    ids.forEach(function (pid) {
+      var st = state.parts[pid];
+      var p = partById(pid);
+      if (!st || !p) return;
+      (p.tasks || []).forEach(function (t, i) {
+        var task = { id: pid + "-s" + Date.now().toString(36) + "-" + i, text: t.text,
+          due: t.due || "", done: false, dbId: null, version: 0, sync: "pending", metadata: {} };
+        st.tasks.push(task);
+        added++;
+      });
+      st.tasks.forEach(function (t) { if (t.sync === "pending" && !t.dbId) { cloudTaskCreated(pid, t); t.sync = "local"; } });
+    });
+    if (!added) { toast("추가할 예시가 없습니다"); return 0; }
+    state.meta.sampleSeeded = true;
+    state.meta.seeded = true;
+    save();
+    renderCards(); renderStatus(); if (currentPart) renderModalTasks();
+    toast("예시 업무 " + added + "개를 추가했습니다 — 이 버튼으로 추가한 항목만 서버로 보냅니다");
+    return added;
   }
 
   /* =========================================================
@@ -4333,14 +4591,16 @@
       fill.style.width = (c.total ? Math.round(c.done / c.total * 100) : 0) + "%";
       mb.appendChild(fill);
       foot.appendChild(mb);
-      foot.appendChild(el("span", "card-num", c.done + "/" + c.total));
+      foot.appendChild(el("span", "card-num", loadingTasks() ? "불러오는 중" : (c.done + "/" + c.total)));
       foot.appendChild(el("span", "card-go", "열기 →"));
       card.appendChild(foot);
 
       card.addEventListener("click", function () { openPart(p.id); });
       box.appendChild(card);
     });
-    $("cardsSummary").textContent = "7개 파트 · 완료 " + doneTasks + "/" + totalTasks;
+    $("cardsSummary").textContent = loadingTasks()
+      ? "7개 파트 · 서버에서 불러오는 중…"
+      : "7개 파트 · 완료 " + doneTasks + "/" + totalTasks;
   }
 
   /* =========================================================
@@ -4430,9 +4690,9 @@
       rows.appendChild(row);
     });
     var pct = tt ? Math.round(td / tt * 100) : 0;
-    $("overallPct").textContent = pct + "%";
-    $("overallCount").textContent = td + " / " + tt;
-    $("overallBar").style.width = pct + "%";
+    $("overallPct").textContent = loadingTasks() ? "—" : (pct + "%");
+    $("overallCount").textContent = loadingTasks() ? "불러오는 중" : (td + " / " + tt);
+    $("overallBar").style.width = (loadingTasks() ? 0 : pct) + "%";
     renderTaskList();
   }
 
@@ -4440,6 +4700,7 @@
     var box = $("taskList");
     box.innerHTML = "";
     var shown = 0;
+    if (loadingTasks()) { box.appendChild(loadingRow()); return; }
     PARTS.forEach(function (p) {
       var ts = state.parts[p.id].tasks.filter(function (t) {
         if (statusFilter === "open") return !t.done;
@@ -4480,6 +4741,13 @@
     });
     if (!shown) {
       var e = el("div", "empty", statusFilter === "open" ? "남은 일이 없습니다." : "해당하는 항목이 없습니다.");
+      if (!taskTotal()) {
+        e.textContent = "저장된 업무가 없습니다.";
+        e.setAttribute("data-empty", "1");
+        var seedBox = el("div");
+        seedBox.appendChild(seedButton("기본 체크리스트 예시 추가", ""));
+        e.appendChild(seedBox);
+      }
       box.appendChild(e);
     }
   }
@@ -4563,6 +4831,26 @@
     var st = state.parts[currentPart];
     var list = $("mTasks");
     list.innerHTML = "";
+    if (loadingTasks()) {
+      var lr = el("li", "wk-load");
+      lr.setAttribute("data-loading", "1");
+      lr.appendChild(el("span", "sp"));
+      lr.appendChild(el("span", null, "서버에서 체크리스트를 불러오는 중…"));
+      list.appendChild(lr);
+      $("mCount").textContent = "불러오는 중";
+      return;
+    }
+    if (!st.tasks.length) {
+      var empty = el("li", "empty", "저장된 업무가 없습니다. 아래 버튼으로 예시를 넣거나 직접 추가하세요.");
+      empty.setAttribute("data-empty", "1");
+      list.appendChild(empty);
+      $("mCount").textContent = "0 / 0 완료";
+      var seedBox = el("li", "seed-row");
+      seedBox.appendChild(seedButton("이 파트 예시 " + (p.tasks || []).length + "개 추가", currentPart));
+      seedBox.appendChild(el("span", "hint", "자동으로 만들지 않습니다. 누를 때만 이 기기와 서버에 추가됩니다."));
+      list.appendChild(seedBox);
+      return;
+    }
     st.tasks.forEach(function (t) {
       var li = el("li", "task" + (t.done ? " done" : ""));
       var tick = el("button", "tick", "✓");
