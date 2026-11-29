@@ -152,11 +152,11 @@ def main(argv):
     batch_a, batch_b = "concdrv-a-" + stamp, "concdrv-b-" + stamp
     leg_a, leg_b = "concdrv-a-" + stamp, "concdrv-b-" + stamp
 
-    def payload(legacy, title, expected_version=None):
+    def payload(legacy, title, expected_version=0):
+        # 04(H3) 는 tasks[].expected_version 을 필수로 검증한다 — 승인 당시 version, 신규는 0.
         task = {"legacy_id": legacy, "part_id": "CHIEF", "title": title,
-                "status": "open", "due_raw": "", "done_source": "concurrency-driver"}
-        if expected_version is not None:
-            task["expected_version"] = expected_version
+                "status": "open", "due_raw": "", "done_source": "concurrency-driver",
+                "expected_version": expected_version}
         return {"schema_version": 1, "tasks": [task]}
 
     # A. 같은 배치·같은 payload
@@ -194,10 +194,19 @@ def main(argv):
     check("C2", "같은 legacy_id 는 1행", len(rows_c) == 1, len(rows_c))
     ins = sum((r[1] or {}).get("inserted", 0) for r in res)
     check("C3", "합계 inserted=1", ins == 1, ins)
+    # H2 — 진 쪽은 서버 오류(5xx/unique_violation)가 아니라 충돌 신호를 받아야 한다.
+    hur = [r for r in res if r[0] >= 500]
+    signals = [(r[1] or {}).get("version_conflict", 0) for r in res]
+    check("C4", "동시 신규 생성: 5xx 없음", not hur, [r[0] for r in res])
+    check("C5", "동시 신규 생성: 진 쪽이 충돌 근거를 반환(version_conflict≥1)",
+          sum(1 for v in signals if v) == 1 and sum(1 for r in res if (r[1] or {}).get("conflicts")) == 1,
+          [{"status": r[0], "version_conflict": (r[1] or {}).get("version_conflict"),
+            "conflicts": (r[1] or {}).get("conflicts")} for r in res])
 
     # D. 실패 후 같은 배치 재시도
     batch_d = "concdrv-d-" + stamp
-    bad = {"schema_version": 1, "tasks": [{"legacy_id": "concdrv-d-" + stamp, "part_id": "CHIEF", "title": ""}]}
+    bad = {"schema_version": 1, "tasks": [{"legacy_id": "concdrv-d-" + stamp, "part_id": "CHIEF",
+                                          "title": "", "expected_version": 0}]}
     st1, d1 = c.rpc("import_local_backup", {"p_batch_id": batch_d, "p_payload": bad})
     check("D1", "잘못된 payload 거부", st1 == 400, st1)
     st2, d2 = c.rpc("import_local_backup", {"p_batch_id": batch_d,

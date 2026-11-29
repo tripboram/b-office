@@ -74,13 +74,14 @@
     },
     {
       "path": "supabase/04_v12_import_concurrency_protection.sql",
-      "statements": 8,
+      "statements": 10,
       "plpgsql_bodies": 3,
       "plpgsql_namespace_shim": 1,
-      "plpgsql_sql_statements": 18,
+      "plpgsql_sql_statements": 23,
       "sql_function_bodies": 0,
       "sql_function_statements": 0,
       "statement_kinds": {
+        "TransactionStmt": 2,
         "CreateFunctionStmt": 2,
         "CommentStmt": 2,
         "GrantStmt": 3,
@@ -88,9 +89,43 @@
       },
       "errors": [],
       "warnings": []
+    },
+    {
+      "path": "supabase/04_v12_import_concurrency_protection_rollback.sql",
+      "statements": 8,
+      "plpgsql_bodies": 2,
+      "plpgsql_namespace_shim": 1,
+      "plpgsql_sql_statements": 13,
+      "sql_function_bodies": 0,
+      "sql_function_statements": 0,
+      "statement_kinds": {
+        "TransactionStmt": 2,
+        "DropStmt": 1,
+        "CreateFunctionStmt": 1,
+        "CommentStmt": 1,
+        "GrantStmt": 2,
+        "DoStmt": 1
+      },
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "path": "supabase/04_v12_import_concurrency_protection_verify.sql",
+      "statements": 2,
+      "plpgsql_bodies": 1,
+      "plpgsql_namespace_shim": 0,
+      "plpgsql_sql_statements": 1,
+      "sql_function_bodies": 0,
+      "sql_function_statements": 0,
+      "statement_kinds": {
+        "SelectStmt": 1,
+        "DoStmt": 1
+      },
+      "errors": [],
+      "warnings": []
     }
   ],
-  "on_conflict_targets_checked": 7,
+  "on_conflict_targets_checked": 8,
   "total_errors": 0,
   "total_warnings": 1,
   "catalog": {

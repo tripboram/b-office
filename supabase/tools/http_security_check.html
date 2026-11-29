@@ -129,6 +129,9 @@
       <li><b>N3</b> 다른 배치·같은 legacy_id 경쟁 — 행 1개, 합계 inserted=1</li>
       <li><b>N4</b> 사용자 수정 vs 이관 — 승인 version 대조(04). 세 경우를 각각 확인한다.</li>
       <li><b>N5</b> 실패 후 정상 재시도 — 잘못된 payload 400 뒤 같은 batch_id 로 200</li>
+      <li><b>N10</b> (H3) version 없는 payload — 400 으로 거부되고 행 0</li>
+      <li><b>N11</b> (H1) 설정 version 불일치 — 덮지 않고 충돌·값 불변(현재 version+1 을 보내므로 쓰이지 않는다)</li>
+      <li><b>N12</b> (H2) expected_version&gt;0 인데 행 없음 — 만들지 않고 충돌(row_missing)</li>
       <li><b>N9</b> 합성 데이터 정리 — 남긴 합성 업무를 delete_task 로 소프트 삭제하고 확인</li>
     </ul>
     <div class="row">
@@ -1512,10 +1515,11 @@
         }
         var batch = RUN.id + "-m1";
         var leg1 = RUN.id + "-m1-1", leg2 = RUN.id + "-m1-2";
+        /* 04(H3) — 업무마다 expected_version 필수(신규는 0). 설정을 담으면 setting_versions 도 필수이므로 담지 않는다. */
         var payload = { schema_version: 1, tasks: [
-            { legacy_id: leg1, part_id: "CHIEF", title: "합성 점검 업무 1 " + RUN.id, due_raw: null, due_date: null, status: "open", done_source: "http-check", metadata: {} },
-            { legacy_id: leg2, part_id: "LAB", title: "합성 점검 업무 2 " + RUN.id, due_raw: null, due_date: null, status: "open", done_source: "http-check", metadata: {} }
-          ], memos: {}, links: {}, motion: true };
+            { legacy_id: leg1, part_id: "CHIEF", title: "합성 점검 업무 1 " + RUN.id, due_raw: null, due_date: null, status: "open", done_source: "http-check", metadata: {}, expected_version: 0 },
+            { legacy_id: leg2, part_id: "LAB", title: "합성 점검 업무 2 " + RUN.id, due_raw: null, due_date: null, status: "open", done_source: "http-check", metadata: {}, expected_version: 0 }
+          ] };
         function send() {
           return req("/rest/v1/rpc/import_local_backup", { method: "POST", token: tok,
             body: { p_batch_id: batch, p_payload: payload } });
@@ -1551,10 +1555,12 @@
     return req("/rest/v1/rpc/" + fn, { method: "POST", token: token, body: body });
   }
   function importPayload(legacy, title, expectedVersion) {
+    /* 04(H3) — tasks[].expected_version 은 필수다(승인 당시 version, 신규는 0).
+       설정을 담으면 setting_versions[key] 도 필수이므로, 업무 동시성만 보는 이 검사는 설정을 담지 않는다. */
+    var exp = (expectedVersion === undefined || expectedVersion === null) ? 0 : expectedVersion;
     var task = { legacy_id: legacy, part_id: "CHIEF", title: title, due_raw: null, due_date: null,
-      status: "open", done_source: "http-concurrency", metadata: {} };
-    if (expectedVersion) task.expected_version = expectedVersion;
-    return { schema_version: 1, tasks: [task], memos: {}, links: {}, motion: true };
+      status: "open", done_source: "http-concurrency", metadata: {}, expected_version: exp };
+    return { schema_version: 1, tasks: [task] };
   }
   function rowsOf(token, legacy) {
     return req("/rest/v1/tasks?legacy_id=eq." + encodeURIComponent(legacy) + "&select=id,title,status,version,deleted_at", { token: token })
@@ -1587,7 +1593,7 @@
     function done(tok) {
       return cleanupLegacy(tok, leg).then(function (c) {
         add(sec, "N9", "배치 동시성", "합성 데이터 정리", "소프트 삭제 확인", c.ok ? "PASS" : "FAIL", 200, c.detail);
-        $("st3").textContent = "동시성 5종 완료 — 합성 업무는 정리했습니다";
+        $("st3").textContent = "동시성 검사 완료(N1~N5·N4 보호·N10~N12) — 합성 업무는 정리했습니다";
         $("pw").value = "";
         setBusy(false);
       });
@@ -1655,7 +1661,7 @@
           /* N5 실패 후 정상 재시도 */
           var l5 = id + "-n5-task", b5 = id + "-n5";
           leg.push(l5);
-          var bad = { schema_version: 1, tasks: [{ legacy_id: l5, part_id: "CHIEF", title: "", status: "open" }] };
+          var bad = { schema_version: 1, tasks: [{ legacy_id: l5, part_id: "CHIEF", title: "", status: "open", expected_version: 0 }] };
           return rpc(tokA, "import_local_backup", { p_batch_id: b5, p_payload: bad }).then(function (r1) {
             return rpc(tokA, "import_local_backup", { p_batch_id: b5, p_payload: importPayload(l5, "합성 N5 재시도 " + id) })
               .then(function (r2) {
@@ -1664,6 +1670,68 @@
                   ok ? "PASS" : "FAIL", r1.status + "/" + r2.status,
                   "1회차: " + bodyOf(r1) + "\n2회차: " + bodyOf(r2));
               });
+          });
+        }).then(function () {
+          /* N10 (H3) — version 없는 payload 는 400 이고 아무것도 쓰지 않는다 */
+          var l10 = id + "-n10-task";
+          leg.push(l10);
+          var noVer = { schema_version: 1, tasks: [{ legacy_id: l10, part_id: "CHIEF", title: "합성 N10 " + id, status: "open" }] };
+          return rpc(tokA, "import_local_backup", { p_batch_id: id + "-n10", p_payload: noVer }).then(function (r) {
+            return rowsOf(tokA, l10).then(function (rows) {
+              var ok = r.status === 400 && /expected_version/.test(bodyOf(r)) && rows.length === 0;
+              add(sec, "N10", "배치 동시성", "version 없는 payload 거부(필수 version)", "400 · 행 0",
+                ok ? "PASS" : "FAIL", r.status, bodyOf(r) + " · rows=" + rows.length);
+            });
+          });
+        }).then(function () {
+          /* N11 (H1) — 설정 version 불일치 → 덮지 않고 충돌·값 보존.
+             실제 값을 바꾸지 않는 검사다: 현재 version+1 을 보내므로 어떤 경우에도 쓰이지 않는다. */
+          function n11Run(row) {
+            var pv = (row.version || 1) + 1;
+            var body = { schema_version: 1, motion: !(row.value && row.value.enabled),
+                         setting_versions: { "ui.motion": pv } };
+            return rpc(tokA, "import_local_backup", { p_batch_id: id + "-n11", p_payload: body }).then(function (r2) {
+              var d = r2.data || {};
+              var conf = (d.conflicts || [])[0] || {};
+              return req("/rest/v1/settings?key=eq.ui.motion&select=value,version", { token: tokA }).then(function (r3) {
+                var after = Array.isArray(r3.data) ? r3.data[0] : null;
+                var unchanged = !!after && JSON.stringify(after.value) === JSON.stringify(row.value) && after.version === row.version;
+                var ok = r2.status === 200 && (d.version_conflict || 0) === 1 && conf.reason === "version_mismatch" && unchanged;
+                add(sec, "N11", "배치 동시성", "설정 version 불일치 → 충돌·값 보존", "200 · version_conflict=1 · 값 불변",
+                  ok ? "PASS" : "FAIL", r2.status, bodyOf(r2) + " · unchanged=" + unchanged);
+              });
+            });
+          }
+          return req("/rest/v1/settings?key=eq.ui.motion&select=key,value,version", { token: tokA }).then(function (r) {
+            var row = Array.isArray(r.data) ? r.data[0] : null;
+            if (row) return n11Run(row);
+            /* 01 이 심는 ui.motion 이 없는 환경(테스트 대역 등)이면 신규(0)로 한 번 만든 뒤 검사한다. */
+            return rpc(tokA, "import_local_backup", { p_batch_id: id + "-n11-seed",
+                p_payload: { schema_version: 1, motion: true, setting_versions: { "ui.motion": 0 } } })
+              .then(function () {
+                return req("/rest/v1/settings?key=eq.ui.motion&select=key,value,version", { token: tokA });
+              }).then(function (r0) {
+                var row0 = Array.isArray(r0.data) ? r0.data[0] : null;
+                if (!row0) {
+                  add(sec, "N11", "배치 동시성", "설정 version 불일치 → 충돌·값 보존", "설정 행 없음", "SKIP", r0.status, bodyOf(r0));
+                  return;
+                }
+                return n11Run(row0);
+              });
+          });
+        }).then(function () {
+          /* N12 (H2) — expected_version>0 인데 행이 없으면 만들지 않고 충돌(row_missing) */
+          var l12 = id + "-n12-missing";
+          leg.push(l12);
+          return rpc(tokA, "import_local_backup", { p_batch_id: id + "-n12",
+            p_payload: importPayload(l12, "합성 N12 " + id, 5) }).then(function (r) {
+            var d = r.data || {};
+            var conf = (d.conflicts || [])[0] || {};
+            return rowsOf(tokA, l12).then(function (rows) {
+              var ok = r.status === 200 && (d.version_conflict || 0) === 1 && conf.reason === "row_missing" && rows.length === 0;
+              add(sec, "N12", "배치 동시성", "행 소실(expected>0) → 만들지 않고 충돌", "200 · row_missing · 행 0",
+                ok ? "PASS" : "FAIL", r.status, bodyOf(r) + " · rows=" + rows.length);
+            });
           });
         }).then(function () { return done(tokA); });
       });

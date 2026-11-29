@@ -1,15 +1,22 @@
 -- =============================================================================
--- B. Office V1.2 — 04 롤백 (이관 동시성 보호 되돌리기)
+-- B. Office V1.2 — 04 롤백 (이관 동시성 보호 되돌리기) + H4
 --
 --   04_v12_import_concurrency_protection.sql 을 적용하기 **전** 상태로 되돌린다.
 --   · public.import_local_backup 을 02_rpc.sql 의 원래 정의로 되돌린다(아래 본문은 02 와 같다)
 --   · 04 에서 추가한 private.import_setting_guarded 를 제거한다
 --   · 테이블·데이터는 건드리지 않는다(04 가 만든 데이터가 없다)
 --
---   실행 전 확인
---     · 앱(index.html)이 expected_version 을 보내도 02 정의는 그 필드를 무시한다(오류 없음)
---     · 적용 중 실패했다면 이 파일로 되돌린 뒤 04 적용 로그를 CTO 에게 그대로 전달한다
+--   ★ 실행 전에 반드시 04_v12_import_concurrency_protection_verify.sql 로 **실제 적용 상태**를 확인한다.
+--     무조건 롤백하지 않는다. STATE 가 APPLIED 인데 문제가 없다면 롤백할 이유도 없다.
+--     PARTIAL/UNKNOWN 이면 이 파일로 02 정의까지 되돌린 뒤 04 를 다시 적용한다(재적용은 멱등).
+--
+--   ★ 이 파일도 **하나의 트랜잭션**이다(BEGIN … COMMIT). 마지막 자기점검이 실패하면 되돌림 자체가
+--     취소되므로 "롤백하다가 더 망가지는" 상태가 생기지 않는다.
+--
+--   실행 뒤 앱(index.html)은 expected_version 을 계속 보내도 된다 — 02 정의는 그 필드를 무시한다(오류 없음).
 -- =============================================================================
+
+begin;
 
 drop function if exists private.import_setting_guarded(uuid, text, jsonb, integer);
 
@@ -431,3 +438,44 @@ comment on function public.import_local_backup(text,jsonb) is
 
 revoke all on function public.import_local_backup(text, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.import_local_backup(text, jsonb) to authenticated;
+
+-- =============================================================================
+-- H4-R1) 롤백 자기점검 — 02 상태로 실제로 돌아갔는지 확인하고, 아니면 전체를 되돌린다.
+-- =============================================================================
+do $$
+declare
+  v_src  text;
+  v_bad  text;
+begin
+  if pg_catalog.to_regprocedure('private.import_setting_guarded(uuid,text,jsonb,integer)') is not null then
+    raise exception 'h_rollback_check: private.import_setting_guarded 가 아직 남아 있습니다' using errcode = 'P0001';
+  end if;
+
+  if pg_catalog.to_regprocedure('public.import_local_backup(text,jsonb)') is null then
+    raise exception 'h_rollback_check: public.import_local_backup 이 없습니다' using errcode = 'P0001';
+  end if;
+
+  if not pg_catalog.has_function_privilege('authenticated', 'public.import_local_backup(text,jsonb)', 'execute') then
+    raise exception 'h_rollback_check: authenticated 실행 권한이 복원되지 않았습니다' using errcode = 'P0001';
+  end if;
+
+  if pg_catalog.has_function_privilege('anon', 'public.import_local_backup(text,jsonb)', 'execute')
+     or pg_catalog.has_function_privilege('service_role', 'public.import_local_backup(text,jsonb)', 'execute') then
+    raise exception 'h_rollback_check: anon/service_role 실행 권한이 남아 있습니다' using errcode = 'P0001';
+  end if;
+
+  select p.prosrc into v_src
+    from pg_catalog.pg_proc p
+   where p.oid = pg_catalog.to_regprocedure('public.import_local_backup(text,jsonb)');
+
+  v_bad := '';
+  if pg_catalog.strpos(v_src, 'expected_version') > 0 then v_bad := v_bad || ' [04 expected_version 흔적]'; end if;
+  if pg_catalog.strpos(v_src, 'import_setting_guarded') > 0 then v_bad := v_bad || ' [04 헬퍼 호출 흔적]'; end if;
+  if v_bad <> '' then
+    raise exception 'h_rollback_check: 02 정의로 돌아가지 않았습니다 →%', v_bad using errcode = 'P0001';
+  end if;
+
+  raise notice 'h_rollback_check: ok — 04 롤백 완료(02 정의·권한 복원, 데이터 변경 없음)';
+end $$;
+
+commit;

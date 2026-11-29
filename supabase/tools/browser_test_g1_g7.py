@@ -426,7 +426,7 @@ def main() -> int:
             headers:{'apikey':'sb_publishable_test_key_for_local_mock','Content-Type':'application/json',
                      'Authorization':'Bearer ' + st.session().access_token},
             body: JSON.stringify({p_batch_id:'g6-a0', p_payload:{schema_version:1, tasks:[
-              {legacy_id:'g6-a', part_id:'CHIEF', title:'원래 값', status:'open', metadata:{}}]}})});
+              {legacy_id:'g6-a', part_id:'CHIEF', title:'원래 값', status:'open', expected_version:0, metadata:{}}]}})});
           const r0 = await t.json();
           const u = await fetch('http://127.0.0.1:8899/rest/v1/rpc/import_local_backup', {method:'POST',
             headers:{'apikey':'sb_publishable_test_key_for_local_mock','Content-Type':'application/json',
@@ -470,7 +470,7 @@ def main() -> int:
             headers:{'apikey':'sb_publishable_test_key_for_local_mock','Content-Type':'application/json',
                      'Authorization':'Bearer ' + st.session().access_token},
             body: JSON.stringify({p_batch_id:'g6-b-other', p_payload:{schema_version:1, tasks:[
-              {legacy_id:'g6-b', part_id:'CHIEF', title:'다른 기기 값', status:'open', metadata:{}}]}})});
+              {legacy_id:'g6-b', part_id:'CHIEF', title:'다른 기기 값', status:'open', expected_version:0, metadata:{}}]}})});
         }""")
         page.wait_for_timeout(400)
         page.click("#migApply")
@@ -571,7 +571,7 @@ def main() -> int:
 
         # 동시성 패널 — N4(보호) 포함
         page.click("#btnConc")
-        ok = wait_until(page, "() => /동시성 5종 완료/.test((document.getElementById('st3')||{}).textContent||'')", 90000)
+        ok = wait_until(page, "() => /동시성 검사 완료/.test((document.getElementById('st3')||{}).textContent||'')", 90000)
         check("G6: 동시성 실행 완료", ok, page.inner_text("#st3")[:120])
         rows = panel_rows()
         for cid in ("N1", "N2", "N3", "N4", "N5", "N9"):

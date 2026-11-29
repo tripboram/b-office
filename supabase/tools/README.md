@@ -3,6 +3,8 @@
 DB 서버 없이 SQL 파일의 **문법·구조·의존성**을 검사한다. 실행 의미(트리거·RLS 동작)는 이 도구로 알 수 없고,
 스테이징에서 `03_verify_security_and_concurrency.sql` 로 확인한다.
 
+> 실행 의미를 로컬에서 확인해야 할 때는 아래 `local_pg_verify.py` 를 쓴다(로컬 PostgreSQL 16, 스테이징 접속 없음).
+
 ## `verify_import_concurrency.sh` — 동시 이관 시험 (TASK A)
 
 `03` 은 한 세션에서 돌기 때문에 "같은 batch_id 동시 실행"을 만들 수 없다. 이 스크립트는 psql 두 세션을 띄워
@@ -26,6 +28,23 @@ version 대조만 더한 **증분 마이그레이션**이다. 손으로 고치�
 python3 supabase/tools/build_04_sql.py           # 04 + 롤백 재생성
 python3 supabase/tools/build_04_sql.py --check   # 02 와 어긋나면 exit 1
 ```
+
+## `local_pg_verify.py` — H1~H4 실제 실행 검증 (로컬 PostgreSQL, 스테이징 아님)
+
+`04` 의 H1~H4(신규 설정·업무의 동시 생성, 행 소실, 필수 version, 적용·롤백 원자성)는 문법 검사나
+모의 대역으로는 확인할 수 없다. 이 도구는 **로컬 PostgreSQL 16** 에 `01`→`02`→`04` 를 실제로 적용하고,
+두 개의 실제 세션을 경쟁시켜 다음을 확인한다.
+
+```bash
+python3 supabase/tools/local_pg_verify.py            # 전체 검증(요약 + 종료코드)
+python3 supabase/tools/local_pg_verify.py --json out.json
+```
+
+- 데이터 디렉터리: `.tmp/pgverify/` (gitignore). 컨테이너에 `/etc/passwd` 가 없어 `initdb` 를 쓸 수 없으므로
+  `postgres --boot` 로 클러스터를 직접 만든다(부트스트랩 + `system_views`/`information_schema`).
+- Supabase 가 제공하는 최소 환경(`anon`·`authenticated`·`service_role`, `auth` 스키마·`auth.uid()`)만 흉내 낸다.
+  **스테이징의 RLS·Auth 동작을 대신 검증하는 것이 아니다.**
+- 기본 바이너리 경로는 이 작업 환경의 `pgserver` 번들(16.2)이다. 다른 환경에서는 `PG_BIN`·`PG_SHARE` 로 지정한다.
 
 ## RPC 서명·권한 매니페스트 — 검사 패널의 근거 자료 (G4)
 

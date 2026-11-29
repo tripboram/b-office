@@ -12,9 +12,11 @@ B. Office V1.2 — 테스트용 Supabase 모사 서버 (테스트 전용, 운영
   · 실제 스테이징·운영 DB 에 연결하지 않는다.
   · `import_local_backup` 의 보호 규칙(legacy_id 중복, user_edited, soft delete, batch replay)을
     테스트에 필요한 만큼만 구현한 것이며, 실제 plpgsql 함수와 동일하다고 주장하지 않는다.
-  · 04 증분 마이그레이션(G6)과 같은 규칙을 흉내 낸다:
-    tasks[].expected_version / setting_versions 로 version 을 대조하고, 불일치는 덮지 않고
-    summary.conflicts 로 돌려준다.
+  · 04 증분 마이그레이션(G6·H1~H3)과 같은 규칙을 흉내 낸다:
+    · tasks[].expected_version / setting_versions 는 **필수**이며 없으면 22023(400) 이다(H3).
+    · 불일치·신규 동시 생성·행 소실은 덮거나 만들지 않고 summary.conflicts[] 로 돌려준다
+      (reason: version_mismatch | new_row_exists | row_missing, H1·H2).
+    · 같은 batch 재실행은 검증 전에 replay 로 끝난다(예전 payload 도 그대로).
   · PostgREST 의 상태 코드 매핑을 따른다: SQLSTATE 40* (40001 포함) → HTTP 500,
     42501 → authenticated 403 / anon 401, P0002 → 404. `PGRST_CODE_MAP=False` 면 40001→409 로 되돌린다.
 
@@ -185,19 +187,24 @@ def upsert_setting(owner: str, key: str, value: dict, expected=None):
 
 
 def import_setting(owner: str, key: str, value: dict, expected=None):
-    """private.import_setting_guarded(04) 와 같은 규칙:
-    · expected version 이 오면 현재 version 과 같을 때만 쓴다(다르면 conflict — 보존)
+    """private.import_setting_guarded(04·H1) 와 같은 규칙:
+    · expected = 0  : "행이 없던 신규". 행이 없으면 만들고, 이미 있으면 conflict(보존).
+    · expected > 0  : 행이 있어야 한다. 없으면 **만들지 않고** conflict(server_version=None).
+    · expected version 이 현재와 다르면 conflict — 보존
     · 대표가 쓴 설정(user_edited)은 보호, 값이 같으면 version 을 올리지 않는다.
     반환: (status, server_version)"""
     with LOCK:
         row = next((s for s in STORE["settings"] if s["_owner"] == owner and s["key"] == key), None)
         if row is None:
+            if expected is not None and int(expected) > 0:
+                # 승인 때는 있었는데 지금 없다 — 자동으로 만들지 않는다
+                return "conflict", None
             row = {"id": new_id(), "_owner": owner, "key": key, "value": value,
                    "version": 1, "created_at": now(), "updated_at": now(),
                    "user_edited": False, "user_modified_at": None}
             STORE["settings"].append(row)
             return "inserted", row["version"]
-        if expected is not None and row["version"] != expected:
+        if expected is not None and row["version"] != int(expected):
             return "conflict", row["version"]
         if row.get("user_edited"):
             return "protected", row["version"]
@@ -207,6 +214,14 @@ def import_setting(owner: str, key: str, value: dict, expected=None):
         row["version"] += 1
         row["updated_at"] = now()
         return "updated", row["version"]
+
+
+def setting_conflict_reason(expected, server_version) -> str:
+    if server_version is None:
+        return "row_missing"
+    if int(expected) == 0:
+        return "new_row_exists"
+    return "version_mismatch"
 
 
 
@@ -223,24 +238,27 @@ def import_backup(owner: str, batch_id: str, payload: dict):
             return 200, {"batch_id": batch_id, "replayed": True, "inserted": b["inserted"],
                          "updated": b["updated"], "protected": b["protected"],
                          "skipped_deleted": b["skipped"], "tasks_in": b["tasks_in"],
-                         "version_conflict": 0, "conflicts": []}
+                         "conflict": 0, "version_conflict": 0, "conflicts": []}
         counts = {"tasks_in": 0, "inserted": 0, "updated": 0, "unchanged": 0,
-                  "protected": 0, "skipped_deleted": 0, "settings_written": 0,
+                  "protected": 0, "skipped_deleted": 0, "conflict": 0, "settings_written": 0,
                   "version_conflict": 0, "conflicts": []}
         # 실제 함수와 같이 **모든 항목을 먼저 검증**한다(하나라도 틀리면 부분 쓰기 0).
+        # H3 — 04 적용 뒤 계약: tasks[].expected_version 과, 설정을 담은 payload 의 setting_versions[key] 가
+        #      **필수**다(정수 0 이상). 없으면 22023 으로 거부하고 아무것도 쓰지 않는다.
         for item in payload.get("tasks", []):
             legacy = (item.get("legacy_id") or "").strip()
             part = (item.get("part_id") or "").upper()
             title = item.get("title")
             if not legacy or not title or part not in ("CHIEF", "BUSINESS", "BRAND", "MEDIA", "FINANCE", "LIFE", "LAB"):
                 return err(400, "22023", "invalid_task")
-            if item.get("expected_version") is not None:
-                try:
-                    exp_chk = int(item["expected_version"])
-                except Exception:
-                    return err(400, "22023", "invalid_task expected_version")
-                if exp_chk < 0:
-                    return err(400, "22023", "invalid_task expected_version")
+            if item.get("expected_version") is None:
+                return err(400, "22023", "invalid_task expected_version 필수")
+            try:
+                exp_chk = int(item["expected_version"])
+            except Exception:
+                return err(400, "22023", "invalid_task expected_version")
+            if exp_chk < 0:
+                return err(400, "22023", "invalid_task expected_version")
             due = item.get("due_date")
             if due:
                 try:
@@ -251,9 +269,21 @@ def import_backup(owner: str, batch_id: str, payload: dict):
         sv = payload.get("setting_versions")
         if sv is not None and not isinstance(sv, dict):
             return err(400, "22023", "invalid_payload setting_versions")
+        needed = []
+        if payload.get("motion") is not None:
+            needed.append("ui.motion")
+        for k in (payload.get("links") or {}):
+            needed.append("links." + k)
+        for k in (payload.get("memos") or {}):
+            needed.append("memo." + k)
+        if needed and not isinstance(sv, dict):
+            return err(400, "22023", "invalid_payload setting_versions 필수")
+        for key in needed:
+            if key not in sv:
+                return err(400, "22023", "invalid_payload setting_versions 필수 " + key)
         for k2, v2 in (sv or {}).items():
             try:
-                if int(v2) < 1:
+                if int(v2) < 0:
                     raise ValueError
             except Exception:
                 return err(400, "22023", "invalid_payload setting_versions")
@@ -269,6 +299,14 @@ def import_backup(owner: str, batch_id: str, payload: dict):
             if item.get("due_raw") is not None:
                 meta["due_raw"] = item["due_raw"]
             meta["migration_batch"] = batch_id
+            exp = int(item.get("expected_version"))
+            if row is None and exp > 0:
+                # H2 — 승인 때 있던 행이 지금 없다: 만들지 않고 충돌(row_missing)
+                counts["version_conflict"] += 1
+                counts["conflicts"].append({"type": "task", "legacy_id": legacy, "id": None,
+                                            "expected_version": exp, "server_version": None,
+                                            "reason": "row_missing"})
+                continue
             if row is None:
                 STORE["tasks"].append({
                     "id": new_id(), "_owner": owner, "legacy_id": legacy, "part_id": part,
@@ -283,12 +321,12 @@ def import_backup(owner: str, batch_id: str, payload: dict):
             if row.get("deleted_at"):
                 counts["skipped_deleted"] += 1
                 continue
-            exp = item.get("expected_version")
-            if exp is not None and row["version"] != int(exp):
-                # 04(G6) — 승인 뒤 서버가 바뀐 행은 덮지 않고 충돌로 돌려준다
+            if row["version"] != exp:
+                # 04(G6·H2) — 승인 뒤 서버가 바뀐 행은 덮지 않고 충돌로 돌려준다
                 counts["version_conflict"] += 1
                 counts["conflicts"].append({"type": "task", "legacy_id": legacy, "id": row["id"],
-                                            "expected_version": int(exp), "server_version": row["version"]})
+                                            "expected_version": exp, "server_version": row["version"],
+                                            "reason": ("new_row_exists" if exp == 0 else "version_mismatch")})
                 continue
             if row.get("user_edited") or row.get("source") == "web":
                 counts["protected"] += 1
@@ -316,7 +354,8 @@ def import_backup(owner: str, batch_id: str, payload: dict):
             if st == "conflict":
                 counts["version_conflict"] += 1
                 counts["conflicts"].append({"type": "setting", "key": "memo." + key,
-                                            "expected_version": int(sv["memo." + key]), "server_version": cur})
+                                            "expected_version": int(sv["memo." + key]), "server_version": cur,
+                                            "reason": setting_conflict_reason(sv["memo." + key], cur)})
             elif st in ("inserted", "updated"):
                 counts["settings_written"] += 1
         if payload.get("motion") is not None:
@@ -324,7 +363,8 @@ def import_backup(owner: str, batch_id: str, payload: dict):
             if st == "conflict":
                 counts["version_conflict"] += 1
                 counts["conflicts"].append({"type": "setting", "key": "ui.motion",
-                                            "expected_version": int(sv["ui.motion"]), "server_version": cur})
+                                            "expected_version": int(sv["ui.motion"]), "server_version": cur,
+                                            "reason": setting_conflict_reason(sv["ui.motion"], cur)})
             elif st in ("inserted", "updated"):
                 counts["settings_written"] += 1
         for k, v in (payload.get("links") or {}).items():
@@ -332,7 +372,8 @@ def import_backup(owner: str, batch_id: str, payload: dict):
             if st == "conflict":
                 counts["version_conflict"] += 1
                 counts["conflicts"].append({"type": "setting", "key": "links." + k,
-                                            "expected_version": int(sv["links." + k]), "server_version": cur})
+                                            "expected_version": int(sv["links." + k]), "server_version": cur,
+                                            "reason": setting_conflict_reason(sv["links." + k], cur)})
             elif st in ("inserted", "updated"):
                 counts["settings_written"] += 1
         STORE["batches"][bkey] = {"hash": h, "inserted": counts["inserted"], "updated": counts["updated"],

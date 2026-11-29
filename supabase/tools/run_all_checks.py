@@ -19,13 +19,15 @@ STEPS = [
     ("static_check", [sys.executable, "supabase/tools/sql_static_check.py",
                       "supabase/01_schema.sql", "supabase/02_rpc.sql",
                       "supabase/03_verify_security_and_concurrency.sql",
-                      "supabase/04_v12_import_concurrency_protection.sql"]),
+                      "supabase/04_v12_import_concurrency_protection.sql",
+                      "supabase/04_v12_import_concurrency_protection_verify.sql"]),
     ("static_check_rollback", [sys.executable, "supabase/tools/sql_static_check.py",
                                "supabase/01_schema.sql", "supabase/02_rpc.sql",
                                "supabase/04_v12_import_concurrency_protection_rollback.sql"]),
     ("build_04_check", [sys.executable, "supabase/tools/build_04_sql.py", "--check"]),
     ("manifest_check", [sys.executable, "supabase/tools/build_rpc_manifest.py", "--check"]),
     ("panel_manifest_check", [sys.executable, "supabase/tools/sync_panel_manifest.py", "--check"]),
+    ("local_pg_verify", [sys.executable, "supabase/tools/local_pg_verify.py"]),
     ("package_smoke", [sys.executable, "supabase/tools/https_bundle_smoke.py"]),
 ]
 

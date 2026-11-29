@@ -2333,10 +2333,21 @@
         item.appendChild(el("div", "cf-key", "서버가 받지 않아 반영되지 않았습니다: " +
           (f.info.message || "오류") + (f.info.status ? " (HTTP " + f.info.status + ")" : "")));
         var acts = el("div", "conflict-actions");
-        var again = el("button", "btn small primary", "다시 시도");
-        again.type = "button";
-        again.addEventListener("click", function () { retryMigFailed(f.kind, f.key); });
-        acts.appendChild(again);
+        if (f.item && f.item.missing) {
+          /* H2 — 승인 때는 서버에 있었는데 지금 없는 항목: 만들지도, 몰래 버리지도 않는다. */
+          var mk = el("button", "btn small primary", "이 기기 값으로 만들기");
+          mk.type = "button";
+          mk.addEventListener("click", function () { resolveMissingMig(f.kind, f.key, "create"); });
+          var dp = el("button", "btn small", "이 기기 값 버리기");
+          dp.type = "button";
+          dp.addEventListener("click", function () { resolveMissingMig(f.kind, f.key, "drop"); });
+          acts.appendChild(mk); acts.appendChild(dp);
+        } else {
+          var again = el("button", "btn small primary", "다시 시도");
+          again.type = "button";
+          again.addEventListener("click", function () { retryMigFailed(f.kind, f.key); });
+          acts.appendChild(again);
+        }
         item.appendChild(acts);
         box.appendChild(item);
       });
@@ -3527,10 +3538,11 @@
       else if (srec.key === "links.chatgpt") payload.links.chatgpt = srec.localValue.url || "";
       else if (srec.key === "links.hixfield") payload.links.hixfield = srec.localValue.url || "";
       else if (srec.key.indexOf("memo.") === 0) payload.memos[srec.key.slice(5)] = srec.localValue.text || "";
-      if (srec.row && srec.row.version) {
-        payload.setting_versions = payload.setting_versions || {};
-        payload.setting_versions[srec.key] = srec.row.version;
-      }
+      /* H1 — 04 는 이관 payload 의 모든 설정에 승인 당시 version 을 요구한다(H3 필수 검증).
+         미리보기에 행이 없던 신규 설정은 **0** 으로 보낸다(0 = "행이 없어야 한다").
+         0 인데 다른 기기가 먼저 만들었으면 서버가 충돌로 돌려주고, 그 값은 덮지 않는다. */
+      payload.setting_versions = payload.setting_versions || {};
+      payload.setting_versions[srec.key] = (srec.row && srec.row.version) ? srec.row.version : 0;
     });
 
     p.tasks.forEach(function (x) {
@@ -3691,10 +3703,82 @@
     runMigrationFollowup();
   }
 
+  function findLocalById(localId) {
+    var hit = null;
+    if (!state || !localId) return null;
+    Object.keys(state.parts).forEach(function (pid) {
+      state.parts[pid].tasks.forEach(function (t) {
+        if (!hit && t.id === localId) hit = { partId: pid, task: t };
+      });
+    });
+    return hit;
+  }
+
+  /* H2 — 승인 당시 서버에 있던 행이 사라진 항목의 처리(사람이 고른다).
+       create: 이 기기 값으로 **새로 만든다**(설정은 upsert 0, 업무는 새 업무로 생성 — 기존 legacy_id 연결은 끊긴다)
+       drop:   서버에 없는 것으로 두고 이 기기 값을 버린다 */
+  function resolveMissingMig(kind, key, choice) {
+    var rec = loadPendingMigration();
+    if (!rec) return;
+    if (!requireWriteTab()) return;
+    var list = (kind === "setting") ? (rec.approved.settings || []) : (rec.approved.tasks || []);
+    var it = list.filter(function (x) { return (kind === "setting" ? x.key : x.dbId) === key; })[0];
+    if (!it) return;
+
+    function done(msg) {
+      migSetItemState(rec, kind, key, "done", { message: msg });
+      savePendingMigration(rec);
+      renderConflicts();
+      updateMigrationBanner();
+      if (rec.import && rec.import.done) runMigrationFollowup();
+    }
+
+    if (choice === "drop") {
+      /* 서버에 없는 것으로 마감한다. 이 기기의 업무·메모는 지우지 않는다(삭제는 대표가 직접). */
+      done("서버에 없음 — 이 기기 값은 서버로 보내지 않음");
+      return;
+    }
+
+    if (kind === "setting") {
+      return api("/rest/v1/rpc/upsert_setting", { method: "POST", token: token(),
+        body: { p_key: it.key, p_value: it.value, p_expected_version: 0 } }).then(function (r) {
+        var cl = classify(r);
+        if (cl === "ok") {
+          if (r.data && r.data.version) state.meta.settingVersions[it.key] = r.data.version;
+          writeSettingLocal(it.key, it.value);
+          save(); renderAll();
+          done("이 기기 값으로 새로 만듦");
+        } else {
+          migSetItemState(rec, kind, key, "failed",
+            { message: briefErr(r), status: r.status, missing: true });
+          savePendingMigration(rec); renderConflicts(); updateMigrationBanner();
+        }
+      });
+    }
+
+    var found = findLocalById(it.item && it.item.id);
+    if (!found) {
+      done("이 기기에 값이 없어 서버에 없는 것으로 마감");
+      return;
+    }
+    found.task.dbId = null;
+    found.task.version = null;
+    found.task.sync = "local";
+    save(); renderAll();
+    enqueue({ type: "task.create", partId: found.partId, localId: found.task.id });
+    done("이 기기 값으로 새 업무 생성 요청");
+    flushQueue();
+  }
+
   /* 후속 항목은 승인 시점(미리보기) version 으로만 쓴다. 최신 version 으로 덮어쓰지 않는다(F2). */
   function migApplyOne(entry) {
     var it = entry.item;
     var t = token();
+    /* H2 — 승인 당시 서버에 있던 행이 사라진 항목: 자동으로 만들지 않는다. 대표가 직접 고른다. */
+    if (it && it.missing) {
+      return Promise.resolve({ state: "failed",
+        message: "승인 당시 서버에 있던 항목이 사라졌습니다 — 자동으로 만들지 않았습니다" });
+    }
     if (entry.kind === "setting") {
       return api("/rest/v1/rpc/upsert_setting", { method: "POST", token: t,
         body: { p_key: it.key, p_value: it.value, p_expected_version: it.previewVersion } }).then(function (r) {
@@ -3932,10 +4016,20 @@
     });
   }
 
+  function settingValueFromPayload(rec, key) {
+    var p = (rec && rec.payload) || {};
+    if (key === "ui.motion") return { enabled: !!p.motion };
+    if (key.indexOf("links.") === 0) return { url: (p.links || {})[key.slice(6)] || "" };
+    if (key.indexOf("memo.") === 0) return { text: (p.memos || {})[key.slice(5)] || "" };
+    return {};
+  }
+
   /* 이관 RPC 성공 = 승인 접수. 이전 완료 표시는 후속 항목이 모두 확인된 뒤에만 켼다(F1). */
-  /* 이관 RPC 가 version 불일치로 쓰지 않은 항목 — 덮지 않고 '충돌 검토'로 넘긴다(G6).
-     장부(approved)에 항목이 없으면(미리보기에 '신규'였던 항목) 여기서 추가해,
-     충돌을 풀기 전에 장부가 완료로 마감되지 않게 한다. */
+  /* 이관 RPC 가 version 대조로 쓰지 않은 항목 — 덮지 않고 '충돌 검토'로 넘긴다(G6·H2).
+     · 서버 행이 있으면(version 불일치·신규 동시 생성) 그 행을 충돌 검토에 올린다.
+     · 서버 행이 없으면(row_missing = 승인 때는 있었는데 사라짐) **자동으로 만들지 않고**
+       장부에 '확인 필요'로 남겨, 대표가 확인하기 전에는 이전 완료로 마감되지 않게 한다(H2).
+     장부(approved)에 항목이 없으면(미리보기에 '신규'였던 항목) 여기서 추가한다. */
   function registerImportConflicts(rec, sum) {
     var items = (sum && Array.isArray(sum.conflicts)) ? sum.conflicts : [];
     if (!items.length) return Promise.resolve(0);
@@ -3943,10 +4037,41 @@
     ap.tasks = ap.tasks || []; ap.settings = ap.settings || []; ap.deletes = ap.deletes || [];
     var payloadTasks = (rec.payload && Array.isArray(rec.payload.tasks)) ? rec.payload.tasks : [];
 
+    function markMissing(c) {
+      var msg = "승인 당시 서버에 있던 항목이 그 뒤 사라졌습니다 — 자동으로 만들지 않았습니다. 아래에서 직접 선택하세요.";
+      if (c.type === "setting") {
+        var se = ap.settings.filter(function (x) { return x.key === c.key; })[0];
+        if (!se) {
+          se = { key: c.key, value: settingValueFromPayload(rec, c.key),
+            previewVersion: c.expected_version };
+          ap.settings.push(se);
+        }
+        se.missing = true;
+        migSetItemState(rec, "setting", c.key, "failed", { message: msg, missing: true });
+        return 1;
+      }
+      var entry = ap.tasks.filter(function (x) { return x.legacyId === c.legacy_id; })[0];
+      var p = payloadTasks.filter(function (t) { return t.legacy_id === c.legacy_id; })[0] || {};
+      if (!entry) {
+        entry = { legacyId: c.legacy_id,
+          item: { id: c.legacy_id, text: p.title || "", due: p.due_raw || "", done: p.status === "done" },
+          previewVersion: c.expected_version };
+        ap.tasks.push(entry);
+      }
+      /* 장부 키는 dbId 자리표시자를 쓴다(행이 없어 실제 id 가 없다). */
+      entry.dbId = c.id || ("missing:" + c.legacy_id);
+      entry.missing = true;
+      migSetItemState(rec, "task", entry.dbId, "failed", { message: msg, missing: true });
+      return 1;
+    }
+
     var jobs = items.map(function (c) {
+      if (c.reason === "row_missing" || (c.type !== "setting" && !c.id)) {
+        return Promise.resolve(markMissing(c));
+      }
       if (c.type !== "setting") {
         return fetchTask(c.id).then(function (remote) {
-          if (!remote || remote.deleted_at) return 0;
+          if (!remote || remote.deleted_at) return markMissing(c);
           var entry = ap.tasks.filter(function (x) { return x.legacyId === c.legacy_id; })[0];
           if (!entry) {
             var p = payloadTasks.filter(function (t) { return t.legacy_id === c.legacy_id; })[0] || {};
@@ -3966,14 +4091,11 @@
         });
       }
       return fetchSetting(c.key).then(function (remote) {
-        if (!remote) return 0;
+        if (!remote) return markMissing(c);
         var se = ap.settings.filter(function (x) { return x.key === c.key; })[0];
         if (!se) {
-          var val = null;
-          if (c.key === "ui.motion") val = { enabled: !!rec.payload.motion };
-          else if (c.key.indexOf("links.") === 0) val = { url: (rec.payload.links || {})[c.key.slice(6)] || "" };
-          else if (c.key.indexOf("memo.") === 0) val = { text: (rec.payload.memos || {})[c.key.slice(5)] || "" };
-          se = { key: c.key, value: val, previewVersion: c.expected_version };
+          se = { key: c.key, value: settingValueFromPayload(rec, c.key),
+            previewVersion: c.expected_version };
           ap.settings.push(se);
         }
         migSetItemState(rec, "setting", c.key, "conflict",
@@ -4003,7 +4125,10 @@
       savePendingMigration(rec);
       updateMigrationBanner();
       var c = migFollowupCounts(rec);
-      var vc = (sum.version_conflict || 0) + (sum.conflict || 0);
+      /* H2 — 서버는 생성 경쟁을 conflict 와 version_conflict 양쪽에 센다(겹칠 수 있다).
+         화면에 보여 줄 '충돌 항목 수'는 실제 상세(conflicts[])의 건수로 센다. */
+      var vc = (sum && Array.isArray(sum.conflicts)) ? sum.conflicts.length
+        : (sum.version_conflict || 0) + (sum.conflict || 0);
       toast("이전 승인 접수 · 신규 " + (sum.inserted || 0) + " · 변경 " + (sum.updated || 0) +
         " · 보호 " + (sum.protected || 0) + (sum.replayed ? " · 재실행" : "") +
         (vc ? " · 충돌 " + vc + "건(보존)" : "") +

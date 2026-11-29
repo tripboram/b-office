@@ -1193,8 +1193,8 @@ def main() -> int:
         page.click("#btnLogin")
         wait_until(page, "() => /로그인 검사 완료/.test((document.getElementById('st2')||{}).textContent||'')", 40000)
         page.click("#btnConc")
-        ok = wait_until(page, "() => /동시성 5종 완료/.test((document.getElementById('st3')||{}).textContent||'')", 60000)
-        check("F4: panel 동시성 5종 실행 완료", ok, page.inner_text("#st3")[:120])
+        ok = wait_until(page, "() => /동시성 검사 완료/.test((document.getElementById('st3')||{}).textContent||'')", 60000)
+        check("F4: panel 동시성 5종 실행 완료(H1~H3 3종 포함)", ok, page.inner_text("#st3")[:120])
 
         def panel_rows():
             out = {}
@@ -1205,13 +1205,14 @@ def main() -> int:
             return out
 
         rows = panel_rows()
-        for cid in ("C2", "C3", "C4", "M1", "M2", "N1", "N2", "N3", "N4", "N5", "N9"):
+        for cid in ("C2", "C3", "C4", "M1", "M2", "N1", "N2", "N3", "N4", "N5", "N9",
+                    "N10", "N11", "N12"):
             check(f"F3/F4: panel {cid} PASS", rows.get(cid, {}).get("status") == "PASS", rows.get(cid))
         check("F4: N4 최종 값을 INFO 로 기록", rows.get("N4-1", {}).get("status") == "INFO", rows.get("N4-1"))
 
         first_run = page.inner_text("#runIdLabel")
         page.click("#btnConc")            # 두 번째 실행 — 실행별 고유 id 인지
-        ok2 = wait_until(page, "() => /동시성 5종 완료/.test((document.getElementById('st3')||{}).textContent||'')", 90000)
+        ok2 = wait_until(page, "() => /동시성 검사 완료/.test((document.getElementById('st3')||{}).textContent||'')", 90000)
         second_run = page.inner_text("#runIdLabel")
         check("F3: 실행마다 고유 run id", ok2 and first_run != second_run, f"{first_run} / {second_run}")
         with mock.LOCK:
