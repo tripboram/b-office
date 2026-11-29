@@ -7,6 +7,29 @@
 
 ## [Unreleased]
 
+### Fixed (2026-11-29, V1.2 J1~J3 — Cel CTO 「I1~I6 최종 검수 및 잔여 보완」 반영, `dev` 전용)
+
+**J1 — 이관 장부 복구 안전성 (`index.html`)**
+- `reconcileMigrationQueue()`·`migQueueResult()`·`resolveMissingMig()` 에서 **로컬 업무·큐 항목이 없다는 이유만으로 `done`** 처리하던 분기를 제거했다.
+  이제 `done` 은 서버 저장이 확인된 경우(응답의 `dbId`/version, 또는 실제 서버 조회)에만 쓴다.
+- 서버 확인 수단: `create_task` 의 멱등 키(`v1:<local id>`)·`legacy_id`·`dbId` 로 `tasks` 를 조회하고, 설정은 값까지 대조한다.
+  확인이 안 되면 `failed`(원본 값 보존·재시도 가능) 또는 `verifying`(확인 대기)로 남긴다.
+- 승인 장부에 승인한 **원본 값**(제목·기한·완료·파트)을 `original` 로 보존 — 기기 업무와 큐가 모두 사라져도 그 값으로 다시 만들 수 있다.
+- 대표의 명시적 포기 `abandoned` 와 저장 성공 `done` 을 구분한다(`finishMigration` 은 두 상태만 완료로 센다).
+- `maybeFinishMigrationFromQueue()` 는 `reconcileMigrationQueue()` 이후 **최신 장부를 다시 읽어** 완료 여부를 판정한다.
+- 결과 패널·배너·확인 창에 `포기`·`확인 대기`를 표시하고, 확인 대기 항목에는 `지금 확인`을 제공한다.
+- `bootApp()` 동시 실행 방지 — 중복 열림이 오래된 상태 복사본으로 방금 저장한 이관 완료를 덮지 않게 했다.
+- 테스트: `supabase/tools/browser_test_j1.py` **37/37 PASS** (큐 유실·로컬 유실·응답 유실·재접속·설정 `row_missing` 응답 유실·포기 구분).
+- 테스트 대역에 `idempotency_key` 필터를 추가했다(서버 저장 확인 조회용).
+
+**J2 — 실제 스테이징 상태 문서 정정**
+- “04 개정판이 실제 스테이징에 적용되지 않았다”는 잘못된 문구를 제거하고, CEO·CTO 가 **04 H1~H4 증분 SQL 적용 완료**(전후 4개 테이블 지문 일치,
+  HTTP `C5·C6·K1·N4·N10~N12` PASS, `D1` 비소유자 차단 PASS, 비소유자 앱 차단·임시 계정 삭제)를 정확히 반영했다. SQL 변경이 없으므로 04 재실행은 불필요하다.
+
+**J3 — 호스팅 보안 및 정리**
+- 신규 보안 헤더(`X-Frame-Options`·`Permissions-Policy`·`Cross-Origin-Opener-Policy`)는 **다음 스테이징 배포 뒤에** 확인한다. CSP 는 미설정으로 기록했다(운영 배포 전 적용 또는 위험 수용 결정 필요).
+- 정리 SQL 은 실행하지 않았다. `supabase/proposals/cleanup_staging_test_data_preview.sql` (**읽기 전용**)로 합성 업무·BRAND 예시 업무·수동 테스트 업무·테스트 메모·`http.check`·배치/감사 기록의 정리 대상 목록을 확인할 수 있게 했다(대표 계정·실제 업무 보호 표시 포함).
+
 ### Fixed (2026-11-29, V1.2 I1~I6 — Cel CTO 「실환경 최종 보완 지시서」 반영, `dev` 전용)
 
 **I1 — 인터넷 재연결 상태 (`index.html`)**

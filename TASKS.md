@@ -2,8 +2,28 @@
 
 상태 범례: ✅ 완료 · 🟡 완료(검토 대기) · 🔄 진행 중 · ⬜ 대기 · ⛔ 보류 · ⚠️ 미검증
 
-기준 브랜치: `dev` (V1.2 G1~G7 · H1~H4 · I1~I6 반영) · 운영 태그: `v1.1.0`(`743f5bc`) · 최종 갱신: 2026-11-29
+기준 브랜치: `dev` (V1.2 G1~G7 · H1~H4 · I1~I6 · J1~J3 반영) · 운영 태그: `v1.1.0`(`743f5bc`) · 최종 갱신: 2026-11-29
 구성: **CEO**(대표) · **CHIEF & COO** Bella(벨라) · **CTO & CSO** Celeste(셀레스테, Cel)
+
+---
+
+
+## V1.2 — J1~J3 이관 장부 복구 안전성 · 스테이징 상태 정정 · 보안·정리 (2026-11-29, Cel CTO 「I1~I6 최종 검수 및 잔여 보완」 반영)
+
+기준: `dev @ d6e846d` → 이번 커밋. **`main` 병합·운영 배포 없음**, `01~04` 재설치·수정 없음(SQL 변경 없음), 실제 업무 데이터 이전 없음, 정리 SQL 실행 없음, 추가 비용 0원.
+
+| # | 지시 | 결과 | 근거 |
+|---|---|---|---|
+| J1 | 이관 장부 복구 안전성 — 로컬/큐 부재만으로 `done` 금지, 서버 확인 필수, 원본 값 보존, 포기/성공 구분 | ✅ | `index.html` `migTaskOnServer`·`migSettingOnServer`·`migConfirmTask`·`migConfirmSetting`·`migQueueResult`·`reconcileMigrationQueue`·`maybeFinishMigrationFromQueue`·`resolveMissingMig` |
+| J2 | 실제 스테이징 상태 문서 정정(04 H1~H4 적용 완료) | ✅ | 보고서·CHANGELOG·TASKS 정정 |
+| J3 | 보안 헤더 다음 배포 후 확인, CSP 미설정 기록, 읽기 전용 정리 대상 목록 | ✅ | `supabase/proposals/cleanup_staging_test_data_preview.sql`(SELECT 만) |
+| — | J1 실패 주입 검증 | ✅ **37/37 PASS** | `supabase/tools/browser_test_j1.py` (큐 유실·로컬 유실·응답 유실·재접속·설정 `row_missing`·포기) |
+| — | 기존 회귀(I1~I5 · I6 · G1~G7 · TASK A~E·F) | ✅ **54/54 · 36/36 · 98/98 · 219/219 PASS** | `browser_test_i1_i5.py`, `browser_test_i6.py`, `browser_test_g1_g7.py`, `browser_test_v12.py` |
+| — | 이관 드라이런 · 음성 시험 | ✅ 28/28 · 3/3 | `migration_dryrun.py`, `negative_tests.py` |
+| — | 배포 루트 ZIP · 스모크 | ✅ (재생성 후 스모크) | `documents/b-office-v1.2-staging-https-bundle.zip` |
+
+- 미검증(그대로 남긴 것): 새 ZIP 의 실제 스테이징 배포(승인 전 금지), 신규 보안 헤더의 실제 적용, CSP 적용 여부, iPhone 실기 Safari.
+- SQL 은 이번 작업에서 **바뀌지 않았다**(로컬 PostgreSQL 재검증 불필요). 정리 SQL 은 실행하지 않았다.
 
 ---
 
@@ -49,7 +69,8 @@
 | — | 이관 드라이런 | ✅ 28/28 | `migration_dryrun.py` |
 | — | 정적 검사 · 음성 시험 · 드리프트 | ✅ ERROR 0 · 3/3 · 04 일치 | `sql_static_check.py`, `negative_tests.py`, `build_04_sql.py --check` |
 
-- 미검증(그대로 남긴 것): 실제 스테이징에 **04 개정판 실행**, 실제 대표 계정으로 N10~N12 실행, iPhone 실기 Safari.
+- 해소(2026-11-29 J2): **04 H1~H4 증분 SQL 은 CEO·CTO 가 실제 스테이징에 적용 완료**(적용 전후 4개 테이블 지문 일치, 실제 HTTP `C5·C6·K1·N4·N10~N12` PASS, `D1` 비소유자 접근 차단 PASS, 비소유자 앱 차단·임시 계정 삭제). 이번 변경으로 SQL 을 바꾸지 않았으므로 **04 재실행 불필요**.
+- 미검증(그대로 남긴 것): iPhone 실기 Safari.
 - 제약: `03_verify_security_and_concurrency.sql` 은 04 이전 payload 계약으로 작성되어 있어 **04 적용 뒤 재실행하면 B 계열이 22023 으로 실패**한다(의도된 강제). 실행 순서는 `03 → 04`.
 
 ---

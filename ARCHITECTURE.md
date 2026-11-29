@@ -463,13 +463,24 @@ python3 -m http.server 8000     # http://localhost:8000
 - 인증 오류와 서버가 거부한 변경(4xx)은 구간과 무관하게 표시한다. 유예 후에도 실패하면 `연결 오류`로 남긴다.
 
 ### 8.2 이관 장부 상태 기계
-승인 후속 항목은 `pending → queued → done | failed | conflict`, 또는 `pending → done | server | conflict | failed` 다.
-- **`queued`** 는 "이 기기에서 생성/수정 요청을 큐에 넣었다"는 뜻이며 **완료가 아니다**. 큐 실행이 성공해 지역 업무에
-  `dbId` 가 붙은 뒤에만 `done` 이 된다. 오프라인·응답 유실은 `queued` 로 남아 재접속 시 자동 재시도한다.
-- 앱 시작 시 `reconcileMigrationQueue()` 가 큐에 없는 `queued` 를 실제 상태와 맞춘다(지역 `dbId` → done, 큐 → 유지, 없음 → failed).
-- `finishMigration` 은 승인된 **모든** 후속 항목(업무·설정·삭제)이 `done`/`server` 일 때만 이관 완료를 기록한다.
+승인 후속 항목은 `pending → queued → verifying → done | failed | conflict`, 또는 `pending → done | server | conflict | failed`,
+사용자가 명시적으로 포기한 항목은 `abandoned` 다.
+- **`queued`** 는 "이 기기에서 생성/수정 요청을 큐에 넣었다"는 뜻이며 **완료가 아니다**. 오프라인·응답 유실은 `queued` 로 남아
+  재접속 시 자동 재시도한다.
+- **J1 — `done` 은 서버 저장이 확인된 경우에만 쓴다.** 응답이 준 서버 id(`dbId`)·version 이 있거나, 실제 서버 조회
+  (멱등 키 `v1:<local id>` · `legacy_id` · `dbId`)로 행이 확인된 경우만 해당한다. 설정은 서버 값이 승인 값과 **같을 때만** 확인으로 본다.
+- **`verifying`** 은 "서버에 저장됐는지 확인 중"(확인 대기)이다. 오프라인·서버 오류로 확인할 수 없을 때 이 상태로 두고,
+  완료로 마감하지 않는다.
+- **이 기기에 없다는 것은 저장 성공의 증거가 아니다.** 큐·로컬 항목이 모두 없어졌거나 로컬 `dbId` 가 없으면
+  서버 조회로 대조한다. 서버에 없으면 `failed`(승인한 원본 값 보존·재시도 가능)로 남기고, 확인 불가면 `verifying` 을 유지한다.
+- **`abandoned`** 는 대표가 "이 기기 값을 버리기로" 명시적으로 고른 상태다. `done`(저장 확인)과 섞지 않는다.
+- 앱 시작·동기화 뒤에 `reconcileMigrationQueue()` 가 `queued`·`verifying` 을 실제 서버와 대조한다.
+- `finishMigration` 은 승인된 **모든** 후속 항목(업무·설정·삭제)이 `done`/`server` 이거나 `abandoned` 일 때만 이관 완료를 기록한다.
+- `maybeFinishMigrationFromQueue()` 는 `reconcileMigrationQueue()` 가 끝난 뒤 **최신 장부를 다시 읽어** 완료 여부를 판정한다.
 - 생성 요청은 서버 `create_task` 의 멱등 키(`v1:<local id>`)를 쓰고, 같은 업무의 요청이 이미 큐에 있으면 새로 넣지 않는다.
+- 승인 장부(`approved`)는 승인한 원본 값(제목·기한·완료·파트)을 **`original` 로 보존**한다. 기기 업무와 큐가 모두 사라져도 그 값으로 다시 만들 수 있다.
 - 결과는 `state.meta.lastMigrationResult` 에 남아 결과 패널이 장부를 비운 뒤에도 실제 수치를 보여 준다.
+- `bootApp()` 은 동시에 두 번 실행되지 않는다(중복 열림이 오래된 상태 복사본으로 방금 저장한 이관 완료를 덮지 않게).
 
 ### 8.3 모바일 뷰포트 (iPhone Safari)
 - `viewport` 는 `width=device-width, initial-scale=1, viewport-fit=cover` 만 쓴다. `user-scalable=no`·`maximum-scale` 금지.
