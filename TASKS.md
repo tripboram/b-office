@@ -18,7 +18,7 @@
 | F2 | 미리보기 이후 서버 변경 보호(승인 version 고정·40001 재검토·자동 덮어쓰기 금지) | ✅ | `migApprovedFromPreview`/`migApplyOne`, 검사 9군 |
 | F3 | HTTP 테스트 안전성(C3/C4 합성 id 1건·C2 정리·M1 실행별 고유 id·정리 절차) | ✅ | `http_security_check.html`/`.py`, 검사 11군 |
 | F4 | 독립 세션 동시성 5종 + 다중 탭 단일 쓰기 잠금 | ✅ | panel `N1~N9`, `concurrency_driver.py` A~E, `index.html` tab lock |
-| — | 회귀·실패 주입 테스트 | ✅ **206/206 PASS** | `supabase/tools/browser_test_v12.py` |
+| — | 회귀·실패 주입 테스트 | ✅ **209/209 PASS** | `supabase/tools/browser_test_v12.py` |
 | — | 이관 드라이런(합성) | ✅ 23/23 PASS | `migration_dryrun.py` |
 | — | 정적 검사·음성 시험 | ✅ ERROR 0 / 3-3 PASS | `sql_static_check.py`, `negative_tests.py` |
 | — | 실행용 스테이징 패키지·CEO 안내서 | ✅ | `documents/b-office-v1.2-staging-test-package.zip`, `docs/CEO_STAGING_TEST_GUIDE.md` |
