@@ -2,11 +2,37 @@
 
 상태 범례: ✅ 완료 · 🟡 완료(검토 대기) · 🔄 진행 중 · ⬜ 대기 · ⛔ 보류 · ⚠️ 미검증
 
-기준 브랜치: `dev` (V1.2 G1~G7 · H1~H4 반영) · 운영 태그: `v1.1.0`(`743f5bc`) · 최종 갱신: 2026-11-29
+기준 브랜치: `dev` (V1.2 G1~G7 · H1~H4 · I1~I6 반영) · 운영 태그: `v1.1.0`(`743f5bc`) · 최종 갱신: 2026-11-29
 구성: **CEO**(대표) · **CHIEF & COO** Bella(벨라) · **CTO & CSO** Celeste(셀레스테, Cel)
 
 ---
 
+
+## V1.2 — I1~I6 실환경 최종 보완 및 배포 패키지 (2026-11-29, Cel CTO 「실환경 최종 보완 지시서」 반영)
+
+기준: `dev @ 2c790c1` → 이번 커밋. **`main` 병합·운영 배포 없음**, `01~04` 재설치 없음(SQL 변경 없음), 실제 업무 데이터 이전 없음, 추가 비용 0원.
+
+| # | 지시 | 결과 | 근거 |
+|---|---|---|---|
+| I1 | OFFLINE 복귀 시 `재연결 중…`, 일시 오류 자동 재시도·큐 보존, 실제 서버 오류 표시 | ✅ | `index.html` `startReconnect`·`markReachable`·`renderLive`·`setSync`, 검사 12항목 |
+| I2 | 이관 미리보기: 기존 서버 값(메모·링크·모션) 기본 = `서버 값 유지` | ✅ | `index.html` `buildPreview` `defaultChoice`, 검사 9항목 |
+| I3 | 승인 접수와 실제 저장 완료를 구분한 결과 패널 | ✅ | `index.html` `openMigResult`·`renderMigResult`·`migResultPanel`, 검사 8항목 |
+| I4 | 이관 장부 조기 완료 방지 — `queued` 상태·실제 저장 확인·실패 보존·중복 생성 방지 | ✅ | `index.html` `resolveMissingMig`·`migQueueResult`·`reconcileMigrationQueue`·`maybeFinishMigrationFromQueue`, 검사 13항목 |
+| I5 | 저장 안내 문구(기기 저장/서버 전송 대기/클라우드 동기화) 일관성 | ✅ | `index.html` `renderSavedNote`, 검사 6항목 |
+| I6 | iPhone Safari 화면 잘림 — viewport·확대·visualViewport·가로 overflow | ✅ | `index.html` CSS(`min-height:0`·`--app-vvheight`·16px 입력칸·safe-area) + `bindVisualViewport`, 검사 36항목 |
+| — | I1~I5 브라우저 검증 | ✅ **54/54 PASS** | `supabase/tools/browser_test_i1_i5.py` |
+| — | I6 모바일 뷰포트 검증(390·375·320) | ✅ **36/36 PASS** | `supabase/tools/browser_test_i6.py` |
+| — | 기존 회귀 · G1~G7 | ✅ **219/219 · 98/98 PASS** | `browser_test_v12.py`, `browser_test_g1_g7.py` |
+| — | 이관 드라이런 · 동시성(모의 대역) | ✅ 28/28 · 22/22 | `migration_dryrun.py`, `concurrency_driver.py --allow-mock --write-test` |
+| — | 실DB(H1~H4) · 정적·음성·드리프트 | ✅ 35/35 · ERROR 0 · 3/3 | `local_pg_verify.py`, `sql_static_check.py`, `negative_tests.py`, `build_04_sql.py --check` |
+| — | 호스팅 보안 헤더 실측 | ✅ `referrer-policy`·`x-content-type-options`·`x-robots-tag` 확인 | `curl -sI https://b-office-v12-stg-7q2m.pages.dev/` |
+| — | 배포 루트 ZIP · 스모크 | ✅ 18/18 PASS | `documents/b-office-v1.2-staging-https-bundle.zip` |
+| — | 정리 방안(실행 안 함) | ✅ SQL·절차 초안 | `supabase/proposals/cleanup_staging_test_data.sql` |
+
+- 미검증(그대로 남긴 것): iPhone **실기** Safari(Chromium iPhone 뷰포트 에뮬레이션만), 실제 스테이징에 새 ZIP 배포, 실제 대표 계정으로 결과 패널·재연결 상태 실행.
+- Cloudflare `_headers` 는 배포 시에만 적용되어 URL 로 내용을 읽을 수 없다. 응답 헤더로 적용을 확인했다(위 실측).
+
+---
 
 ## V1.2 — H1~H4 04 SQL 최종 보완 · 재검증 (2026-11-29, Cel CTO 「G1~G7 검수 및 04 SQL 최종 보완」 반영)
 

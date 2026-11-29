@@ -450,3 +450,30 @@ python3 -m http.server 8000     # http://localhost:8000
 | DB 원본 + localStorage 캐시 | 기기 간 동기화와 오프라인 내성 동시 확보 | DB 단독(오프라인 취약) |
 | 피클은 화이트리스트 RPC | 관리자 키 노출 없이 자동화 | `service_role` 공유(유출 시 전체 노출) |
 | `noindex`는 보조 수단 | 검색 노출 감소 목적, 보안 아님 | — |
+
+
+---
+
+## 8. V1.2 I1~I6 — 재연결·이관 장부·모바일 뷰포트 (2026-11-29)
+
+### 8.1 연결 상태와 저장 상태는 다른 사실이다
+- `LIVE`/`OFFLINE`/`연결 오류` 는 **네트워크·서버 도달**을, 저장 표시는 **변경이 어디까지 갔는지**를 뜻한다.
+- 오프라인에서 돌아오면 `재연결 중…` 구간(기본 8초)을 둔다. 이 구간의 5xx·무응답은 `연결 오류`로 번쩍이지 않고
+  1.5초부터 백오프로 자동 재시도하며, 대기 큐는 그대로 둔다. 2xx·4xx 는 서버가 살아 있다는 뜻이므로 구간을 끝낸다.
+- 인증 오류와 서버가 거부한 변경(4xx)은 구간과 무관하게 표시한다. 유예 후에도 실패하면 `연결 오류`로 남긴다.
+
+### 8.2 이관 장부 상태 기계
+승인 후속 항목은 `pending → queued → done | failed | conflict`, 또는 `pending → done | server | conflict | failed` 다.
+- **`queued`** 는 "이 기기에서 생성/수정 요청을 큐에 넣었다"는 뜻이며 **완료가 아니다**. 큐 실행이 성공해 지역 업무에
+  `dbId` 가 붙은 뒤에만 `done` 이 된다. 오프라인·응답 유실은 `queued` 로 남아 재접속 시 자동 재시도한다.
+- 앱 시작 시 `reconcileMigrationQueue()` 가 큐에 없는 `queued` 를 실제 상태와 맞춘다(지역 `dbId` → done, 큐 → 유지, 없음 → failed).
+- `finishMigration` 은 승인된 **모든** 후속 항목(업무·설정·삭제)이 `done`/`server` 일 때만 이관 완료를 기록한다.
+- 생성 요청은 서버 `create_task` 의 멱등 키(`v1:<local id>`)를 쓰고, 같은 업무의 요청이 이미 큐에 있으면 새로 넣지 않는다.
+- 결과는 `state.meta.lastMigrationResult` 에 남아 결과 패널이 장부를 비운 뒤에도 실제 수치를 보여 준다.
+
+### 8.3 모바일 뷰포트 (iPhone Safari)
+- `viewport` 는 `width=device-width, initial-scale=1, viewport-fit=cover` 만 쓴다. `user-scalable=no`·`maximum-scale` 금지.
+- 모바일 입력칸은 16px 로 두어 iOS 포커스 자동 확대를 막는다(확대 자체를 막는 것이 아니다).
+- `visualViewport` 의 크기·`offsetTop` 을 CSS 변수(`--app-vvheight`·`--app-vvtop`)로 반영해, 주소창·키보드로 보이는
+  영역이 줄어도 시트가 그 안에 들어오게 한다. `.sheet-body{min-height:0}` 로 푸터가 밀려 잘리지 않게 한다.
+- 안전 영역은 `env(safe-area-inset-*)` 로만 보정한다(inset 이 0 인 기기에는 영향 없음).
