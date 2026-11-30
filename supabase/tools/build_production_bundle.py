@@ -10,6 +10,9 @@ B. Office V1.2 — **운영 배포용** 루트 번들 생성 (검수 도구·합
 검수용(스테이징) 번들과 다른 점
   · http_security_check.html(QA 도구)과 fixtures/(합성 테스트 백업)를 **넣지 않는다.**
   · DEPLOY_ENV 를 "production" 으로 바꾸고, 허용 서버 목록(ALLOWED_URLS.production)을 운영 프로젝트로만 채운다.
+  · 운영 접속 정보를 넣어 만들 때는 스테이징 Supabase URL·publishable 키·허용목록의 staging 항목과
+    환경 배지 기본값(STAGING)을 지운다 — 만들고 나서 스테이징 흔적 0건을 스스로 검사하며,
+    하나라도 남으면 exit 1 로 실패한다.
   · index.html 에 <meta http-equiv="Content-Security-Policy"> 를 넣는다 — GitHub Pages 는 응답 헤더를
     설정할 수 없으므로, CSP 는 이 meta 로 적용된다(frame-ancestors 는 meta 에서 적용되지 않아 제외).
   · _headers 는 Cloudflare Pages 용이며 이 경우 `/*` 전체에 CSP 를 건다(검사 패널이 없으므로 예외가 필요 없다).
@@ -74,7 +77,7 @@ CSP (이번 판에서 적용)
     (GitHub Pages 는 응답 헤더를 설정할 수 없고, frame-ancestors 는 meta 에서 적용되지 않는다).
     GitHub Pages 에서 클릭재킹 방어는 헤더가 없어 X-Frame-Options 대신 브라우저 기본 동작에 의존한다.
   · connect-src 는 https://*.supabase.co 로 두었다. 운영 프로젝트 ref 는 앱의 허용목록(ALLOWED_URLS.production)이
-    한 곳으로 좁히므로, CSP 는 "Supabase 외 연결 금지"를 담당한다(스테이징↔운영 전환 때 정책을 고치지 않아도 된다).
+    한 곳으로 좁히므로, CSP 는 "Supabase 외 연결 금지"를 담당한다(서버 주소는 허용목록 한 곳에서만 정한다).
 
 index.html  %(size)s bytes · sha256 %(sha)s
 DEPLOY_ENV  %(env)s
@@ -114,21 +117,46 @@ def build_index(src: str, url: str, key: str) -> tuple[str, str]:
     if n1 != 1:
         raise SystemExit("DEPLOY_ENV 선언을 찾지 못했습니다.")
     allowed = "[]" if not url else '["' + url + '"]'
-    html, n2 = re.subn(r"production: \[[^\]]*\]", "production: " + allowed, html, count=1)
-    if n2 != 1:
-        raise SystemExit("ALLOWED_URLS.production 을 찾지 못했습니다.")
     if url:
-        # 기본 연결값을 운영 프로젝트로 바꾼다(스테이징 publishable 키가 운영 번들에 남지 않게 한다).
+        # ① 허용목록에서 스테이징 항목을 통째로 지운다(운영 배열 하나만 남긴다).
+        html, n2a = re.subn(r"var ALLOWED_URLS = \{[\s\S]*?\n  \};",
+                            "var ALLOWED_URLS = {\n    production: " + allowed + "\n  };",
+                            html, count=1)
+        if n2a != 1:
+            raise SystemExit("ALLOWED_URLS 블록을 찾지 못했습니다.")
+        # ② 허용목록 검사 문장이 사라진 스테이징 배열을 참조하지 않게 한다.
+        html, n2b = re.subn(
+            r"var every = \(ALLOWED_URLS\.staging \|\| \[\]\)\.concat\(ALLOWED_URLS\.production \|\| \[\]\);",
+            "var every = (ALLOWED_URLS.production || []);", html, count=1)
+        if n2b != 1:
+            raise SystemExit("ALLOWED_URLS 검사 문장을 찾지 못했습니다.")
+        # ③ 환경 배지·연결 정보 라벨의 기본값을 운영으로 바꾼다(2곳).
+        html, n2c = re.subn(r">STAGING<", ">PRODUCTION<", html)
+        if n2c != 2:
+            raise SystemExit("환경 배지 기본값을 찾지 못했습니다(2곳이어야 합니다): " + str(n2c))
+        # ④ 운영 번들에 남는 안내 문구·주석에서 스테이징 언급을 지운다.
+        html = html.replace("스테이징/운영 주소만 사용할 수 있습니다.", "운영 서버 주소만 사용할 수 있습니다.")
+        html = html.replace(
+            '     DEPLOY_ENV 를 "production" 으로 바꾼 배포에서는 스테이징 기본값을 쓰지 않는다.',
+            '     이 배포는 운영(production)이며 기본 연결은 운영 프로젝트 하나뿐이다.')
+        html = html.replace(
+            "  // 로컬 페이지에서도 기본은 스테이징이다. 자동 테스트만 ?mock=1 로 테스트 대역을 쓴다.",
+            "  // 기본 연결은 운영 서버다. 로컬 자동 테스트만 ?mock=1 로 테스트 대역을 쓴다.")
+        # 기본 연결값을 운영 프로젝트로 바꾼다(스테이징 URL·publishable 키가 운영 번들에 남지 않게 한다).
         html, n3 = re.subn(
             r'var CLOUD_DEFAULT = USE_MOCK[\s\S]*?\n\n',
             'var CLOUD_DEFAULT = USE_MOCK\n'
             '    ? LOCAL_DEFAULT\n'
             '    : (DEPLOY_ENV === "production")\n'
             '      ? { url: (ALLOWED_URLS.production[0] || ""), key: ' + repr(key).replace("'", '"') + ' }\n'
-            '      : { url: ALLOWED_URLS.staging[0], key: "sb_publishable_Ecl2i4qqKmb9C1nOR325wg_IG6g0S4L" };\n\n',
+            '      : { url: "", key: "" };\n\n',
             html, count=1)
         if n3 != 1:
             raise SystemExit("CLOUD_DEFAULT 를 찾지 못했습니다.")
+    else:
+        html, n2 = re.subn(r"production: \[[^\]]*\]", "production: " + allowed, html, count=1)
+        if n2 != 1:
+            raise SystemExit("ALLOWED_URLS.production 을 찾지 못했습니다.")
     return html, allowed
 
 
@@ -192,8 +220,35 @@ def main() -> int:
     print(out, out.stat().st_size, "bytes")
     print("index.html", len(idx), "bytes  sha256", sha)
     print("files:", ", ".join(names))
-    bad = [n for n in names if n == "http_security_check.html" or n.startswith("fixtures/")]
+    bad = [n for n in names if n == "http_security_check.html" or n.startswith("fixtures/")
+           or n.startswith("synthetic_backup")]
     print("검수 도구·fixture 제외:", "OK" if not bad else "FAIL " + str(bad))
+
+    # 운영 접속 정보를 넣은 실제 배포본이면, 스테이징 흔적이 하나도 남지 않았는지 스스로 검사한다.
+    leftover = []
+    if url:
+        text = idx.decode("utf-8")
+        markers = [("스테이징 Supabase ref", "adqnpldmoqmzrvzjcwxl"),
+                   ("스테이징 publishable 키", "sb_publishable_Ecl2i4qqKmb9C1nOR325wg_IG6g0S4L"),
+                   ("스테이징 호스트", "b-office-v12-stg-7q2m"),
+                   ("STAGING 배지", "STAGING"),
+                   ("staging 문자열(대소문자 무시)", "staging"),
+                   ("스테이징(한글) 문자열", "스테이징")]
+        for label, marker in markers:
+            n = text.lower().count(marker.lower())
+            print("스테이징 제거 — %s: %s" % (label, "OK" if n == 0 else "FAIL " + str(n)))
+            if n:
+                leftover.append(label)
+        print("운영 접속 정보 — URL:", "OK" if url in text else "FAIL")
+        print("운영 접속 정보 — key:", "OK" if key in text else "FAIL")
+        if url not in text or key not in text:
+            leftover.append("운영 접속 정보 누락")
+        print("CSP meta:", "OK" if ('http-equiv="Content-Security-Policy" content="' + CSP_META + '" />') in text
+              else "FAIL")
+        print("CSP connect-src:", "OK" if "connect-src 'self' https://*.supabase.co" in text else "FAIL")
+    if bad or leftover:
+        print("운영 번들 검사 실패:", ", ".join(bad + leftover), file=sys.stderr)
+        return 1
     return 0
 
 
