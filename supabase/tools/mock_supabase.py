@@ -459,7 +459,9 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         path = u.path
-        forced = self._start_fault(path)
+        # 실패 주입 경로는 질의 문자열까지 포함해 대조한다(예: "rest/v1/tasks?id=eq.").
+        # 기존 지시("rpc/...", "/rest/v1/tasks")는 전체 경로의 부분 문자열이라 그대로 동작한다.
+        forced = self._start_fault(self.path)
         if forced:
             return self._send(forced[0], forced[1])
 
@@ -506,6 +508,18 @@ class Handler(BaseHTTPRequestHandler):
             if not owner:
                 return self._send(401, {"code": "42501", "message": "permission denied for table tasks",
                                         "details": None, "hint": None})
+            # 검수 K2 — 승인 뒤 행 삭제 시나리오 재현(테스트 전용 실패 주입).
+            #   drop_before : 조회 응답을 내기 전에 그 행을 지운다  → 0행 응답
+            #   drop_row    : 행이 있는 응답을 내고 나서 그 행을 지운다 → 이후 수정이 404
+            drop_mode = (self._fault or {}).get("mode", "")
+            drop_id = None
+            if drop_mode in ("drop_before", "drop_row"):
+                m = re.match(r"^eq\.(.+)$", ((q.get("id") or [""])[0]))
+                if m:
+                    drop_id = m.group(1)
+                    if drop_mode == "drop_before":
+                        with LOCK:
+                            STORE["tasks"] = [t for t in STORE["tasks"] if t.get("id") != drop_id]
             with LOCK:
                 rows = [task_public(r) for r in STORE["tasks"] if filters_match(r, q, owner)]
                 rows.sort(key=lambda r: (r.get("created_at") or "", r.get("id") or ""))
@@ -520,6 +534,9 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     extra["Content-Range"] = f"*/{total}"
             self._send(200, page, extra)
+            if drop_mode == "drop_row" and drop_id:
+                with LOCK:
+                    STORE["tasks"] = [t for t in STORE["tasks"] if t.get("id") != drop_id]
             if self._fault and self._fault.get("mode") == "grow":
                 with LOCK:
                     STORE["tasks"].append({

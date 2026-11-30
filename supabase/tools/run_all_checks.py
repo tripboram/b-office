@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""V1.2 J1~J3 검증 전체 실행 — 로그·JSON 을 documents/b-office-v1.2-j1-j3-results/ 에 남긴다."""
+"""V1.2 K1~K5 검증 전체 실행 — 로그·JSON 을 documents/b-office-v1.2-residual-results/ 에 남긴다."""
 import json
 import os
 import pathlib
@@ -8,10 +8,11 @@ import subprocess
 import sys
 
 REPO = pathlib.Path("/workspace/work/b-office-deploy")
-OUT = pathlib.Path("/workspace/documents/b-office-v1.2-j1-j3-results")
+OUT = pathlib.Path("/workspace/documents/b-office-v1.2-residual-results")
 OUT.mkdir(parents=True, exist_ok=True)
 
 STEPS = [
+    ("browser_residual", [sys.executable, "supabase/tools/browser_test_residual.py"]),
     ("browser_j1", [sys.executable, "supabase/tools/browser_test_j1.py"]),
     ("browser_i1_i5", [sys.executable, "supabase/tools/browser_test_i1_i5.py"]),
     ("browser_i6", [sys.executable, "supabase/tools/browser_test_i6.py"]),
@@ -31,7 +32,9 @@ STEPS = [
     ("manifest_check", [sys.executable, "supabase/tools/build_rpc_manifest.py", "--check"]),
     ("panel_manifest_check", [sys.executable, "supabase/tools/sync_panel_manifest.py", "--check"]),
     ("local_pg_verify", [sys.executable, "supabase/tools/local_pg_verify.py"]),
+    ("build_staging_bundle", [sys.executable, "supabase/tools/build_staging_bundle.py"]),
     ("package_smoke", [sys.executable, "supabase/tools/https_bundle_smoke.py"]),
+    ("csp_check", [sys.executable, "supabase/tools/csp_check.py"]),
 ]
 
 summary = {}
