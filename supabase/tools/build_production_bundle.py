@@ -90,7 +90,7 @@ GATE = """배포 전 확인 (이 파일은 지우지 말고 확인한 뒤 지운
 %(status)s
 
 1) 운영 Supabase 프로젝트가 따로 있는지, 01 → 02 → 04 순서로 적용했는지 확인한다
-   (docs/V1.2_GO_LIVE_CHECKLIST.md 1~2절).
+   (docs/V1.2_GO_LIVE_CHECKLIST.md 5절).
 2) 이 index.html 의 DEPLOY_ENV 가 "production" 인지, ALLOWED_URLS.production 이 운영 프로젝트 하나뿐인지 확인한다.
    · 지금 값: ALLOWED_URLS.production = %(allowed)s
 3) 실제 배포본 만들기(운영 접속 정보를 넣어 다시 생성):
@@ -99,7 +99,8 @@ GATE = """배포 전 확인 (이 파일은 지우지 말고 확인한 뒤 지운
      --publishable-key sb_publishable_...
 4) 올린 뒤: 본문 sha256 이 위 README 값과 같은지, 응답 헤더에 content-security-policy 가 있는지 확인한다
    (GitHub Pages 는 헤더가 없으므로 meta 태그가 있는지로 확인한다).
-5) 대표 확인: 로그인 → 업무 1건 추가 → 이관 승인 → 되돌리기 절차(docs/V1.2_GO_LIVE_CHECKLIST.md 7절).
+5) 대표 확인: 로그인 → 업무 1건 추가 → 새로고침 유지 → 되돌리기 절차(docs/V1.2_GO_LIVE_CHECKLIST.md 8절).
+   · 이번 전환은 V1.1 데이터 이관을 하지 않는다(대표가 V1.1에 실제 업무를 쓰지 않았다).
 """
 
 
