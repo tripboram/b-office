@@ -463,8 +463,17 @@ python3 -m http.server 8000     # http://localhost:8000
 - 인증 오류와 서버가 거부한 변경(4xx)은 구간과 무관하게 표시한다. 유예 후에도 실패하면 `연결 오류`로 남긴다.
 
 ### 8.2 이관 장부 상태 기계
-승인 후속 항목은 `pending → queued → verifying → done | failed | conflict`, 또는 `pending → done | server | conflict | failed`,
+승인 후속 항목은 `pending → queued → verifying → done | failed | needs_review`,  또는 `pending → done | server | conflict | failed`,
 사용자가 명시적으로 포기한 항목은 `abandoned` 다.
+- **`needs_review`** (K1·K2) 는 서버 확인 결과 **사람이 골라야 하는** 상태다.
+  · `rowMissing`: 수정 대상 서버 행이 사라졌다(404·0행·삭제) — 자동 `done` 금지, 승인 원본 값은 보존.
+  · `drift`: 서버 행은 있지만 승인한 값(제목·완료·파트·기한)이 반영되지 않았다.
+  두 경우 모두 완료로 세지 않는다. 확인 창에서 [이 기기 값으로 새로 만들기]/[포기] 또는
+  [승인한 값으로 다시 쓰기]/[서버 값 사용]을 고른다.
+- **K1 — 조회 실패는 '행 없음'이 아니다.** `migProbeTaskRow()` 는 `found`/`absent`/`unknown` 를 나눈다:
+  401·403(인증·권한), 5xx, 네트워크 오류, 400 대는 `unknown` → 재시도(`pending`) 또는 `verifying` 으로 두고 `absent` 로 쓰지 않는다.
+- **K1 — 행 존재 ≠ 승인 데이터 반영.** `migTaskOnServer()` 는 행을 찾은 뒤 승인 값과 대조해(`migRowDiff`) 다르면 `drift` 로 돌려준다.
+  첫 대조는 `verifying`(한 번 더 확인), 두 번째도 다르면 `needs_review` 다.
 - **`queued`** 는 "이 기기에서 생성/수정 요청을 큐에 넣었다"는 뜻이며 **완료가 아니다**. 오프라인·응답 유실은 `queued` 로 남아
   재접속 시 자동 재시도한다.
 - **J1 — `done` 은 서버 저장이 확인된 경우에만 쓴다.** 응답이 준 서버 id(`dbId`)·version 이 있거나, 실제 서버 조회
@@ -476,6 +485,7 @@ python3 -m http.server 8000     # http://localhost:8000
 - **`abandoned`** 는 대표가 "이 기기 값을 버리기로" 명시적으로 고른 상태다. `done`(저장 확인)과 섞지 않는다.
 - 앱 시작·동기화 뒤에 `reconcileMigrationQueue()` 가 `queued`·`verifying` 을 실제 서버와 대조한다.
 - `finishMigration` 은 승인된 **모든** 후속 항목(업무·설정·삭제)이 `done`/`server` 이거나 `abandoned` 일 때만 이관 완료를 기록한다.
+  `needs_review`·`conflict`·`failed`·`pending`·`verifying` 이 하나라도 있으면 기록하지 않는다.
 - `maybeFinishMigrationFromQueue()` 는 `reconcileMigrationQueue()` 가 끝난 뒤 **최신 장부를 다시 읽어** 완료 여부를 판정한다.
 - 생성 요청은 서버 `create_task` 의 멱등 키(`v1:<local id>`)를 쓰고, 같은 업무의 요청이 이미 큐에 있으면 새로 넣지 않는다.
 - 승인 장부(`approved`)는 승인한 원본 값(제목·기한·완료·파트)을 **`original` 로 보존**한다. 기기 업무와 큐가 모두 사라져도 그 값으로 다시 만들 수 있다.
@@ -488,3 +498,11 @@ python3 -m http.server 8000     # http://localhost:8000
 - `visualViewport` 의 크기·`offsetTop` 을 CSS 변수(`--app-vvheight`·`--app-vvtop`)로 반영해, 주소창·키보드로 보이는
   영역이 줄어도 시트가 그 안에 들어오게 한다. `.sheet-body{min-height:0}` 로 푸터가 밀려 잘리지 않게 한다.
 - 안전 영역은 `env(safe-area-inset-*)` 로만 보정한다(inset 이 0 인 기기에는 영향 없음).
+
+### 8.4 소프트 키보드 보정 (K4)
+- 소프트 키보드는 `visualViewport` 높이만 줄이고 layout 은 그대로다. 그래서 layout 을 건드리지 않고 두 가지만 한다:
+  - 포커스된 입력칸(`INPUT`·`TEXTAREA`)을 `scrollIntoView({block:'center'})` 로 옮기고, 그래도 보이는 영역
+    (`visualViewport.height`·`offsetTop`) 밖이면 **그 차이만큼만** 가장 가까운 스크롤 컨테이너(없으면 창)를 더 스크롤한다.
+  - 키보드가 올라온 동안(`body.kb-open`) 복사 버튼 영역을 줄여 메모칸 공간을 준다. 버튼은 숨기지 않는다.
+- 키보드 판정은 `window.innerHeight - visualViewport.height > 120` 이다. 키보드가 없는 데스크톱에서는 아무 것도 바뀌지 않는다.
+- 확대(핀치 줌)는 막지 않는다 — `user-scalable`·`maximum-scale` 을 쓰지 않는다.

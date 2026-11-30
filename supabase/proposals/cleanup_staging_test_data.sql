@@ -79,6 +79,21 @@ begin
   if v_actual <> v_expected then
     raise exception 'cleanup_aborted: 예상 %건, 실제 %건', v_expected, v_actual;
   end if;
+  -- K5 — 상한과 보호 조건 (대표가 쓴 행·이상 건수는 절대 지우지 않는다)
+  if v_actual > 200 then
+    raise exception 'cleanup_aborted: 대상 %건이 상한(200)을 넘음 — 접두사를 확인하세요', v_actual;
+  end if;
+  if exists (
+    select 1 from public.tasks t join _cleanup_tasks c on c.id = t.id
+     where t.user_edited is true
+        or t.source not in ('migration', 'web')
+        or t.deleted_at is not null
+  ) then
+    raise exception 'cleanup_aborted: 대상에 대표가 고친 행·이미 삭제된 행이 섞여 있음';
+  end if;
+  if exists (select 1 from _cleanup_tasks) and coalesce(:'v_run_prefix', '') = '' then
+    raise exception 'cleanup_aborted: v_run_prefix 가 비었습니다';
+  end if;
 end $$;
 
 -- 2-3. 참조 순서대로 지운다(감사 로그 → 장부 → 업무).
@@ -122,6 +137,8 @@ rollback;
 --   · 실제 업무(대표가 만든 행) — 접두사에 걸리지 않으므로 위 쿼리에서 제외된다
 --   · private.app_owners(소유자 허용목록), auth.users(대표 계정)
 --   · 04 적용/롤백 이력은 DB 에 남지 않는다(함수 정의만 바뀐다)
+--   · 이 파일의 2-2 가드(K5): 건수 불일치·200건 초과·대표 수정 행·이미 삭제된 행·빈 접두사
+--     중 하나라도 걸리면 전체 문장이 중단되고 아무 것도 지우지 않는다(트랜잭션은 rollback 에서 끝난다).
 
 -- -----------------------------------------------------------------------------
 -- 5) 정리 후 검증

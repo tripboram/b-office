@@ -7,8 +7,53 @@
 
 ## [Unreleased]
 
-### Fixed (2026-11-29, V1.2 J1~J3 — Cel CTO 「I1~I6 최종 검수 및 잔여 보완」 반영, `dev` 전용)
+### Fixed (2026-11-30, V1.2 K1~K5 — Cel CTO 「운영 배포 전 최종 마감」 반영, `dev` 전용)
 
+**K1 — 이관 장부 마감 안전성 (`index.html`)**
+- `migProbeTaskRow()` 신규: 서버 조회 결과를 **`found` / `absent` / `unknown`** 으로 나눈다.
+  401·403(인증·권한), 5xx, 네트워크 오류, 그 밖의 4xx 는 `unknown` 이며 **`absent`(행 없음)로 쓰지 않는다**.
+  `fetchTask()` 의 null 하나로 '행 없음'을 판단하던 분기를 없앴다.
+- `migApplyOne()` 업무 수정 분기: 조회가 `unknown` 이면 `retry`(재시도·확인 대기)로 보존하고,
+  행이 실제로 사라졌으면(0행·삭제·`update_task` 404) **자동 `done` 대신 `needs_review`(`rowMissing`)** 로 남긴다.
+- `migConfirmTask()`: 수정 대상 행 소실은 `needs_review(rowMissing)`(생성형 항목은 기존처럼 `failed`+`needsCreate`).
+- `migTaskOnServer()`: 행을 찾은 뒤 승인 값(제목·완료·파트·기한)을 대조(`migRowDiff`)해 다르면 **`drift`** 로 돌려준다.
+  첫 대조는 `verifying`(한 번 더), 두 번째도 다르면 `needs_review(drift)`. 행 존재만으로 `done` 을 쓰지 않는다.
+- `registerImportConflicts()`: 충돌 행·설정 조회가 실패하면 `verifying` 으로 두고 `row_missing` 으로 표시하지 않는다.
+- 새 상태 `needs_review` 를 결과 패널·배너·확인 창에 표시하고 선택 동작을 제공한다:
+  `[이 기기 값으로 새로 만들기]`·`[이 기기 값 버리기(포기)]`(행 소실), `[승인한 값으로 다시 쓰기]`·`[서버 값 사용]`(값 불일치).
+  `finishMigration` 은 `needs_review` 가 남아 있으면 이관 완료를 기록하지 않는다.
+- 사라진 행을 다시 만들 때는 **별도 멱등 키**(`v1:<id>:r<nonce>`)를 쓴다 — 소프트 삭제된 행이 같은 키를 쥐고 있어
+  서버가 삭제된 행을 돌려주고 수정이 404 로 반복되던 경로를 막는다.
+- 테스트: `supabase/tools/browser_test_residual.py` **95/95 PASS** (K1 401·403·503 / K2 행 삭제·소프트 삭제 /
+  K3 값 대조·서버 값 사용·충돌 조회 실패 / K2 집계 / K4 모바일 입력).
+
+**K2 — 이관 결과 집계의 범위 명시**
+- 승인 시점의 검토·선택을 `rec.plan`(장부)·`lastMigrationResult.plan` 에 남기고, 결과 패널에 **『검토·선택 요약』**을 추가했다:
+  검토한 업무 n · 내 값으로 보냄 n · 서버 값 유지(보내지 않음) n · 이미 같음(보내지 않음) n · 서버에만 n ·
+  설정(내 값 전송/서버 값 유지/같음/빈 값이라 보내지 않음) 과 **보낸 설정 키 이름**.
+- 결과 패널의 숫자 위에 “위 숫자는 이번에 서버로 보낸 항목만 셉니다”를 명시했다.
+  `그대로`·`보호` 는 서버가 payload 를 처리한 결과이지 ‘검토한 전체’가 아니다.
+- **불필요한 빈 설정 행 방지**: 서버에 행도 없고 값도 빈 `links.*`·`memo.*` 는 payload 에 넣지 않는다(`settingIsEmpty`).
+  이미 같은 설정도 보내지 않는다. 보낼 항목이 하나도 없으면 장부를 만들지 않고 “보낼 항목이 없습니다”로 끝난다.
+- 원인 재현(수정 전 `880c658`): 서버에 행이 없던 `links.hixfield`(빈 값)가 자동으로 ‘내 값 사용’으로 전송되어
+  `설정 저장 1` + `links.hixfield={“url”:””}` 행이 생성됨 — 수정 후 같은 상황에서 `설정 저장 0`, 행 0.
+
+**K3 — 호스팅 보안 실측·CSP 판단 자료**
+- 실제 스테이징(`https://b-office-v12-stg-7q2m.pages.dev/`) 실측: 본문 sha256 `ab52b725…` = `dev@880c658` 빌드,
+  `X-Frame-Options: DENY`·`Permissions-Policy`·`Cross-Origin-Opener-Policy: same-origin` 적용 확인, CSP 없음.
+- CSP 후보 정책(인라인 스크립트·스타일 허용, Pretendard CDN, Supabase origin)을 `_headers` 주석에 두고,
+  `supabase/tools/csp_check.py` 로 **위반 0·음성 대조 위반 1** 을 확인했다(12/12 PASS). 적용 여부는 CTO 판단.
+
+**K4 — 모바일 입력 UX (비차단)**
+- 포커스된 입력칸을 보이는 영역(`visualViewport`) 안으로 옮기는 보정(`revealFocusedInput`)과,
+  키보드가 올라온 동안 복사 버튼 영역을 줄이는 `body.kb-open` CSS 를 추가했다(숨기지 않음).
+  layout·DOM 구조·확대 기능(`user-scalable` 미사용)은 그대로다.
+
+**K5 — 정리 준비**
+- `supabase/proposals/cleanup_staging_test_data.sql` 에 상한(200건)·`user_edited`·이미 삭제된 행·빈 접두사 가드를 추가했다(실행은 별도 승인).
+- 절차 문서 `docs/V1.2_CLEANUP_PROCEDURE.md` 추가(읽기 전용 확인 → 승인 → 트랜잭션 실행 → 사후 대조).
+
+### Fixed (2026-11-29, V1.2 J1~J3 — Cel CTO 「I1~I6 최종 검수 및 잔여 보완」 반영, `dev` 전용)
 **J1 — 이관 장부 복구 안전성 (`index.html`)**
 - `reconcileMigrationQueue()`·`migQueueResult()`·`resolveMissingMig()` 에서 **로컬 업무·큐 항목이 없다는 이유만으로 `done`** 처리하던 분기를 제거했다.
   이제 `done` 은 서버 저장이 확인된 경우(응답의 `dbId`/version, 또는 실제 서버 조회)에만 쓴다.

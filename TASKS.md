@@ -8,7 +8,25 @@
 ---
 
 
-## V1.2 — J1~J3 이관 장부 복구 안전성 · 스테이징 상태 정정 · 보안·정리 (2026-11-29, Cel CTO 「I1~I6 최종 검수 및 잔여 보완」 반영)
+## V1.2 — K1~K5 운영 배포 전 최종 마감 (2026-11-30, Cel CTO 「V1.2 — 운영 배포 전 최종 마감」 반영)
+
+기준: `dev @ 880c658` → 이번 커밋. **`main` 병합·운영 배포 없음**, `01~04` 재설치·수정 없음(SQL 변경 없음),
+실제 업무 데이터 이전 없음, 정리 SQL 실행 없음, 추가 비용 0원.
+
+| # | 지시 | 결과 | 근거 |
+|---|---|---|---|
+| K1 | 401·403·503·행 삭제를 '행 없음'으로 오판하지 않기 / 행 소실 시 원본 보존·사용자 확인 / 행 존재 ≠ 승인 데이터 반영 | ✅ | `migProbeTaskRow`·`migRowDiff`·`migConfirmTask`·`migApplyOne`·`migResyncApproved`·`migAcceptServer`·상태 `needs_review` |
+| K1 | 401·403·503·실제 행 삭제 실패 주입 검사 | ✅ **95/95 PASS**(전체) · 해당 항목 전부 PASS | `supabase/tools/browser_test_residual.py` |
+| K2 | `설정 저장 1` 원인 규명·동일/서버 유지 항목 제외 이유·집계 범위 표시·빈 설정 행 방지 | ✅ | 보고서 2절 · `buildMigPayload` `plan` · 결과 패널 『검토·선택 요약』 · `settingIsEmpty` |
+| K3 | 스테이징 URL 실측(sha256·보안 헤더)·CSP 판단 자료 | ✅ | 보고서 3절 · `supabase/tools/csp_check.py` 12/12 · `_headers` 주석 |
+| K4 | 모바일 입력(키보드) 비차단 개선·접근성 유지 | ✅ | `revealFocusedInput`·`body.kb-open` CSS · 테스트 PASS |
+| K5 | 정리 대상 읽기 전용 확인 절차·실행 파일·가드 | ✅ 준비 완료(실행 금지) | `supabase/proposals/cleanup_staging_test_data_preview.sql`(SELECT 만) · `cleanup_staging_test_data.sql`(가드 추가) · `docs/V1.2_CLEANUP_PROCEDURE.md` |
+| — | 기존 회귀(J1 · I1~I5 · I6 · G1~G7 · TASK A~E·F) | ✅ **37/37 · 54/54 · 36/36 · 98/98 · 219/219 PASS** | 각 `browser_test_*.py` |
+| — | 이관 드라이런 · 음성 시험 · 로컬 PG · 정적 검사 | ✅ 28/28 · 3/3 · 35/35 · ERROR 0 | `migration_dryrun.py`·`negative_tests.py`·`local_pg_verify.py`·`sql_static_check.py` |
+| — | 배포 ZIP 재생성 · 스모크 | ✅ **18/18 PASS** | `documents/b-office-v1.2-staging-https-bundle.zip` |
+
+- 미검증(그대로 남긴 것): 새 ZIP 의 실제 스테이징 배포(CEO 승인 전 금지), CSP 실제 적용, iPhone 실기 Safari(K4 실기 확인 1항목).
+
 
 기준: `dev @ d6e846d` → 이번 커밋. **`main` 병합·운영 배포 없음**, `01~04` 재설치·수정 없음(SQL 변경 없음), 실제 업무 데이터 이전 없음, 정리 SQL 실행 없음, 추가 비용 0원.
 
