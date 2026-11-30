@@ -413,17 +413,41 @@ class Handler(BaseHTTPRequestHandler):
         if mode == "lose_response":
             self._lose = True          # 효과는 적용하고 응답만 끊는다
             return None
+        if mode == "drop_connection":
+            self._drop = True          # 아무 응답 없이 연결을 끊는다(네트워크 오류)
+            return None
         if mode.startswith("status:"):
             code = int(mode.split(":", 1)[1])
             payload = {"code": "40001" if code == 409 else ("42501" if code in (401, 403) else "22023"),
                        "message": "injected failure " + mode}
             return (code, payload)
+        if mode == "object_body":
+            # 200 인데 배열이 아닌 본문(프록시·캐시 오류 페이지 등 비정상 응답)
+            return (200, {"ok": True, "message": "injected non-array body"})
+        if mode == "html_body":
+            return (200, None)
+        if mode == "no_id_row":
+            # 200 + 배열이지만 행 스키마가 예상과 다름(id 없음)
+            return (200, [{"title": "injected schema"}])
+        if mode == "missing_p0002":
+            # PostgREST 함수·RPC 가 "행이 없다"고 명시적으로 답한 404
+            return (404, {"code": "P0002", "message": "injected no_data_found"})
         return None
 
     def _send(self, status: int, body=None, extra=None):
         if getattr(self, "_lose", False):
             self._lose = False
             self.close_connection = True
+            return
+        if getattr(self, "_drop", False):
+            # 연결을 닫아 네트워크 실패(fetch reject)를 만든다
+            self._drop = False
+            self.close_connection = True
+            try:
+                self.wfile.flush()
+            except Exception:
+                pass
+            self.connection.close()
             return
         data = b""
         if body is not None:

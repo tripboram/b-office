@@ -7,6 +7,47 @@
 
 ## [Unreleased]
 
+### Fixed (2026-11-30, V1.2 운영 전환 전 최종 마감 — J1-④·4xx·CSP·정리 SQL, `dev` 전용)
+
+**J1-④ 재접속 간헐 실패 — 원인 규명·수정 (`index.html`)**
+- 원인: 재접속 직후 새로고침(reload)에서 **이전 문서와 새 문서가 같은 이관 마감을 동시에 실행**한다.
+  이전 문서는 이미 쓰기 탭 잠금을 새 문서에 넘긴 상태라 `save()` 가 거부되는데, `finishMigration()` 이
+  그 뒤에 `clearPendingMigration()` 으로 **장부를 무조건 지웠다** → 완료 표시(`meta.migrationDone`)는 저장되지 않고
+  장부만 사라져 새 문서가 이관을 마감할 근거가 없어짐(30초 안에 완료되지 않음).
+- 수정: `finishMigration()` 은 ① 쓰기 탭이 아니면 완료를 기록하지 않고, ② 완료 상태를 `save()` 로 **저장한 뒤에만**
+  장부를 지운다(저장 실패·거부 시 장부 보존). ③ 쓰기 탭을 넘겨받으면 `resumeMigrationIfPending()` 으로 남은 장부를 다시 마감한다.
+- 검증: 재현 하네스 `supabase/tools/repro_j1d.py` — 수정 전 **6회 중 3회 FAIL**(같은 서명), 수정 후 **36회 연속 PASS**.
+  J1 전체 37/37, K1~K4 95/95.
+
+**K1 후속 — `migTaskOnServer()` 4xx·비정상 응답 (`index.html`)**
+- 404 P0002 와 명시적 0행(200 `[]`)만 `absent`. 그 밖의 4xx(400·408·422·429 등)·비정상 응답(배열 아님·빈 본문·행에 id 없음)·
+  네트워크 실패는 `unknown` 으로 돌려 **행 없음으로 확정하지 않는다**. 다른 확인 키에서 행을 찾으면 `found` 가 우선한다.
+- 같은 결함 정리: `probeTaskRow()` 신규(3상태) — `conflictTask()`·삭제 충돌 경로가 `fetchTask()` 의 null(401·403·5xx·네트워크)을
+  "삭제됨"으로 처리해 이 기기 업무를 지우던 경로를 **확인 불가 = 재시도**로 바꿨다.
+- 검증: `supabase/tools/browser_test_unknown.py` **31/31 PASS**(응답 행렬 + 실제 장부 verifying 경로).
+
+**CSP 실제 적용 + 운영 번들 분리**
+- 최종 정책: `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net;
+  font-src 'self' data: https://cdn.jsdelivr.net; img-src 'self' data:; connect-src 'self' https://*.supabase.co;
+  object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`.
+  `connect-src` 는 `https://*.supabase.co` — 스테이징·운영 프로젝트가 달라도 정책을 고치지 않는다(앱 허용목록이 한 곳으로 좁힌다).
+- 스테이징/검수 번들: `_headers` 의 `/`·`/index.html` 에 CSP 적용(검사 패널은 QA 도구라 예외).
+- 운영 번들: `build_production_bundle.py` 신규 — `DEPLOY_ENV="production"`, CSP 를 `_headers`(`/*`)와
+  `<meta http-equiv>`(GitHub Pages 는 헤더 불가, frame-ancestors 제외) 두 방식으로 넣고 **검사 패널·fixture 를 제외**한다.
+- 검증: `csp_check.py` **39/39 PASS**(헤더 방식·meta 방식, 데스크톱·iPhone·다중 탭, 위반 0 + 음성 대조).
+
+**정리 SQL — Supabase SQL Editor 호환**
+- `cleanup_staging_test_data.sql`: psql 전용 `\set`·`:변수` 제거. 임시 설정 표 `_cleanup_cfg`(접두사·예상 건수·감사 로그 삭제 여부)
+  한 곳만 고치고, 미리보기에서 **정확한 대상 ID·건수**를 확정한 뒤 `do $$ … $$` 블록으로 실행한다.
+- 가드: 접두사 8자 미만·`mig-…`·건수 불일치·200건 초과·`user_edited`·이미 삭제된 행·다른 출처 → **전체 중단**.
+- **감사 로그는 기본 보존**(정리 사실만 `activity_logs` 에 1건 추가), 설정은 삭제하지 않는다.
+- 검증: `verify_cleanup_sql.py` **34/34 PASS** (로컬 PostgreSQL 16.2: 정상 1회 + 가드 7종 + 감사 옵션 + 01~04 무변경).
+
+### Docs
+- `docs/V1.2_GO_LIVE_CHECKLIST.md` 전면 갱신: 운영 DB(프로젝트 분리·01→02→04·소유자 등록·03 검증) · V1.1 `localStorage` 백업 ·
+  V1.2 이관·승인 모달 · 앱/DB 되돌리기 · 후속 백로그(K4 모바일 키보드 UX, CSP `unsafe-inline` 제거 등).
+- `docs/V1.2_CLEANUP_PROCEDURE.md`: SQL Editor 실행 절차·가드·감사 로그 보존 기준으로 갱신.
+
 ### Fixed (2026-11-30, V1.2 K1~K5 — Cel CTO 「운영 배포 전 최종 마감」 반영, `dev` 전용)
 
 **K1 — 이관 장부 마감 안전성 (`index.html`)**

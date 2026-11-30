@@ -8,6 +8,23 @@
 ---
 
 
+
+## V1.2 — 운영 전환 전 최종 마감 (2026-11-30 2차, Cel CTO 「최종 마감 1~5」 반영)
+
+기준: `dev @ ae30992` → 이번 커밋. **`main` 병합·운영 배포 없음**, `01~04` 무변경, 실제 업무 데이터 이전 없음,
+정리 SQL 실행 없음, 추가 비용 0원.
+
+| # | 지시 | 결과 | 근거 |
+|---|---|---|---|
+| 1 | J1-④ 간헐 실패 원인 규명·로그·해결 | ✅ | `finishMigration` 원자성(저장 후 장부 삭제)·쓰기 탭 가드·탭 인계 시 재확인 · 재현 `repro_j1d.py` 수정 전 3/6 FAIL → 수정 후 36/36 PASS · J1 37/37 |
+| 2 | `migTaskOnServer()` 4xx·비정상 응답 → `unknown` | ✅ | `migTaskOnServer`·`migSettingOnServer` 3상태 강화 · `probeTaskRow`(충돌 경로) · `browser_test_unknown.py` 31/31 |
+| 3 | 루트 CSP 적용·호환성 + 운영 번들 분리 | ✅ | `_headers`(`/`·`/index.html`) · `build_production_bundle.py`(meta+header, 패널·fixture 제외) · `csp_check.py` 39/39 |
+| 4 | 정리 SQL psql 문법 제거·대상 확정·감사 로그 보존 | ✅ | `cleanup_staging_test_data.sql` 재작성(`_cleanup_cfg`·`do $$`) · `verify_cleanup_sql.py` 34/34(로컬 PG 16.2) |
+| 5 | 운영 DB·V1.1 백업·이관·롤백 절차 확정 | ✅ | `docs/V1.2_GO_LIVE_CHECKLIST.md` 5~8절 |
+| K4 | iPhone 실기 키보드 UX | ⬜ 후속 백로그 | 11/30 실기에서 자동 노출 미해결(입력은 가능) — 운영 차단 사유 아님, 11절 B-1 |
+
+- 미실행(환경·승인): 스테이징 재배포, 운영 배포, 실제 정리 SQL 실행, 운영 Supabase 프로젝트 생성.
+
 ## V1.2 — K1~K5 운영 배포 전 최종 마감 (2026-11-30, Cel CTO 「V1.2 — 운영 배포 전 최종 마감」 반영)
 
 기준: `dev @ 880c658` → 이번 커밋. **`main` 병합·운영 배포 없음**, `01~04` 재설치·수정 없음(SQL 변경 없음),

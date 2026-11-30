@@ -1530,8 +1530,14 @@
     tab.active = true;
     tabAnnounce("claim");
     /* 다른 탭에서 넘겨받은 경우: 최신 서버 상태를 다시 읽은 뒤 쓰게 한다. */
-    if (!wasActive && tab.claimedOnce) {
-      setTimeout(function () { if (tab.active) syncAll({ auto: true }); }, 0);
+    if (!wasActive) {
+      setTimeout(function () {
+        if (!tab.active) return;
+        if (tab.claimedOnce) syncAll({ auto: true });
+        /* J1-④ — 쓰기 탭이 된 뒤 이관 장부만 남아 있으면(앞 탭이 완료를 기록하지 못한 경우)
+           여기서 다시 확인해 마감한다. */
+        resumeMigrationIfPending();
+      }, 0);
     }
     tab.claimedOnce = true;
     renderTabLock();
@@ -2180,10 +2186,11 @@
         if (c === "retry") return "retry";
         if (c === "auth") return "auth";
         if (c === "missing") return "deleted";                 // 이미 삭제됨 = 원하는 결과
-        if (c === "conflict") return fetchTask(db).then(function (remote) {
-          if (!remote || remote.deleted_at) return "deleted";
+        if (c === "conflict") return probeTaskRow(db).then(function (pr) {
+          if (pr.status === "unknown") return "retry";       // 확인 불가 ≠ 삭제됨
+          if (pr.status === "absent" || !pr.row || pr.row.deleted_at) return "deleted";
           return { kind: "delete", dbId: db, partId: op.partId, localId: op.localId,
-            op: op, snapshot: op.snapshot || null, remote: remote };
+            op: op, snapshot: op.snapshot || null, remote: pr.row };
         });
         if (c !== "ok") return failOp(op, r);
         return "done";
@@ -2261,9 +2268,31 @@
     });
   }
 
+  /* 조회 결과를 found | absent | unknown 으로 나눈다. fetchTask() 의 null 은 실패와 '행 없음'을 구분하지 못하므로,
+     '행이 없으니 이 기기 값도 지운다' 같은 판단에는 쓰지 않는다. */
+  function probeTaskRow(dbId) {
+    if (!cloud.session) return Promise.resolve({ status: "unknown", reason: "auth" });
+    if (!navigator.onLine) return Promise.resolve({ status: "unknown", reason: "offline" });
+    if (!dbId) return Promise.resolve({ status: "absent", reason: "no_id" });
+    return api("/rest/v1/tasks?id=eq." + encodeURIComponent(dbId) + "&select=*", { token: token() }).then(function (r) {
+      var c = classify(r);
+      if (c === "ok") {
+        if (!Array.isArray(r.data)) return { status: "unknown", reason: "server", http: r.status };
+        return r.data[0] ? { status: "found", row: r.data[0] } : { status: "absent" };
+      }
+      if (c === "missing") return { status: "absent" };
+      if (c === "auth") return { status: "unknown", reason: "auth", http: r.status };
+      return { status: "unknown", reason: (r.netError ? "network" : "server"), http: r.status || 0 };
+    });
+  }
+
   function conflictTask(op, task) {
-    return fetchTask(task.dbId || op.dbId).then(function (remote) {
-      if (!remote) return "deleted";
+    return probeTaskRow(task.dbId || op.dbId).then(function (pr) {
+      if (pr.status === "absent") return "deleted";
+      /* 확인할 수 없었던 것(401·403·5xx·네트워크·비정상 응답)은 삭제가 아니다 — 이 기기 값을 지우지 않고 큐에 둔다. */
+      if (pr.status === "unknown") return "retry";
+      var remote = pr.row;
+      if (!remote || remote.deleted_at) return "deleted";
       return { kind: "task", dbId: remote.id, partId: op.partId, localId: task.id, op: op, remote: remote };
     });
   }
@@ -4126,23 +4155,49 @@
     }
     if (entry && entry.legacyId) probes.push("legacy_id=eq." + migEnc(entry.legacyId));
     var i = 0;
+    /* K1 후속 — 4xx(404 P0002·빈 배열 외)와 비정상 응답(파싱 오류·예상 외 스키마·손상 본문)은
+       '행 없음'의 근거가 아니다. 다른 확인 키로 계속 찾되, 하나라도 그런 응답이 있었으면
+       absent 가 아니라 unknown 으로 돌려준다(승인 데이터 미반영을 완료로 마감하지 않기 위해). */
+    var abnormal = null;
+    function unresolved(reason, http, detail) {
+      if (!abnormal) abnormal = { reason: reason, http: http || 0, detail: detail || "" };
+    }
     function next() {
-      if (i >= probes.length) return Promise.resolve({ status: "absent" });
+      if (i >= probes.length) {
+        if (abnormal) return Promise.resolve({ status: "unknown", reason: abnormal.reason,
+          http: abnormal.http, detail: abnormal.detail });
+        return Promise.resolve({ status: "absent" });
+      }
       var q = probes[i++];
       return api("/rest/v1/tasks?" + q + "&select=*&deleted_at=is.null", { token: token() }).then(function (r) {
         var c = classify(r);
-        if (c === "ok" && Array.isArray(r.data)) {
-          if (!r.data[0]) return next();
+        if (c === "ok") {
+          if (!Array.isArray(r.data)) {            // 200 인데 배열이 아니다 — 파싱·프록시 오류 등 비정상 응답
+            unresolved("server", r.status, "not_array");
+            return next();
+          }
+          if (!r.data[0]) return next();           // 서버가 답했고 0행 — 다음 확인 키로
+          var row = r.data[0];
+          if (!row || !row.id) {                   // 예상 외 스키마(행에 id 없음)
+            unresolved("server", r.status, "no_id");
+            return next();
+          }
           /* K3 — 행 존재만으로 done 을 쓰지 않는다. 승인한 값과 대조해 다르면 drift 로 돌려준다. */
-          var diffs = migRowDiff(entry, r.data[0]);
-          return diffs.length ? { status: "drift", row: r.data[0], diffs: diffs }
-                              : { status: "found", row: r.data[0] };
+          var diffs = migRowDiff(entry, row);
+          return diffs.length ? { status: "drift", row: row, diffs: diffs }
+                              : { status: "found", row: row };
         }
+        if (c === "missing") return { status: "absent" };   // 404 P0002 — 서버가 '없다'고 답했다
         if (c === "auth") return { status: "unknown", reason: "auth", http: r.status };
         if (c === "retry" || c === "conflict") {
           return { status: "unknown", reason: (r.netError ? "network" : "server"), http: r.status };
         }
-        return next();                     // 그 밖의 4xx — 다른 키로 계속 확인
+        /* 그 밖의 4xx(400·422 등) — '행 없음'으로 확정하지 않고, 다른 키로 계속 확인한다. */
+        unresolved("server", r.status, (r.data && r.data.code) || "http" + r.status);
+        return next();
+      }, function () {
+        unresolved("network", 0, "fetch");
+        return next();
       });
     }
     return next();
@@ -4155,7 +4210,8 @@
     return api("/rest/v1/settings?key=eq." + migEnc(entry.key) + "&select=key,value,version",
       { token: token() }).then(function (r) {
       var c = classify(r);
-      if (c === "ok" && Array.isArray(r.data)) {
+      if (c === "ok") {
+        if (!Array.isArray(r.data)) return { status: "unknown", reason: "server", http: r.status };
         return r.data[0] ? { status: "found", row: r.data[0] } : { status: "absent" };
       }
       if (c === "auth") return { status: "unknown", reason: "auth" };
@@ -4782,6 +4838,9 @@
   /* 모든 승인 항목이 **서버 저장 확인(done·server)** 되었거나 대표가 **명시적으로 포기한(abandoned)** 뒤에만 이관 완료를 기록한다. */
   function finishMigration(rec) {
     if (!state) return false;
+    /* J1-④ — 쓰기 탭이 아니면 완료를 기록하지 않는다. 보기 전용 탭의 save() 는 거부되므로,
+       그 상태로 장부를 지우면 완료 상태가 어디에도 남지 않아 이관이 영원히 끝나지 않는다(간헐 실패의 원인). */
+    if (cloud.ownerVerified && !tab.active) return false;
     if (!rec) rec = loadPendingMigration();
     if (!rec) return false;
     var c = migFollowupCounts(rec);
@@ -4801,7 +4860,9 @@
     lr.followup = c;
     lr.completedAt = doneAt;
     state.meta.lastMigrationResult = lr;
-    save();
+    /* J1-④ — 완료 기록을 **기기에 저장한 뒤에만** 장부를 지운다. 저장이 거부·실패했으면 장부를 남겨
+       다음 확인(재접속·쓰기 탭 전환·다음 동기화)에서 다시 마감할 수 있게 한다. */
+    if (!save()) { updateMigrationBanner(); return false; }
     clearPendingMigration();
     updateMigrationBanner();
     if ($("migResultPanel") && !$("migResultPanel").hidden) renderMigResult();
@@ -5683,6 +5744,8 @@
     migConfirmTask: migConfirmTask,
     migSettingOnServer: migSettingOnServer,
     migProbeTaskRow: migProbeTaskRow,
+    migTaskOnServer: migTaskOnServer,
+    probeTaskRow: probeTaskRow,
     migRowDiff: migRowDiff,
     migReviewItems: function () { return migReviewItems(loadPendingMigration()); },
     migResyncApproved: migResyncApproved,

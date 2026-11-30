@@ -24,9 +24,9 @@ STAGE = WS / ".tmp" / "https-bundle-stage"
 SMOKE = WS / ".tmp" / "https-bundle-check"
 
 HEADERS = """# B. Office V1.2 스테이징 — 보안 응답 헤더 (Cloudflare Pages / Netlify 공통 _headers 형식)
-# CSP 는 아래 후보를 검토용으로 둔다(앱의 인라인 스크립트·스타일을 허용해야 해서 실기 확인 전 켜지 않는다).
-# 검증: supabase/tools/csp_check.py — 후보 정책을 실제로 붙여 위반 0 을 확인한다.
-# Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; img-src 'self' data:; connect-src 'self' https://adqnpldmoqmzrvzjcwxl.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+# CSP 는 **서비스 루트(/)와 index.html 에만** 건다. 검사 패널(http_security_check.html)은 사용자가 입력한
+# 주소로 요청하는 QA 도구라 CSP 예외로 둔다 — 운영 번들에는 이 패널이 아예 들어가지 않는다.
+# 검증: supabase/tools/csp_check.py (헤더·meta 두 방식 모두, 위반 0)
 /*
   X-Robots-Tag: noindex, nofollow
   Referrer-Policy: no-referrer
@@ -34,7 +34,19 @@ HEADERS = """# B. Office V1.2 스테이징 — 보안 응답 헤더 (Cloudflare 
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
   Cross-Origin-Opener-Policy: same-origin
+/
+  Content-Security-Policy: %(csp)s
+/index.html
+  Content-Security-Policy: %(csp)s
 """
+
+CSP = ("default-src 'self'; "
+       "script-src 'self' 'unsafe-inline'; "
+       "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+       "font-src 'self' data: https://cdn.jsdelivr.net; "
+       "img-src 'self' data:; "
+       "connect-src 'self' https://*.supabase.co; "
+       "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 README = """B. Office V1.2 — HTTPS 스테이징 배포 묶음 (검수본 · 2026-11-30 K1~K5 반영)
 =====================================================================
@@ -47,7 +59,7 @@ README = """B. Office V1.2 — HTTPS 스테이징 배포 묶음 (검수본 · 20
   index.html                          스테이징 앱 (이미지·캐릭터 base64 내장)
   http_security_check.html            HTTP 보안·배치 동시성 검사 패널 (QA 도구)
   fixtures/synthetic_backup_v1.json   이전 검토용 합성 백업 (실제 업무 데이터 아님)
-  _headers                            보안 헤더 6종(noindex, XFO, Permissions-Policy, COOP …). CSP 는 주석 처리
+  _headers                            보안 헤더 6종 + CSP(서비스 루트·index.html) — 이번 판에서 켰습니다
   robots.txt                          수집 차단
   README-DEPLOY.txt                   이 문서
 
@@ -61,7 +73,7 @@ README = """B. Office V1.2 — HTTPS 스테이징 배포 묶음 (검수본 · 20
   · 헤더: `curl -sI https://b-office-v12-stg-7q2m.pages.dev/`
       x-frame-options: DENY · permissions-policy: … · cross-origin-opener-policy: same-origin
       referrer-policy: no-referrer · x-content-type-options: nosniff · x-robots-tag: noindex
-      (Content-Security-Policy 는 아직 넣지 않았습니다 — 검토 자료는 검수 보고서 3절)
+      content-security-policy: (이번 판부터 있음 — 서비스 루트와 index.html)
 
 이번 판에서 달라진 것 (K1~K5)
   · K1 — 이관 승인 뒤 서버 확인에서 401·403·503·네트워크 실패를 '행 없음'으로 오판하지 않습니다.
@@ -98,7 +110,7 @@ def main() -> int:
     shutil.copy2(REPO / "index.html", STAGE / "index.html")
     shutil.copy2(REPO / "supabase/tools/http_security_check.html", STAGE / "http_security_check.html")
     shutil.copy2(REPO / "supabase/tools/fixtures/synthetic_backup_v1.json", STAGE / "fixtures/synthetic_backup_v1.json")
-    (STAGE / "_headers").write_text(HEADERS, encoding="utf-8")
+    (STAGE / "_headers").write_text(HEADERS % {"csp": CSP}, encoding="utf-8")
     (STAGE / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="utf-8")
 
     idx = (STAGE / "index.html").read_bytes()
