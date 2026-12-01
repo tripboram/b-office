@@ -2,6 +2,8 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8" />
+<!-- name="b-office-csp" -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; img-src 'self' data:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="robots" content="noindex, nofollow" />
 <title>B. Office · 7개 파트 데스크</title>
@@ -723,7 +725,7 @@
     <button class="sync" id="syncBtn" type="button" data-state="idle" title="클릭하면 지금 동기화합니다">
       <span class="sdot" aria-hidden="true"></span><span class="lbl" id="syncLabel">동기화</span><time id="syncTime"></time>
     </button>
-    <span class="env" id="envBadge">STAGING</span>
+    <span class="env" id="envBadge">PRODUCTION</span>
     <span class="live" id="liveBadge" data-state="idle" role="status" aria-live="polite" title="네트워크 연결 상태"><i aria-hidden="true"></i><span id="liveLabel">연결 확인</span></span>
     <button class="btn ghost logout-btn" id="btnLogout" type="button">로그아웃</button>
   </div>
@@ -939,7 +941,7 @@
       <button class="btn primary" id="loginBtn" type="submit">로그인</button>
     </form>
     <details id="connBox">
-      <summary>연결 정보 · <b id="connEnvLabel">STAGING</b></summary>
+      <summary>연결 정보 · <b id="connEnvLabel">PRODUCTION</b></summary>
       <label for="cfgUrl">서버 (고정)</label>
       <input id="cfgUrl" type="text" readonly autocomplete="off" spellcheck="false">
       <label for="cfgKey">Publishable 키 (고정)</label>
@@ -1308,22 +1310,21 @@
 
   /* =========================================================
      연결 설정 — 허용목록 고정 (TASK D)
-     DEPLOY_ENV 를 "production" 으로 바꾼 배포에서는 스테이징 기본값을 쓰지 않는다.
+     이 배포는 운영(production)이며 기본 연결은 운영 프로젝트 하나뿐이다.
      ========================================================= */
-  var DEPLOY_ENV = "staging";
+  var DEPLOY_ENV = "production";
   var LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
-  // 로컬 페이지에서도 기본은 스테이징이다. 자동 테스트만 ?mock=1 로 테스트 대역을 쓴다.
+  // 기본 연결은 운영 서버다. 로컬 자동 테스트만 ?mock=1 로 테스트 대역을 쓴다.
   var USE_MOCK = LOOPBACK && /[?&]mock=1/.test(location.search);
   var LOCAL_DEFAULT = { url: "http://127.0.0.1:8899", key: "sb_publishable_test_key_for_local_mock" };
   var ALLOWED_URLS = {
-    staging: ["https://adqnpldmoqmzrvzjcwxl.supabase.co"],
-    production: []                 // 운영 배포 시 운영 URL만 이 배열에 넣는다(스테이징 값 제거)
+    production: ["https://bjrkiogfrjmdlameaxws.supabase.co"]
   };
   var CLOUD_DEFAULT = USE_MOCK
-    ? LOCAL_DEFAULT                                        // 자동 테스트용 테스트 대역(?mock=1)
+    ? LOCAL_DEFAULT
     : (DEPLOY_ENV === "production")
-      ? { url: (ALLOWED_URLS.production[0] || ""), key: "" }
-      : { url: ALLOWED_URLS.staging[0], key: "sb_publishable_Ecl2i4qqKmb9C1nOR325wg_IG6g0S4L" };
+      ? { url: (ALLOWED_URLS.production[0] || ""), key: "sb_publishable_H_wnBBqvpg1b6MftHp8Urw_ZJoz-2Uo" }
+      : { url: "", key: "" };
 
   function normalizeUrl(u) { return String(u || "").trim().replace(/\/+$/, ""); }
 
@@ -1346,7 +1347,7 @@
   function validateConnection(url, key) {
     var u = normalizeUrl(url), k = String(key || "").trim();
     var allowed = ALLOWED_URLS[DEPLOY_ENV] || [];
-    var every = (ALLOWED_URLS.staging || []).concat(ALLOWED_URLS.production || []);
+    var every = (ALLOWED_URLS.production || []);
     if (!u) return { ok: false, error: "서버 주소가 설정되지 않았습니다." };
     // 로컬에서 연 테스트 페이지에 한해 loopback 주소만 허용한다(배포 페이지에서는 적용되지 않음).
     var loop = USE_MOCK ? /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.exec(u) : null;
@@ -1359,7 +1360,7 @@
     if (allowed.indexOf(u) < 0) {
       return { ok: false, error: every.indexOf(u) >= 0
         ? ("이 배포에서는 " + DEPLOY_ENV + " 서버만 사용할 수 있습니다.")
-        : "허용되지 않은 서버 주소입니다. 스테이징/운영 주소만 사용할 수 있습니다." };
+        : "허용되지 않은 서버 주소입니다. 운영 서버 주소만 사용할 수 있습니다." };
     }
     if (!k) return { ok: false, error: "publishable 키가 없습니다." };
     if (/sb_secret_|service_role|secret[_-]?key/i.test(k)) {
