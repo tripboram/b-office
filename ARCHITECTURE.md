@@ -1,8 +1,8 @@
 # ARCHITECTURE.md — B. Office 시스템 구조
 
-- 문서 기준: **V1.1** (`dev` 브랜치)
-- 최종 갱신: 2026-11-28
-- 관련 문서: `AGENTS.md`, `ROADMAP.md`, `TASKS.md`, `docs/SUPABASE_DESIGN.md`
+- 문서 기준: **V1.1 + V1.2 준비(Pre-SQL)** (`dev` 브랜치)
+- 최종 갱신: 2026-11-29
+- 관련 문서: `AGENTS.md`, `ROADMAP.md`, `TASKS.md`, `docs/SUPABASE_DESIGN.md`, `docs/V1.2_MIGRATION_AND_TEST_PLAN.md`, `supabase/*.sql`
 - 구성: **CEO**(대표) · **CHIEF & COO** Bella(벨라) · **CTO & CSO** Celeste(셀레스테, 약칭 Cel·셀)
 
 ---
@@ -335,6 +335,57 @@ FORBIDDEN  Resource not accessible by integration
 - 할 수 없는 일: 결재 승인, 데이터 삭제, 설정·시크릿 조회, 다른 사용자 데이터 접근.
 - 승인은 언제나 대표 세션에서만 이루어진다(에이전트의 자기 승인 금지).
 
+### 4.6 SQL 적용 단위와 검증 (2026-11-29 Pre-SQL 준비)
+
+설계 문서를 실제 실행 파일로 옮겼다. 2026-11-29 CEO·Cel CTO 가 `b-office-staging` 에 `01`·`02`·`03` 을 실행해 **53 PASS / 0 FAIL / 0 SKIP / Z01 PASS** 를 확인했고, 이후 발견된 3건(정책식 4인자 `replace`, `"char" ||`, `pg_get_expr` 전환)을 수정해 `dev` 소스와 스테이징을 일치시켰다. **운영 프로젝트에는 아직 실행하지 않았다.**
+
+| 파일 | 역할 | 실행 단위 |
+|---|---|---|
+| `supabase/01_schema.sql` | 스키마·enum·인덱스·트리거·RLS·권한·`private` 헬퍼·시드 + 적용 자기점검 | 1회(재실행 안전) |
+| `supabase/02_rpc.sql` | RPC 11개(사람용 8 · V1.4용 3은 **정의만, 실행 권한 0**) + 권한 + 자기점검 | 1회(재실행 안전) |
+| `supabase/04_v12_import_concurrency_protection.sql` | **증분(2026-11-29, G6 + H1~H4)** — 01~03 재실행 없이 함수만 교체하고 **단일 트랜잭션(BEGIN…COMMIT)** 으로 [함수 + 권한 + 자기점검]을 묶는다. ① payload 의 `expected_version`/`setting_versions` 를 행 잠금 뒤 대조해 승인 뒤 서버 변경을 **덮지 않고** `conflicts[]` 로 돌려준다 ② 신규 설정·업무의 **동시 INSERT(unique_violation)를 서버 오류가 아니라 충돌**로 돌려준다(이긴 행 보존) ③ `expected_version > 0` 인데 행이 없으면 **만들지 않는다**(자동 복원 금지) ④ version 없는 payload 는 `22023` 으로 **거부**한다(02 규칙으로 돌아가지 않음). 같은 batch·같은 payload 의 replay 는 검증 **전에** 끝나 예전 payload 도 그대로 동작 | 1회(재실행 안전) |
+| `supabase/04_v12_import_concurrency_protection_verify.sql` | 04 적용 **전/후 확인(읽기 전용)** — STATE(APPLIED/PARTIAL/ROLLED_BACK/UNKNOWN) · 정의 md5 · 가드 유무 · 권한 · 데이터 행 수·지문(NOTICE). 전/후 지문이 같아야 한다 | 적용 전·후 |
+| `supabase/04_v12_import_concurrency_protection_rollback.sql` | 04 되돌리기 — 02 의 `import_local_backup` 정의를 **바이트 그대로** 복원하고 `private.import_setting_guarded` 를 제거. **단일 트랜잭션 + 자기점검**(실패하면 되돌림 자체가 취소된다) | 필요 시 |
+| `supabase/03_verify_security_and_concurrency.sql` | 스테이징 전용 검증 **53개 검사**(S20·B26·C06·Z01). 검증 본문 전체가 **단일 트랜잭션이고 항상 롤백**된다(sentinel 예외) — 실행 흔적 0, 롤백 뒤 Z01 이 네 테이블의 행 수·내용·version 해시 불변을 증명한다 | 검증할 때마다 |
+| `supabase/tools/sql_static_check.py` | 재현 가능한 정적 검사(구문·plpgsql·생성 순서·`ON CONFLICT`·컬럼) | SQL 변경 시마다 |
+| `supabase/tools/verify_import_concurrency.sh` | 별도 psql 세션 2개의 동시 이관 시험(같은 batch 동일/상이 payload, 재시도, 장부·감사 로그) | 스테이징에서 1회(DB 직결) |
+| `supabase/tools/concurrency_driver.py` | DB 비밀번호 없이 같은 경쟁을 RPC 로 재현하는 대안(대표 JWT 사용). H2(동시 신규 생성) 신호까지 판정 | 스테이징에서 1회 |
+| `supabase/tools/local_pg_verify.py` | **로컬 PostgreSQL 16 실검증** — 부트스트랩 모드로 클러스터를 만들어 01→02→04 를 적용하고 H1~H4(동시 INSERT 경쟁·행 소실·필수 version·적용/롤백 원자성)를 실제 세션 2개로 확인. 스테이징 접속 없음 | 도구 변경 시마다 |
+| `supabase/tools/http_security_check.py` · `.html` | 실제 HTTP 익명/키/소유자 세션 검증(CLI·브라우저 패널) | 스테이징에서 수시 |
+| `supabase/tools/browser_test_v12.py` | 로그인·동기화·오프라인·충돌·회귀·모바일 실제 Chromium 검증(테스트 대역 사용) | 프런트엔드 변경 시 |
+| `supabase/tools/migration_dryrun.py` | 합성 JSON 이관 드라이런(매핑·중복·보호·재이관·원자성) | 이관 로직 변경 시 |
+
+- **스테이징 프로젝트**: `b-office-staging` — Supabase 조직 `B.Office`(Free), 리전 Northeast Asia (Seoul), `https://adqnpldmoqmzrvzjcwxl.supabase.co`. 운영 프로젝트는 아직 없다.
+- **권한 모델**: 도메인 7개 테이블은 `authenticated`에게 **select만** 준다(6.4 A안). 쓰기는 전부 `security definer` RPC. `activity_logs`는 select 외 전면 차단.
+- **`private` 스키마**: 테이블·함수 권한은 회수하되 **USAGE만 `authenticated`에 부여**한다. RLS 정책이 `private.is_owner()`를 호출할 때 스키마 USAGE가 없으면 조회 자체가 권한 오류가 되기 때문이다(설계 3.3의 "미부여"에서 변경).
+- **검증 한계**: 이 단계에서는 파서(libpg_query PG18.6)·plpgsql 본문·생성 순서·컬럼 대조·`ON CONFLICT` 추론 대조까지만 했다. RLS 실제 차단·트리거·`SET ROLE`·`auth.uid()`는 스테이징에서 `03` 스크립트로 확인한다. 이 작업 환경에는 **실행 가능한 PostgreSQL 서버가 없다** — 번들 16.2 바이너리는 있으나 컨테이너에 `/etc/passwd` 가 없어 `getpwuid(1000)` 이 실패하고 비특권 user namespace 도 막혀 `initdb`/`postgres` 를 띄울 수 없다. 상세는 `docs/V1.2_MIGRATION_AND_TEST_PLAN.md` 11·15절.
+- **이관 version 대조(G6)**: `expected_version` 은 "승인(미리보기) 당시의 행 version"이고 `0` 은 "미리보기에 없던 신규"다. 이관은 `SELECT … FOR UPDATE` 로 행을 잠근 뒤 현재 version 과 다르면 **쓰지 않고** `version_conflict`/`conflicts[{type, legacy_id|key, id, expected_version, server_version}]` 로 돌려준다. 앱은 그 항목을 충돌 검토로 띄우고 대표가 [승인한 값 유지] 또는 [서버 값 사용]을 고른다. 값이 없으면 02 와 똑같이 동작한다(하위 호환). 04 생성물은 손으로 고치지 않고 `build_04_sql.py`(롤백 포함)로 만든다.
+- **이관 보호의 기준은 `user_edited`** 다(`source` 아님). 이관 배치는 사용자가 고친 행·삭제한 행을 덮어쓰거나 되살리지 않고, 같은 `batch_id` 에 다른 내용이 오면 `private.migration_batches` 의 `payload_hash` 로 거부한다(설계 11.4).
+- **배치 선점은 도메인 쓰기보다 앞**이다. `import_local_backup` 은 advisory lock + `insert … on conflict do nothing` 으로 장부 행을 먼저 만들고(1행=선점), 그 다음 hash 를 확인한다. 재실행은 `replay_count` 만 올리고 `tasks`·`settings` 에 쓰지 않는다. 내용 비교에서 `migration_batch` 는 제외하므로 새 `batch_id` + 같은 내용은 `version` 을 올리지 않는다(TASK A·B).
+- **검증 스크립트는 데이터를 바꾸지 않는다.** `03` 은 본문 전체를 한 트랜잭션으로 돌리고 항상 롤백하며, 롤백 **뒤에** 기존 데이터 불변(Z01)을 계산해 보여 준다. Supabase SQL Editor 는 마지막 결과 집합만 표시하므로 최상위 `ROLLBACK;` 대신 sentinel 예외를 쓴다(TASK C).
+- **실행 안내**: `docs/CEO_STAGING_SQL_GUIDE.md` — 순서(01→02→03), `<CEO_TEST_USER_UUID>` 교체 방법, 성공 기준, 실패 복구(TASK D).
+
+### 4.7 V1.2 프런트엔드 구현 (2026-11-29, `dev` 전용)
+
+`index.html` 단일 파일 구조를 유지한 채 로그인·클라우드 동기화를 넣었다. 기존 오피스 일러스트·7파트·5탭·CSS는 그대로 두고, 로그인 화면·저장 상태 칩·충돌 모달만 추가했다.
+
+| 영역 | 구현 |
+|---|---|
+| 로그인 | Supabase Auth `POST /auth/v1/token?grant_type=password`. 세션(access·refresh·만료시각)은 `localStorage[b-office-session-v1]` 에 둔다. 새로고침 시 refresh token 으로 갱신한다 |
+| 접근 보호 | 세션이 없으면 `#appShell` 을 숨기고 `state` 를 **null** 로 둔다. 로그인 전에는 업무 데이터를 읽지도 그리지도 않는다. 로그아웃은 세션 삭제 → DOM 비우기 → 새로고침 |
+| 연결 설정 | `CLOUD_DEFAULT` 에 스테이징 URL·**publishable 키**를 기본값으로 둔다(둘 다 공개 가능). 로그인 화면의 “연결 설정”에서 바꿀 수 있고 `localStorage[b-office-cloud-config-v1]` 에 저장된다. secret 키는 넣지 않는다 |
+| 업무 동기화 | 읽기는 PostgREST `GET /rest/v1/tasks` 를 `limit=1000&offset` 으로 페이지네이션하고 `Prefer: count=exact` 의 `Content-Range` 총계와 대조한다. 총계가 다르면 **부분 조회로 간주해 병합·삭제 반영을 중단**한다. 쓰기는 `create_task`·`update_task`·`delete_task` RPC 만 쓴다(직접 테이블 쓰기 없음) |
+| 설정 동기화 | `ui.motion`·`links.chatgpt`·`links.hixfield`·`memo.<PART>` 7개를 `upsert_setting` 으로 쓴다. 값이 같으면 서버가 version 을 올리지 않는다 |
+| 저장 상태 | 상단 칩 5상태: `기기에 저장됨` · `서버 전송 중(전송 대기 n건)` · `동기화 완료` · `오프라인 · 기기에 저장` · `확인 필요(충돌)/오류`. 옆의 `LIVE` 배지는 **네트워크·서버 연결**만 뜻하고 오프라인이면 `OFFLINE`, 온라인인데 서버 실패면 `연결 오류`다(G3) |
+| 첫 화면(G1) | 새 브라우저는 업무 0건으로 시작한다. 첫 `pullAll()` 전에는 목록 대신 로딩을 그리고, 서버 0건이면 `저장된 업무가 없습니다` + **[기본 체크리스트 예시 추가]** 만 둔다(자동 업로드 없음). 예시는 버튼을 눌렀을 때만 생성·전송한다 |
+| 오프라인 | 변경은 로컬에 먼저 반영하고 `localStorage[b-office-sync-queue-v1]` 큐에 쌓는다. 네트워크 실패·5xx 는 큐를 유지하고, `online` 이벤트·60초 주기·수동 클릭에서 재시도한다 |
+| 충돌 | `version` 낙관적 잠금(40001). 충돌 시 서버 행을 다시 읽어 **내 값 / 서버 값**을 모달에 나란히 보여 주고, 선택에 따라 재시도하거나 서버 값을 채택한다. 확인 전에는 그 항목을 병합에서 제외해 덮어쓰지 않는다 |
+| 이관 | “JSON 불러오기”는 기존 백업 포맷을 그대로 읽고, 로그인 상태면 같은 내용을 `import_local_backup` payload 로 변환해 서버에도 반영한다. 중복 후보(같은 id 또는 같은 파트·제목)를 먼저 알려 준다 |
+
+- **클라이언트에 두는 키는 publishable 키뿐**이다. RLS·권한이 실제 경계이고, 키는 공개를 전제로 한다(4.2).
+- **1,000행 제한**: 한 번에 1,000행까지만 오므로 마지막 페이지가 1,000행이면 다음 페이지를 이어 읽는다. 총계와 받은 행 수가 다르면 “전체 동기화 완료”로 표시하지 않는다.
+- **로그아웃 후 토큰**: Supabase access token 은 만료(기본 1시간) 전까지 서버에서 유효하고, 로그아웃은 refresh token 을 폐기한다. 화면은 세션을 즉시 지우지만, 서버 측 즉시 무효화가 필요하면 토큰 수명 단축·서버 세션 폐기를 별도로 설계해야 한다(현재 범위 아님).
+
 ---
 
 ## 5. 데이터 흐름
@@ -399,3 +450,59 @@ python3 -m http.server 8000     # http://localhost:8000
 | DB 원본 + localStorage 캐시 | 기기 간 동기화와 오프라인 내성 동시 확보 | DB 단독(오프라인 취약) |
 | 피클은 화이트리스트 RPC | 관리자 키 노출 없이 자동화 | `service_role` 공유(유출 시 전체 노출) |
 | `noindex`는 보조 수단 | 검색 노출 감소 목적, 보안 아님 | — |
+
+
+---
+
+## 8. V1.2 I1~I6 — 재연결·이관 장부·모바일 뷰포트 (2026-11-29)
+
+### 8.1 연결 상태와 저장 상태는 다른 사실이다
+- `LIVE`/`OFFLINE`/`연결 오류` 는 **네트워크·서버 도달**을, 저장 표시는 **변경이 어디까지 갔는지**를 뜻한다.
+- 오프라인에서 돌아오면 `재연결 중…` 구간(기본 8초)을 둔다. 이 구간의 5xx·무응답은 `연결 오류`로 번쩍이지 않고
+  1.5초부터 백오프로 자동 재시도하며, 대기 큐는 그대로 둔다. 2xx·4xx 는 서버가 살아 있다는 뜻이므로 구간을 끝낸다.
+- 인증 오류와 서버가 거부한 변경(4xx)은 구간과 무관하게 표시한다. 유예 후에도 실패하면 `연결 오류`로 남긴다.
+
+### 8.2 이관 장부 상태 기계
+승인 후속 항목은 `pending → queued → verifying → done | failed | needs_review`,  또는 `pending → done | server | conflict | failed`,
+사용자가 명시적으로 포기한 항목은 `abandoned` 다.
+- **`needs_review`** (K1·K2) 는 서버 확인 결과 **사람이 골라야 하는** 상태다.
+  · `rowMissing`: 수정 대상 서버 행이 사라졌다(404·0행·삭제) — 자동 `done` 금지, 승인 원본 값은 보존.
+  · `drift`: 서버 행은 있지만 승인한 값(제목·완료·파트·기한)이 반영되지 않았다.
+  두 경우 모두 완료로 세지 않는다. 확인 창에서 [이 기기 값으로 새로 만들기]/[포기] 또는
+  [승인한 값으로 다시 쓰기]/[서버 값 사용]을 고른다.
+- **K1 — 조회 실패는 '행 없음'이 아니다.** `migProbeTaskRow()` 는 `found`/`absent`/`unknown` 를 나눈다:
+  401·403(인증·권한), 5xx, 네트워크 오류, 400 대는 `unknown` → 재시도(`pending`) 또는 `verifying` 으로 두고 `absent` 로 쓰지 않는다.
+- **K1 — 행 존재 ≠ 승인 데이터 반영.** `migTaskOnServer()` 는 행을 찾은 뒤 승인 값과 대조해(`migRowDiff`) 다르면 `drift` 로 돌려준다.
+  첫 대조는 `verifying`(한 번 더 확인), 두 번째도 다르면 `needs_review` 다.
+- **`queued`** 는 "이 기기에서 생성/수정 요청을 큐에 넣었다"는 뜻이며 **완료가 아니다**. 오프라인·응답 유실은 `queued` 로 남아
+  재접속 시 자동 재시도한다.
+- **J1 — `done` 은 서버 저장이 확인된 경우에만 쓴다.** 응답이 준 서버 id(`dbId`)·version 이 있거나, 실제 서버 조회
+  (멱등 키 `v1:<local id>` · `legacy_id` · `dbId`)로 행이 확인된 경우만 해당한다. 설정은 서버 값이 승인 값과 **같을 때만** 확인으로 본다.
+- **`verifying`** 은 "서버에 저장됐는지 확인 중"(확인 대기)이다. 오프라인·서버 오류로 확인할 수 없을 때 이 상태로 두고,
+  완료로 마감하지 않는다.
+- **이 기기에 없다는 것은 저장 성공의 증거가 아니다.** 큐·로컬 항목이 모두 없어졌거나 로컬 `dbId` 가 없으면
+  서버 조회로 대조한다. 서버에 없으면 `failed`(승인한 원본 값 보존·재시도 가능)로 남기고, 확인 불가면 `verifying` 을 유지한다.
+- **`abandoned`** 는 대표가 "이 기기 값을 버리기로" 명시적으로 고른 상태다. `done`(저장 확인)과 섞지 않는다.
+- 앱 시작·동기화 뒤에 `reconcileMigrationQueue()` 가 `queued`·`verifying` 을 실제 서버와 대조한다.
+- `finishMigration` 은 승인된 **모든** 후속 항목(업무·설정·삭제)이 `done`/`server` 이거나 `abandoned` 일 때만 이관 완료를 기록한다.
+  `needs_review`·`conflict`·`failed`·`pending`·`verifying` 이 하나라도 있으면 기록하지 않는다.
+- `maybeFinishMigrationFromQueue()` 는 `reconcileMigrationQueue()` 가 끝난 뒤 **최신 장부를 다시 읽어** 완료 여부를 판정한다.
+- 생성 요청은 서버 `create_task` 의 멱등 키(`v1:<local id>`)를 쓰고, 같은 업무의 요청이 이미 큐에 있으면 새로 넣지 않는다.
+- 승인 장부(`approved`)는 승인한 원본 값(제목·기한·완료·파트)을 **`original` 로 보존**한다. 기기 업무와 큐가 모두 사라져도 그 값으로 다시 만들 수 있다.
+- 결과는 `state.meta.lastMigrationResult` 에 남아 결과 패널이 장부를 비운 뒤에도 실제 수치를 보여 준다.
+- `bootApp()` 은 동시에 두 번 실행되지 않는다(중복 열림이 오래된 상태 복사본으로 방금 저장한 이관 완료를 덮지 않게).
+
+### 8.3 모바일 뷰포트 (iPhone Safari)
+- `viewport` 는 `width=device-width, initial-scale=1, viewport-fit=cover` 만 쓴다. `user-scalable=no`·`maximum-scale` 금지.
+- 모바일 입력칸은 16px 로 두어 iOS 포커스 자동 확대를 막는다(확대 자체를 막는 것이 아니다).
+- `visualViewport` 의 크기·`offsetTop` 을 CSS 변수(`--app-vvheight`·`--app-vvtop`)로 반영해, 주소창·키보드로 보이는
+  영역이 줄어도 시트가 그 안에 들어오게 한다. `.sheet-body{min-height:0}` 로 푸터가 밀려 잘리지 않게 한다.
+- 안전 영역은 `env(safe-area-inset-*)` 로만 보정한다(inset 이 0 인 기기에는 영향 없음).
+
+### 8.4 소프트 키보드 보정 (K4)
+- 소프트 키보드는 `visualViewport` 높이만 줄이고 layout 은 그대로다. 그래서 layout 을 건드리지 않고 두 가지만 한다:
+  - 포커스된 입력칸(`INPUT`·`TEXTAREA`)을 `scrollIntoView({block:'center'})` 로 옮기고, 그래도 보이는 영역
+    (`visualViewport.height`·`offsetTop`) 밖이면 **그 차이만큼만** 가장 가까운 스크롤 컨테이너(없으면 창)를 더 스크롤한다.
+  - 키보드가 올라온 동안(`body.kb-open`) 복사 버튼 영역을 줄여 메모칸 공간을 준다. 버튼은 숨기지 않는다.
+- 키보드 판정은 `window.innerHeight - visualViewport.height > 120` 이다. 키보드가 없는 데스크톱에서는 아무 것도 바뀌지 않는다.
+- 확대(핀치 줌)는 막지 않는다 — `user-scalable`·`maximum-scale` 을 쓰지 않는다.

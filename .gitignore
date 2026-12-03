@@ -1,0 +1,7 @@
+# 작업 환경 임시 파일 (커밋 금지)
+.tmp/
+.pglocal/
+
+# Python
+__pycache__/
+*.pyc
