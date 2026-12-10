@@ -46,9 +46,10 @@
     var d = r.data || {};
     var msg = d.message || d.error_description || d.msg || d.error || (r.text || "").slice(0, 160);
     var code = d.code || "";
-    if (code === "PGRST202" || code === "PGRST205" || r.status === 404) {
+    if (code === "PGRST202" || code === "PGRST205") {
       return "V1.3a SQL(supabase/05_v13_rpc.sql)이 아직 적용되지 않았습니다";
     }
+    if (code === "P0002") return "대상 항목을 찾지 못했습니다(이미 삭제됐거나 없습니다)";
     if (code === "42501" || r.status === 401 || r.status === 403) return "권한이 없습니다(대표 세션 필요)";
     if (code === "40001") return "다른 곳에서 먼저 바뀌었습니다(버전 충돌) — 새로고침 후 다시 시도";
     if (r.status === 429) return "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요";
