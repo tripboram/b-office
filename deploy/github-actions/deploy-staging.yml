@@ -1,0 +1,99 @@
+name: deploy-staging
+
+# B. Office V1.3 A안 — dev push → 스테이징 자동 배포(Cloudflare Pages)
+#
+#   바뀌는 것: ZIP 을 아이폰에서 손으로 올리던 절차가 없어진다.
+#   그대로인 것: 스테이징은 여전히 **스테이징 Supabase** 만 본다(config/staging.json).
+#                운영 값은 이 워크플로가 만들지 않는다(빌드 자체가 staging).
+#
+#   필요한 저장소 비밀(CEO 가 GitHub Settings → Secrets 에 등록):
+#     CLOUDFLARE_API_TOKEN   — Cloudflare Pages 편집 권한 토큰
+#     CLOUDFLARE_ACCOUNT_ID  — Cloudflare 계정 ID
+#   비밀이 없으면 배포 단계는 **건너뛴다**(실패 아님). 산출물은 Actions artifact 로 남는다.
+
+on:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  deployments: write
+
+concurrency:
+  group: staging
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 스테이징 산출물
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 빌드
+        run: |
+          python tools/build_v13.py --env staging --out dist/staging
+          cp supabase/tools/http_security_check.html dist/staging/http_security_check.html
+          mkdir -p dist/staging/fixtures
+          cp supabase/tools/fixtures/synthetic_backup_v1.json dist/staging/fixtures/
+          printf 'User-agent: *\nDisallow: /\n' > dist/staging/robots.txt
+
+      - name: _headers (보안 헤더 6종 + CSP)
+        run: |
+          python - <<'PY'
+          import pathlib
+          csp = ("default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                 "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                 "font-src 'self' data: https://cdn.jsdelivr.net; img-src 'self' data:; "
+                 "connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; "
+                 "form-action 'none'; frame-ancestors 'none'")
+          body = f"""/*\n  X-Robots-Tag: noindex, nofollow\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff\n  X-Frame-Options: DENY\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()\n  Cross-Origin-Opener-Policy: same-origin\n/\n  Content-Security-Policy: {csp}\n/index.html\n  Content-Security-Policy: {csp}\n"""
+          pathlib.Path("dist/staging/_headers").write_text(body, encoding="utf-8")
+          PY
+
+      - name: 환경 혼입 자동 검사 (staging)
+        run: python tools/check_env_isolation.py --env staging dist/staging/index.html
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staging-site
+          path: dist/staging
+
+  deploy:
+    name: Cloudflare Pages 배포 (비밀값 있을 때만)
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: https://b-office-v12-stg-7q2m.pages.dev/
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: staging-site
+          path: dist/staging
+
+      - name: 비밀값 확인
+        id: gate
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
+            echo "::notice title=스테이징 자동 배포 건너뜀::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID 가 없습니다. 산출물은 artifact(staging-site)로 남아 있습니다."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: wrangler pages deploy
+        if: steps.gate.outputs.enabled == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist/staging --project-name=b-office-v12-stg-7q2m --branch=dev

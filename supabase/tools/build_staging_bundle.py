@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import pathlib
+import sys
 import shutil
 import zipfile
 
@@ -103,11 +104,20 @@ README = """B. Office V1.2 — HTTPS 스테이징 배포 묶음 (검수본 · 20
 """
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default=str(OUT), help="ZIP 출력 경로(기본: documents/b-office-v1.2-staging-https-bundle.zip)")
+    _args = ap.parse_args(argv)
+    out_path = pathlib.Path(_args.out)
+    # V1.3 A안 — 산출물은 tools/build_v13.py 가 src/ + config/staging.json 으로 만든다.
+    # (dev 루트 index.html 을 그대로 쓰지 않는다: 오래된 산출물이 ZIP 에 들어가는 것을 막는다)
+    sys.path.insert(0, str(REPO / "tools"))
+    import build_v13
     if STAGE.exists():
         shutil.rmtree(STAGE)
     (STAGE / "fixtures").mkdir(parents=True)
-    shutil.copy2(REPO / "index.html", STAGE / "index.html")
+    (STAGE / "index.html").write_text(build_v13.build("staging"), encoding="utf-8")
     shutil.copy2(REPO / "supabase/tools/http_security_check.html", STAGE / "http_security_check.html")
     shutil.copy2(REPO / "supabase/tools/fixtures/synthetic_backup_v1.json", STAGE / "fixtures/synthetic_backup_v1.json")
     (STAGE / "_headers").write_text(HEADERS % {"csp": CSP}, encoding="utf-8")
@@ -117,10 +127,10 @@ def main() -> int:
     sha = hashlib.sha256(idx).hexdigest()
     (STAGE / "README-DEPLOY.txt").write_text(README % {"sha": sha, "size": len(idx)}, encoding="utf-8")
 
-    if OUT.exists():
-        OUT.unlink()
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED) as z:
+    if out_path.exists():
+        out_path.unlink()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(STAGE.rglob("*")):
             if p.is_file():
                 z.write(p, p.relative_to(STAGE).as_posix())
@@ -129,9 +139,9 @@ def main() -> int:
         shutil.rmtree(SMOKE)
     shutil.copytree(STAGE, SMOKE)
 
-    print(OUT, OUT.stat().st_size, "bytes")
+    print(out_path, out_path.stat().st_size, "bytes")
     print("index.html", len(idx), "bytes  sha256", sha)
-    for i in zipfile.ZipFile(OUT).infolist():
+    for i in zipfile.ZipFile(out_path).infolist():
         print(f"  {i.filename}  {i.file_size}")
     return 0
 

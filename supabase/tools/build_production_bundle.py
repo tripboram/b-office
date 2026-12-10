@@ -27,10 +27,13 @@ import hashlib
 import pathlib
 import re
 import shutil
+import subprocess
 import sys
 import zipfile
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "tools"))
+import build_v13  # noqa: E402  V1.3 A안 — 환경 값은 config/production.json 하나만 본다
 WS = REPO.parents[1] if (REPO.parents[1] / "documents").exists() else pathlib.Path("/workspace")
 OUT_DEFAULT = WS / "documents" / "b-office-v1.2-production-bundle.zip"
 STAGE = WS / ".tmp" / "production-bundle-stage"
@@ -105,59 +108,21 @@ GATE = """배포 전 확인 (이 파일은 지우지 말고 확인한 뒤 지운
 
 
 def build_index(src: str, url: str, key: str) -> tuple[str, str]:
-    html = src
+    """V1.3 A안 — 산출물은 tools/build_v13.py 가 src/ + config/production.json 으로 만든다.
+    여기서는 CSP meta 삽입과 패키징만 한다. 환경 값을 여기서 다시 쓰지 않는다(혼입 방지)."""
+    cfg = build_v13.load_config("production")
+    if url and url != cfg["supabase_url"]:
+        raise SystemExit("--supabase-url 이 config/production.json 과 다릅니다. 환경 값은 config 파일 하나로만 바꿉니다.")
+    if key and key != cfg["publishable_key"]:
+        raise SystemExit("--publishable-key 가 config/production.json 과 다릅니다. 환경 값은 config 파일 하나로만 바꿉니다.")
+    html = build_v13.build("production")
     if 'name="b-office-csp"' in html or "http-equiv=\"Content-Security-Policy\"" in html:
         raise SystemExit("index.html 에 CSP meta 가 이미 있습니다 — 중복 삽입을 멈춥니다.")
     html = html.replace(
         '<meta charset="utf-8" />',
         '<meta charset="utf-8" />\n<!-- name="b-office-csp" -->\n'
         '<meta http-equiv="Content-Security-Policy" content="' + CSP_META + '" />', 1)
-    # DEPLOY_ENV / 허용 서버
-    html, n1 = re.subn(r'var DEPLOY_ENV = "(staging|production)";',
-                       'var DEPLOY_ENV = "production";', html, count=1)
-    if n1 != 1:
-        raise SystemExit("DEPLOY_ENV 선언을 찾지 못했습니다.")
-    allowed = "[]" if not url else '["' + url + '"]'
-    if url:
-        # ① 허용목록에서 스테이징 항목을 통째로 지운다(운영 배열 하나만 남긴다).
-        html, n2a = re.subn(r"var ALLOWED_URLS = \{[\s\S]*?\n  \};",
-                            "var ALLOWED_URLS = {\n    production: " + allowed + "\n  };",
-                            html, count=1)
-        if n2a != 1:
-            raise SystemExit("ALLOWED_URLS 블록을 찾지 못했습니다.")
-        # ② 허용목록 검사 문장이 사라진 스테이징 배열을 참조하지 않게 한다.
-        html, n2b = re.subn(
-            r"var every = \(ALLOWED_URLS\.staging \|\| \[\]\)\.concat\(ALLOWED_URLS\.production \|\| \[\]\);",
-            "var every = (ALLOWED_URLS.production || []);", html, count=1)
-        if n2b != 1:
-            raise SystemExit("ALLOWED_URLS 검사 문장을 찾지 못했습니다.")
-        # ③ 환경 배지·연결 정보 라벨의 기본값을 운영으로 바꾼다(2곳).
-        html, n2c = re.subn(r">STAGING<", ">PRODUCTION<", html)
-        if n2c != 2:
-            raise SystemExit("환경 배지 기본값을 찾지 못했습니다(2곳이어야 합니다): " + str(n2c))
-        # ④ 운영 번들에 남는 안내 문구·주석에서 스테이징 언급을 지운다.
-        html = html.replace("스테이징/운영 주소만 사용할 수 있습니다.", "운영 서버 주소만 사용할 수 있습니다.")
-        html = html.replace(
-            '     DEPLOY_ENV 를 "production" 으로 바꾼 배포에서는 스테이징 기본값을 쓰지 않는다.',
-            '     이 배포는 운영(production)이며 기본 연결은 운영 프로젝트 하나뿐이다.')
-        html = html.replace(
-            "  // 로컬 페이지에서도 기본은 스테이징이다. 자동 테스트만 ?mock=1 로 테스트 대역을 쓴다.",
-            "  // 기본 연결은 운영 서버다. 로컬 자동 테스트만 ?mock=1 로 테스트 대역을 쓴다.")
-        # 기본 연결값을 운영 프로젝트로 바꾼다(스테이징 URL·publishable 키가 운영 번들에 남지 않게 한다).
-        html, n3 = re.subn(
-            r'var CLOUD_DEFAULT = USE_MOCK[\s\S]*?\n\n',
-            'var CLOUD_DEFAULT = USE_MOCK\n'
-            '    ? LOCAL_DEFAULT\n'
-            '    : (DEPLOY_ENV === "production")\n'
-            '      ? { url: (ALLOWED_URLS.production[0] || ""), key: ' + repr(key).replace("'", '"') + ' }\n'
-            '      : { url: "", key: "" };\n\n',
-            html, count=1)
-        if n3 != 1:
-            raise SystemExit("CLOUD_DEFAULT 를 찾지 못했습니다.")
-    else:
-        html, n2 = re.subn(r"production: \[[^\]]*\]", "production: " + allowed, html, count=1)
-        if n2 != 1:
-            raise SystemExit("ALLOWED_URLS.production 을 찾지 못했습니다.")
+    allowed = '["' + cfg["supabase_url"] + '"]'
     return html, allowed
 
 
@@ -184,7 +149,10 @@ def main() -> int:
         shutil.rmtree(stage)
     stage.mkdir(parents=True)
 
-    src = (REPO / "index.html").read_text(encoding="utf-8")
+    cfg = build_v13.load_config("production")
+    url = url or cfg["supabase_url"]
+    key = key or cfg["publishable_key"]
+    src = (REPO / "src" / "index.html").read_text(encoding="utf-8")   # build_index 는 src 를 쓰지 않는다
     html, allowed = build_index(src, url, key)
     idx = html.encode("utf-8")
     sha = hashlib.sha256(idx).hexdigest()
@@ -225,28 +193,24 @@ def main() -> int:
            or n.startswith("synthetic_backup")]
     print("검수 도구·fixture 제외:", "OK" if not bad else "FAIL " + str(bad))
 
-    # 운영 접속 정보를 넣은 실제 배포본이면, 스테이징 흔적이 하나도 남지 않았는지 스스로 검사한다.
+    # 환경 혼입 자동 검사 — 단어 세기가 아니라 프로젝트 ref·키·허용목록으로 판정한다.
     leftover = []
     if url:
+        guard = subprocess.run(
+            [sys.executable, str(REPO / "tools" / "check_env_isolation.py"),
+             "--env", "production", str(stage / "index.html")],
+            capture_output=True, text=True)
+        print(guard.stdout.strip())
+        if guard.returncode != 0:
+            leftover.append("환경 혼입 검사 실패")
         text = idx.decode("utf-8")
-        markers = [("스테이징 Supabase ref", "adqnpldmoqmzrvzjcwxl"),
-                   ("스테이징 publishable 키", "sb_publishable_Ecl2i4qqKmb9C1nOR325wg_IG6g0S4L"),
-                   ("스테이징 호스트", "b-office-v12-stg-7q2m"),
-                   ("STAGING 배지", "STAGING"),
-                   ("staging 문자열(대소문자 무시)", "staging"),
-                   ("스테이징(한글) 문자열", "스테이징")]
-        for label, marker in markers:
-            n = text.lower().count(marker.lower())
-            print("스테이징 제거 — %s: %s" % (label, "OK" if n == 0 else "FAIL " + str(n)))
-            if n:
+        for label, marker in [("운영 접속 정보 — URL", url), ("운영 접속 정보 — key", key),
+                              ("CSP meta", 'http-equiv="Content-Security-Policy" content="' + CSP_META + '" />'),
+                              ("CSP connect-src", "connect-src 'self' https://*.supabase.co")]:
+            good = marker in text
+            print("%s: %s" % (label, "OK" if good else "FAIL"))
+            if not good:
                 leftover.append(label)
-        print("운영 접속 정보 — URL:", "OK" if url in text else "FAIL")
-        print("운영 접속 정보 — key:", "OK" if key in text else "FAIL")
-        if url not in text or key not in text:
-            leftover.append("운영 접속 정보 누락")
-        print("CSP meta:", "OK" if ('http-equiv="Content-Security-Policy" content="' + CSP_META + '" />') in text
-              else "FAIL")
-        print("CSP connect-src:", "OK" if "connect-src 'self' https://*.supabase.co" in text else "FAIL")
     if bad or leftover:
         print("운영 번들 검사 실패:", ", ".join(bad + leftover), file=sys.stderr)
         return 1

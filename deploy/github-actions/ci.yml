@@ -1,0 +1,60 @@
+name: ci
+
+# B. Office V1.3 A안 — PR·dev push 정적 검사 (배포하지 않는다)
+#   · 문법·단위 검사와 **환경 혼입 검사**를 통과해야 PR 이 깨끗하다.
+#   · 이 워크플로에는 어떤 비밀값도 없다. 저장소 비밀(Secrets)을 읽지 않는다.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - dev
+      - "feature/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: 정적 검사 (문법·단위·환경 분리·SQL)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 의존성
+        run: python -m pip install --quiet esprima quickjs pglast
+
+      - name: 수신함 로직 단위 검사 (57)
+        run: python tools/v13_core_test.py
+
+      - name: 자바스크립트 문법 검사 (소스 + dev 산출물)
+        run: python tools/js_parse_check.py src/v13-core.js src/v13-ui.js --html index.html
+
+      - name: 산출물 최신성 (루트 index.html == staging 빌드)
+        run: python tools/build_v13.py --check
+
+      - name: 환경별 빌드 (staging · production)
+        run: |
+          python tools/build_v13.py --env staging --out dist/staging
+          python tools/build_v13.py --env production --out dist/production
+
+      - name: 환경 혼입 자동 검사
+        run: |
+          python tools/check_env_isolation.py --env staging dist/staging/index.html
+          python tools/check_env_isolation.py --env production dist/production/index.html
+
+      - name: SQL 정적 검사 (05 + 롤백)
+        run: |
+          python supabase/tools/sql_static_check.py \
+            supabase/01_schema.sql supabase/02_rpc.sql \
+            supabase/05_v13_rpc.sql supabase/05_v13_rpc_rollback.sql \
+            supabase/05_v13_rpc_verify.sql
