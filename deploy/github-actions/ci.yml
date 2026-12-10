@@ -39,6 +39,12 @@ jobs:
       - name: 자바스크립트 문법 검사 (소스 + dev 산출물)
         run: python tools/js_parse_check.py src/v13-core.js src/v13-ui.js --html index.html
 
+      - name: HTML 구조·참조 정합성
+        run: python tools/html_structure_check.py index.html
+
+      - name: 프런트↔SQL 계약(RPC 인자·select 컬럼)
+        run: python tools/v13_contract_check.py
+
       - name: 산출물 최신성 (루트 index.html == staging 빌드)
         run: python tools/build_v13.py --check
 
