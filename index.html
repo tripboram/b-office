@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GENERATED FILE — src/index.html + config/production.json → tools/build_v13.py.
+<!-- GENERATED FILE — src/index.html + config/staging.json → tools/build_v13.py.
      직접 수정하지 마세요. 소스는 src/, 환경 값은 config/ 입니다. -->
 <html lang="ko">
 <head>
@@ -851,10 +851,10 @@
     .act-card .act-label{font-size:10.5px}
   }
 
-  /* ---------- V1.3c: 승인 · 보류 · 패스 3단 결정 버튼 ---------- */
-  .dseg{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; width:100%; max-width:264px; margin-top:8px}
+  /* ---------- V1.3d: 승인 · 완료 · 보류 · 패스 4단 결정 버튼 ---------- */
+  .dseg{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; width:100%; max-width:320px; margin-top:8px}
   .dbtn{
-    display:inline-flex; align-items:center; justify-content:center; min-width:0; min-height:32px; padding:0 6px;
+    display:inline-flex; align-items:center; justify-content:center; min-width:0; min-height:32px; padding:0 4px;
     border:1px solid #d5dbe4; border-radius:9px; background:#fff; color:#475467;
     font-size:11.5px; font-weight:750; letter-spacing:-.01em; line-height:1; white-space:nowrap;
     touch-action:manipulation; -webkit-tap-highlight-color:transparent;
@@ -862,27 +862,32 @@
   }
   .dbtn:active{transform:translateY(1px)}
   .dbtn:focus-visible{outline:2px solid #94a3b8; outline-offset:1px}
-  .dbtn.approve.on{background:#ecfdf3; border-color:#75e0a7; color:#027a48}
+  .dbtn.approve.on{background:#eef4ff; border-color:#84adff; color:#1d4ed8}
+  .dbtn.complete.on{background:#ecfdf3; border-color:#75e0a7; color:#027a48}
   .dbtn.hold.on{background:#fff7ed; border-color:#fdb022; color:#b54708}
   .dbtn.pass.on{background:#eef0f3; border-color:#98a2b0; color:#344054}
   .dbtn:not(.on):hover{background:#f8fafc; border-color:#c3ccd8}
   .dec-badge{display:inline-flex; align-items:center; font-size:10px; font-weight:800; letter-spacing:-.01em; padding:2px 7px; border-radius:999px; white-space:nowrap}
-  .dec-badge.approve{background:#ecfdf3; color:#027a48}
+  .dec-badge.approve{background:#eef4ff; color:#1d4ed8}
+  .dec-badge.complete{background:#ecfdf3; color:#027a48}
   .dec-badge.hold{background:#fff7ed; color:#b54708}
   .dec-badge.pass{background:#eef0f3; color:#475467}
-  .dec-badge.progress{background:#eef4ff; color:#1d4ed8}
+  .task.st-in_progress{background:#f5f8ff; border-color:#c7d7fe}
   .task.st-done{background:#f6fef9; border-color:#d1fadf}
   .task.st-blocked{background:#fffbf5; border-color:#fedf89}
   .task.st-archived{background:#f9fafb; border-color:#e4e7ec}
   .task.st-done .t-text{color:#475467}
   .task.st-archived .t-text{color:#98a2b0; text-decoration:line-through; text-decoration-color:#cbd5e1}
+  .task-row.st-in_progress{background:#f5f8ff; border-radius:9px}
   .task-row.st-done{background:#f6fef9; border-radius:9px}
   .task-row.st-blocked{background:#fffbf5; border-radius:9px}
   .task-row.st-archived{background:#f9fafb; border-radius:9px}
   .task-row.st-done .tr-text{color:#475467}
   .task-row.st-archived .tr-text{color:#98a2b0; text-decoration:line-through; text-decoration-color:#cbd5e1}
-  .card-dec{display:flex; flex-wrap:wrap; align-items:center; gap:2px 7px; font-size:9.5px; font-weight:700; letter-spacing:-.01em; color:var(--muted-2); line-height:1.35}
-  .card-dec .cd-approve{color:#027a48}
+  .card-dec{display:flex; flex-wrap:wrap; align-items:center; gap:2px 6px; font-size:9.5px; font-weight:700; letter-spacing:-.01em; color:var(--muted-2); line-height:1.35}
+  .card-dec .cd-total{color:var(--ink-2,#475467); font-weight:800}
+  .card-dec .cd-approve{color:#1d4ed8}
+  .card-dec .cd-complete{color:#027a48}
   .card-dec .cd-hold{color:#b54708}
   .card-dec .cd-pass{color:#475467}
   .pc-dec-sum{font-variant-numeric:tabular-nums}
@@ -1075,7 +1080,8 @@
         <button class="chip sel" type="button" data-filter="open">미결정</button>
         <button class="chip" type="button" data-filter="mine">내가 체크</button>
         <button class="chip" type="button" data-filter="today">오늘 마감</button>
-        <button class="chip" type="button" data-filter="done">승인됨</button>
+        <button class="chip" type="button" data-filter="in_progress">승인</button>
+        <button class="chip" type="button" data-filter="done">완료</button>
         <button class="chip" type="button" data-filter="blocked">보류</button>
         <button class="chip" type="button" data-filter="archived">패스</button>
         <button class="chip" type="button" data-filter="all">전체</button>
@@ -1978,21 +1984,24 @@ var BOfficeDeskCore = (function () {
     return { state: st.state, label: st.label, iso: iso, short: short, text: short + " " + st.label };
   }
 
-  /* ---------------------------------------------------------------- V1.3c 승인·보류·패스 결정
-     tasks.status (public.task_status enum) 매핑 — DB 마이그레이션 없이 기존 enum 을 그대로 쓴다.
-       미결정 = open / 진행 = in_progress
-       승인   = done      (초록 계열)
-       보류   = blocked   (주황·앰버)
-       패스   = archived  (회색·취소선)
-     이미 선택된 결정을 다시 누르면 open(미결정)으로 되돌린다. */
+  /* ---------------------------------------------------------------- V1.3d 승인·완료·보류·패스 4단 결정
+     tasks.status (public.task_status enum) 매핑 — DB 마이그레이션 없이 기존 enum 5값을 그대로 쓴다.
+       미결정 = open
+       승인   = in_progress (파랑 — 대표 승인 완료, 진행/실행 단계)
+       완료   = done        (초록 — 이미 끝난 일)
+       보류   = blocked     (주황·앰버)
+       패스   = archived    (회색·취소선)
+     이미 선택된 결정을 다시 누르면 open(미결정)으로 되돌린다.
+     대표의 결정이 끝나지 않은 항목은 open 뿐이다(in_progress 포함 나머지는 모두 결정 완료). */
   var TASK_STATUSES = ["open", "in_progress", "blocked", "done", "archived"];
   var DECISIONS = [
-    { key: "approve", status: "done", label: "승인", badge: "승인됨" },
+    { key: "approve", status: "in_progress", label: "승인", badge: "승인됨" },
+    { key: "complete", status: "done", label: "완료", badge: "완료" },
     { key: "hold", status: "blocked", label: "보류", badge: "보류" },
     { key: "pass", status: "archived", label: "패스", badge: "패스" }
   ];
   var TASK_STATUS_LABEL = {
-    open: "미결정", in_progress: "진행", done: "승인됨", blocked: "보류", archived: "패스"
+    open: "미결정", in_progress: "승인됨", done: "완료", blocked: "보류", archived: "패스"
   };
 
   /* status 문자열이 없으면(구버전 로컬 데이터) done 불리언으로부터 유도한다. */
@@ -2006,10 +2015,10 @@ var BOfficeDeskCore = (function () {
     return normTaskStatus(t && t.status, !!(t && t.done));
   }
 
-  /* 미결정(open·in_progress)만 '아직 대표가 결정하지 않은 일'이다. */
+  /* 미결정(open)만 '아직 대표가 결정하지 않은 일'이다. 승인(in_progress)·완료(done)·보류·패스는
+     모두 대표의 결정이 끝난 항목이다. */
   function isUndecided(t) {
-    var s = taskStatus(t);
-    return s === "open" || s === "in_progress";
+    return taskStatus(t) === "open";
   }
 
   function isDecided(t) { return !isUndecided(t); }
@@ -2017,14 +2026,15 @@ var BOfficeDeskCore = (function () {
   function decisionOf(t) {
     var s = taskStatus(t);
     for (var i = 0; i < DECISIONS.length; i++) if (DECISIONS[i].status === s) return DECISIONS[i].key;
-    return s === "in_progress" ? "progress" : "";
+    return "";
   }
 
-  /* 화면 상태 배지 — 미결정(open)은 배지 없음, 진행(in_progress)은 파랑 '진행' 배지. */
+  /* 화면 상태 배지 — 미결정(open)은 배지 없음.
+     승인됨(in_progress·파랑) · 완료(done·초록) · 보류(blocked·주황) · 패스(archived·회색). */
   function statusBadge(t) {
     var s = taskStatus(t);
     if (s === "open") return null;
-    var key = s === "done" ? "approve" : s === "blocked" ? "hold" : s === "archived" ? "pass" : "progress";
+    var key = s === "in_progress" ? "approve" : s === "done" ? "complete" : s === "blocked" ? "hold" : "pass";
     return { key: key, status: s, label: TASK_STATUS_LABEL[s] };
   }
 
@@ -2035,20 +2045,20 @@ var BOfficeDeskCore = (function () {
     return cur === clicked ? "open" : clicked;
   }
 
-  /* 파트 카드·진행률 집계 — 결정 완료(승인+보류+패스)와 미결정을 나눠 센다. */
+  /* 파트 카드·진행률 집계 — 결정 완료(승인+완료+보류+패스)와 미결정(open)을 나눠 센다. */
   function decisionCounts(tasks) {
     var c = { total: 0, open: 0, in_progress: 0, done: 0, blocked: 0, archived: 0, decided: 0, undecided: 0 };
     (tasks || []).forEach(function (t) {
       c.total++;
       var s = taskStatus(t);
       c[s]++;
-      if (s === "done" || s === "blocked" || s === "archived") c.decided++; else c.undecided++;
+      if (s === "open") c.undecided++; else c.decided++;
     });
     return c;
   }
 
   /* 오늘 액션 요약 — 내가 체크할 일(assignee='ceo' 미결정) / 오늘 마감(due_date <= today 미결정).
-     이미 결정된 항목(done·blocked·archived)은 제외한다. */
+     오직 open 만 집계한다. 승인·완료·보류·패스는 모두 대표의 결정이 끝난 항목이라 제외한다. */
   function actionCounts(tasks, todayIso) {
     var mine = 0, today = 0, b = normIso(todayIso);
     (tasks || []).forEach(function (t) {
@@ -2312,15 +2322,15 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
   // 로컬 페이지에서도 기본은 스테이징이다. 자동 테스트만 ?mock=1 로 테스트 대역을 쓴다.
   var USE_MOCK = LOOPBACK && /[?&]mock=1/.test(location.search);
   var LOCAL_DEFAULT = { url: "http://127.0.0.1:8899", key: "sb_publishable_test_key_for_local_mock" };
-/* ==== B-OFFICE ENV:BEGIN — generated by tools/build_v13.py from config/production.json ==== */
-  var DEPLOY_ENV = "production";
+/* ==== B-OFFICE ENV:BEGIN — generated by tools/build_v13.py from config/staging.json ==== */
+  var DEPLOY_ENV = "staging";
   var ALLOWED_URLS = {
-    staging: [],
-    production: ["https://bjrkiogfrjmdlameaxws.supabase.co"]
+    staging: ["https://adqnpldmoqmzrvzjcwxl.supabase.co"],
+    production: []
   };
   var CLOUD_DEFAULT = USE_MOCK
     ? LOCAL_DEFAULT
-    : { url: ALLOWED_URLS.production[0], key: "sb_publishable_H_wnBBqvpg1b6MftHp8Urw_ZJoz-2Uo" };
+    : { url: ALLOWED_URLS.staging[0], key: "sb_publishable_Ecl2i4qqKmb9C1nOR325wg_IG6g0S4L" };
 /* ==== B-OFFICE ENV:END ==== */
 
   function normalizeUrl(u) { return String(u || "").trim().replace(/\/+$/, ""); }
@@ -3145,7 +3155,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
           if (c2 === "conflict") return conflictTask(op, task);
           if (c2 !== "ok") return failOp(op, r2);
           if (r2.data && r2.data.version) { task.version = r2.data.version; task.metadata = r2.data.metadata || task.metadata; save(); }
-          /* V1.3c — 생성 직후 이미 결정(승인·보류·패스)된 항목이면 그 상태를 그대로 올린다. */
+          /* V1.3d — 생성 직후 이미 결정(승인·완료·보류·패스)된 항목이면 그 상태를 그대로 올린다. */
           var decided = BOfficeDeskCore.taskStatus(task);
           if (decided === "open") { task.sync = "synced"; save(); return "done"; }
           return api("/rest/v1/rpc/update_task", { method: "POST", token: t, body: {
@@ -6815,8 +6825,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
     return null;
   }
 
-  /* V1.3c — 결정 집계: done(승인)+blocked(보류)+archived(패스)=결정(decided), open·in_progress=미결정(undecided).
-     기존 호출부 호환을 위해 done 키는 '승인' 건수로 유지한다. */
+  /* V1.3d — 결정 집계: in_progress(승인)+done(완료)+blocked(보류)+archived(패스)=결정(decided), open=미결정(undecided).
+     카운트 키는 상태명 그대로다(승인=in_progress · 완료=done). */
   function counts(id) {
     var ts = (state.parts[id] && state.parts[id].tasks) || [];
     return BOfficeDeskCore.decisionCounts(ts);
@@ -7061,9 +7071,13 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
       card.appendChild(top);
       card.appendChild(el("p", "card-desc", p.desc));
 
-      /* V1.3c — 결정 완료(승인+보류+패스) / 전체 + 승인·보류·패스 보조 표기 */
+      /* V1.3d — 결정 N/전체 + 승인·완료·보류·패스 보조 표기(좁은 화면에서는 두 줄로 자연스럽게 접힘) */
       var cdec = el("div", "card-dec");
-      cdec.appendChild(el("span", "cd-approve", "승인 " + c.done));
+      cdec.appendChild(el("span", "cd-total", "결정 " + c.decided + "/" + c.total));
+      cdec.appendChild(el("span", null, "·"));
+      cdec.appendChild(el("span", "cd-approve", "승인 " + c.in_progress));
+      cdec.appendChild(el("span", null, "·"));
+      cdec.appendChild(el("span", "cd-complete", "완료 " + c.done));
       cdec.appendChild(el("span", null, "·"));
       cdec.appendChild(el("span", "cd-hold", "보류 " + c.blocked));
       cdec.appendChild(el("span", null, "·"));
@@ -7119,14 +7133,14 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
     return el("span", "src-badge " + a.tone, a.label);
   }
 
-  /* V1.3c — 현재 상태 배지(승인됨 / 보류 / 패스 / 진행). 미결정(open)은 배지 없음. */
+  /* V1.3d — 현재 상태 배지(승인됨 / 완료 / 보류 / 패스). 미결정(open)은 배지 없음. */
   function statusBadgeEl(task) {
     var b = BOfficeDeskCore.statusBadge(task);
     if (!b) return null;
     return el("span", "dec-badge " + b.key, b.label);
   }
 
-  /* V1.3c — 3단 결정 버튼(승인 · 보류 · 패스).
+  /* V1.3d — 4단 결정 버튼(승인 · 완료 · 보류 · 패스).
      이미 선택된 버튼을 다시 누르면 미결정(open)으로 되돌린다. */
   function decisionSeg(partId, t) {
     var cur = BOfficeDeskCore.taskStatus(t);
@@ -7150,7 +7164,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
   }
 
   function decisionSummaryText(c) {
-    return "승인 " + c.done + " · 보류 " + c.blocked + " · 패스 " + c.archived;
+    return "승인 " + c.in_progress + " · 완료 " + c.done + " · 보류 " + c.blocked + " · 패스 " + c.archived;
   }
 
   /* 마감일 배지 — 지남 / 오늘 / 예정. 날짜 없이 글자 기한만 있으면 기존 배지로 보인다. */
@@ -7418,7 +7432,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
           var iso = BOfficeDeskCore.taskDueIso(t);
           return undecided && !!iso && iso <= today;
         }
-        if (statusFilter === "done" || statusFilter === "blocked" || statusFilter === "archived") {
+        if (statusFilter === "in_progress" || statusFilter === "done" || statusFilter === "blocked" || statusFilter === "archived") {
           return BOfficeDeskCore.taskStatus(t) === statusFilter;
         }
         return true;
@@ -7442,7 +7456,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
         txt.title = "파트 상세 열기";
         txt.addEventListener("click", function () { openPart(p.id); });
         main.appendChild(txt);
-        /* V1.3b — 출처 배지(벨라/셀/닷/뮤즈)와 마감일 배지(지남/오늘/예정) + V1.3c 결정 상태 배지 */
+        /* V1.3b — 출처 배지(벨라/셀/닷/뮤즈)와 마감일 배지(지남/오늘/예정) + V1.3d 결정 상태 배지 */
         var meta = el("div", "tr-meta");
         var sb = statusBadgeEl(t);
         if (sb) meta.appendChild(sb);
@@ -7606,7 +7620,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
     currentPart = null;
   }
 
-  /* V1.3c — 결정 변경의 유일한 진입점. status 는 'done'(승인) · 'blocked'(보류) · 'archived'(패스).
+  /* V1.3d — 결정 변경의 유일한 진입점. status 는 'in_progress'(승인) · 'done'(완료) · 'blocked'(보류) · 'archived'(패스).
      이미 선택된 결정을 다시 누르면 nextDecisionStatus 가 'open'(미결정)으로 되돌린다. */
   function setTaskDecision(partId, taskId, status) {
     if (!requireWriteTab()) return;
@@ -7627,7 +7641,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
     cloudTaskUpdated(partId, hit);
   }
 
-  /* 구버전 호환 — 미결정이면 승인(done), 이미 승인이면 미결정(open). */
+  /* 구버전 호환 — 미결정이면 완료(done), 이미 완료면 미결정(open). */
   function toggleTask(partId, taskId) {
     setTaskDecision(partId, taskId, "done");
   }

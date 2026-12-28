@@ -198,32 +198,37 @@ eq("내가 체크할 일 4건(미완료 ceo)", cnt.mine, 4);
 eq("오늘 마감 3건(due<=today 미완료)", cnt.today, 3);
 eq("빈 목록은 0건", C.actionCounts([], "2026-12-28"), { mine: 0, today: 0 });
 
-/* 12. V1.3c — 승인(done)·보류(blocked)·패스(archived) 3단 결정 */
-eq("결정 버튼 3개", C.DECISIONS.map(function (d) { return d.label + "=" + d.status; }), ["승인=done", "보류=blocked", "패스=archived"]);
+/* 12. V1.3d — 승인(in_progress)·완료(done)·보류(blocked)·패스(archived) 4단 결정 */
+eq("결정 버튼 4개", C.DECISIONS.map(function (d) { return d.label + "=" + d.status; }), ["승인=in_progress", "완료=done", "보류=blocked", "패스=archived"]);
+eq("결정 버튼 배지", C.DECISIONS.map(function (d) { return d.badge; }), ["승인됨", "완료", "보류", "패스"]);
+eq("결정 키", C.DECISIONS.map(function (d) { return d.key; }), ["approve", "complete", "hold", "pass"]);
 eq("status 없음 + done=true → done", C.taskStatus({ done: true }), "done");
 eq("status 없음 + done=false → open", C.taskStatus({ done: false }), "open");
+eq("status=in_progress 우선", C.taskStatus({ status: "in_progress", done: false }), "in_progress");
 eq("status=blocked 우선", C.taskStatus({ status: "blocked", done: false }), "blocked");
 eq("status=archived 우선", C.taskStatus({ status: "archived", done: true }), "archived");
-ok("open 은 미결정", C.isUndecided({ status: "open" }) === true && C.isDecided({ status: "open" }) === false);
-ok("in_progress 도 미결정", C.isUndecided({ status: "in_progress" }) === true);
-ok("blocked·archived·done 은 결정", C.isDecided({ status: "blocked" }) && C.isDecided({ status: "archived" }) && C.isDecided({ status: "done" }));
-eq("같은 버튼 다시 → open (승인)", C.nextDecisionStatus("done", "done"), "open");
+ok("open 만 미결정", C.isUndecided({ status: "open" }) === true && C.isDecided({ status: "open" }) === false);
+ok("in_progress(승인)는 결정 완료", C.isUndecided({ status: "in_progress" }) === false && C.isDecided({ status: "in_progress" }) === true);
+ok("done·blocked·archived 모두 결정", C.isDecided({ status: "done" }) && C.isDecided({ status: "blocked" }) && C.isDecided({ status: "archived" }));
+eq("같은 버튼 다시 → open (승인)", C.nextDecisionStatus("in_progress", "in_progress"), "open");
+eq("같은 버튼 다시 → open (완료)", C.nextDecisionStatus("done", "done"), "open");
 eq("같은 버튼 다시 → open (보류)", C.nextDecisionStatus("blocked", "blocked"), "open");
 eq("같은 버튼 다시 → open (패스)", C.nextDecisionStatus("archived", "archived"), "open");
-eq("다른 결정으로 전환 (승인→보류)", C.nextDecisionStatus("done", "blocked"), "blocked");
-eq("미결정→패스", C.nextDecisionStatus("open", "archived"), "archived");
-eq("진행→승인", C.nextDecisionStatus("in_progress", "done"), "done");
+eq("다른 결정으로 전환 (승인→완료)", C.nextDecisionStatus("in_progress", "done"), "done");
+eq("다른 결정으로 전환 (완료→보류)", C.nextDecisionStatus("done", "blocked"), "blocked");
+eq("다른 결정으로 전환 (보류→패스)", C.nextDecisionStatus("blocked", "archived"), "archived");
+eq("미결정→승인", C.nextDecisionStatus("open", "in_progress"), "in_progress");
 eq("statusBadge: open → null", C.statusBadge({ status: "open" }), null);
-eq("statusBadge: done → 승인됨", C.statusBadge({ status: "done" }), { key: "approve", status: "done", label: "승인됨" });
-eq("statusBadge: blocked → 보류", C.statusBadge({ status: "blocked" }).label, "보류");
-eq("statusBadge: archived → 패스", C.statusBadge({ status: "archived" }).key, "pass");
-eq("statusBadge: in_progress → 진행", C.statusBadge({ status: "in_progress" }), { key: "progress", status: "in_progress", label: "진행" });
-eq("decisionOf", [C.decisionOf({ status: "done" }), C.decisionOf({ status: "blocked" }), C.decisionOf({ status: "archived" }), C.decisionOf({ status: "open" })], ["approve", "hold", "pass", ""]);
+eq("statusBadge: in_progress → 승인됨(파랑 approve)", C.statusBadge({ status: "in_progress" }), { key: "approve", status: "in_progress", label: "승인됨" });
+eq("statusBadge: done → 완료(초록 complete)", C.statusBadge({ status: "done" }), { key: "complete", status: "done", label: "완료" });
+eq("statusBadge: blocked → 보류", C.statusBadge({ status: "blocked" }), { key: "hold", status: "blocked", label: "보류" });
+eq("statusBadge: archived → 패스", C.statusBadge({ status: "archived" }), { key: "pass", status: "archived", label: "패스" });
+eq("decisionOf", [C.decisionOf({ status: "in_progress" }), C.decisionOf({ status: "done" }), C.decisionOf({ status: "blocked" }), C.decisionOf({ status: "archived" }), C.decisionOf({ status: "open" })], ["approve", "complete", "hold", "pass", ""]);
 var dc = C.decisionCounts([
   { status: "open" }, { status: "in_progress" }, { status: "done" }, { status: "blocked" },
   { status: "archived" }, { done: true }, { done: false }
 ]);
-eq("decisionCounts 집계", dc, { total: 7, open: 2, in_progress: 1, done: 2, blocked: 1, archived: 1, decided: 4, undecided: 3 });
+eq("decisionCounts 집계 — 결정=승인+완료+보류+패스", dc, { total: 7, open: 2, in_progress: 1, done: 2, blocked: 1, archived: 1, decided: 5, undecided: 2 });
 var ac2 = C.actionCounts([
   { status: "done", assignee: "ceo", dueDate: "2026-12-27" },
   { status: "blocked", assignee: "ceo", dueDate: "2026-12-27" },
@@ -231,7 +236,13 @@ var ac2 = C.actionCounts([
   { status: "open", assignee: "ceo", dueDate: "2026-12-27" },
   { status: "in_progress", assignee: "ceo", dueDate: "2026-12-30" }
 ], "2026-12-28");
-eq("actionCounts: 결정된 항목 제외", ac2, { mine: 2, today: 1 });
+eq("actionCounts: open 만 집계(승인·완료·보류·패스 제외)", ac2, { mine: 1, today: 1 });
+var ac3 = C.actionCounts([
+  { status: "in_progress", assignee: "ceo", dueDate: "2026-12-27" },
+  { status: "open", assignee: "pickle", dueDate: "2026-12-27" },
+  { status: "open", assignee: "ceo", dueDate: "2026-12-29" }
+], "2026-12-28");
+eq("actionCounts: 승인은 제외, 미결정만 mine·today", ac3, { mine: 1, today: 1 });
 
 JSON.stringify(R);
 """
