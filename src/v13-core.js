@@ -444,6 +444,98 @@ var BOfficeDeskCore = (function () {
           : "오류";
   }
 
+  /* ---------------------------------------------------------------- 에이전트·체크리스트 배지
+     대표가 2026-12-28 직접 지정한 4인 에이전트 협업 체계.
+       🦉 벨라 COO·DB 창구 / 🧠 셀(Celeste) 전략·감수 / 🔎 닷(Dot) 리서치 /
+       ⚡ 뮤즈(Muse) 콘텐츠 크리에이트 메인 (MEDIA)
+     task.metadata.agent 로 누가 만든 항목인지 구분하고, 없으면 source 로 추정한다. */
+  var AGENTS = [
+    { key: "bella", emoji: "🦉", name: "벨라", role: "COO · DB 창구",
+      note: "Drive 03~06 읽기/쓰기 + 유일한 B. Office DB 쓰기 담당(보고서·승인 요청·체크리스트 적재).",
+      main: "", parts: [] },
+    { key: "cel", emoji: "🧠", name: "셀", role: "Celeste · 전략/감수",
+      note: "Drive 04 Celeste Reviews 감수본 저장.", main: "", parts: [] },
+    { key: "dot", emoji: "🔎", name: "닷", role: "Dot · 리서치",
+      note: "Drive 조사표·리포트 저장.", main: "", parts: [] },
+    { key: "muse", emoji: "⚡", name: "뮤즈", role: "Muse · 콘텐츠 크리에이트 메인",
+      note: "MEDIA 파트 메인 — 콘텐츠 기획·크리에이티브 초안 담당. Drive 또는 메일로 전달하면 벨라가 B. Office에 적재.",
+      main: "MEDIA", parts: ["MEDIA"] }
+  ];
+
+  var AGENT_ALIAS = {
+    "bella": "bella", "벨라": "bella", "pickle": "bella",
+    "cel": "cel", "celeste": "cel", "셀": "cel", "gpt": "cel",
+    "dot": "dot", "닷": "dot",
+    "muse": "muse", "뮤즈": "muse"
+  };
+
+  function agentByKey(key) {
+    for (var i = 0; i < AGENTS.length; i++) if (AGENTS[i].key === key) return AGENTS[i];
+    return null;
+  }
+
+  function agentOf(task) {
+    var t = task || {};
+    var meta = (t.metadata && typeof t.metadata === "object") ? t.metadata : {};
+    var raw = trim(meta.agent).toLowerCase();
+    var key = raw ? (AGENT_ALIAS[raw] || "") : "";
+    if (!key) {
+      var src = trim(t.source).toLowerCase();
+      if (src === "pickle") key = "bella";
+      else if (src === "gpt") key = "cel";
+      else if (src === "migration") return { key: "migration", emoji: "📦", name: "이관", label: "📦 이관", tone: "migration" };
+      else return { key: "ceo", emoji: "👤", name: "직접", label: "👤 직접", tone: "ceo" };
+    }
+    var a = agentByKey(key);
+    if (!a) return { key: "ceo", emoji: "👤", name: "직접", label: "👤 직접", tone: "ceo" };
+    return { key: a.key, emoji: a.emoji, name: a.name, label: a.emoji + " " + a.name, tone: a.key };
+  }
+
+  function mainAgentOf(partCode) {
+    var code = trim(partCode).toUpperCase();
+    for (var i = 0; i < AGENTS.length; i++) if (AGENTS[i].main === code) return AGENTS[i];
+    return null;
+  }
+
+  /* ---------------------------------------------------------------- 마감일 배지(지남/오늘/예정) */
+  function normIso(v) {
+    var s = str(v).slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : "";
+  }
+
+  function taskDueIso(t) {
+    if (!t) return "";
+    return normIso(t.dueDate);
+  }
+
+  function dueState(dueIso, todayIso) {
+    var a = normIso(dueIso), b = normIso(todayIso);
+    if (!a || !b) return null;
+    if (a < b) return { state: "over", label: "지남" };
+    if (a === b) return { state: "today", label: "오늘" };
+    return { state: "soon", label: "예정" };
+  }
+
+  function dueBadge(t, todayIso) {
+    var iso = taskDueIso(t);
+    var st = dueState(iso, todayIso);
+    if (!st) return null;
+    var short = iso.slice(5, 7) + "/" + iso.slice(8, 10);
+    return { state: st.state, label: st.label, iso: iso, short: short, text: short + " " + st.label };
+  }
+
+  /* 오늘 액션 요약 — 내가 체크할 일(assignee='ceo' 미완료) / 오늘 마감(due_date <= today 미완료) */
+  function actionCounts(tasks, todayIso) {
+    var mine = 0, today = 0, b = normIso(todayIso);
+    (tasks || []).forEach(function (t) {
+      if (!t || t.done) return;
+      if (trim(t.assignee).toLowerCase() === "ceo") mine++;
+      var iso = taskDueIso(t);
+      if (iso && b && iso <= b) today++;
+    });
+    return { mine: mine, today: today };
+  }
+
   return {
     KINDS: KINDS, DEPTS: DEPTS, REPORT_KINDS: REPORT_KINDS, RISKS: RISKS, MAX_BODY: MAX_BODY,
     parseItems: parseItems,
@@ -460,7 +552,15 @@ var BOfficeDeskCore = (function () {
     statusLabel: statusLabel,
     contentHash: contentHash,
     dedupeKeyOf: function (it) { return it.dedupeKey || autoKey(it); },
-    hash16: hash16
+    hash16: hash16,
+    AGENTS: AGENTS,
+    agentByKey: agentByKey,
+    agentOf: agentOf,
+    mainAgentOf: mainAgentOf,
+    taskDueIso: taskDueIso,
+    dueState: dueState,
+    dueBadge: dueBadge,
+    actionCounts: actionCounts
   };
 })();
 

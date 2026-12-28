@@ -160,6 +160,44 @@ ok("따옴표·앰퍼샌드 escape", quote.indexOf("&quot;인용&quot; &amp; &lt
 eq("라벨 신규", C.statusLabel("new"), "신규");
 eq("라벨 중복", C.statusLabel("duplicate"), "중복(변경 없음)");
 
+/* 11. V1.3b — 4인 에이전트 출처 배지·마감일 배지·오늘 액션 요약 */
+ok("AGENTS 4명", C.AGENTS.length === 4 && C.AGENTS.map(function (a) { return a.key; }).join(",") === "bella,cel,dot,muse", C.AGENTS.length);
+var muse = C.mainAgentOf("MEDIA");
+ok("뮤즈 = MEDIA 메인", !!muse && muse.key === "muse" && muse.name === "뮤즈", muse && muse.key);
+ok("MEDIA 가 아닌 파트엔 메인 없음", C.mainAgentOf("FINANCE") === null);
+eq("metadata.agent=muse → ⚡ 뮤즈", C.agentOf({ metadata: { agent: "muse" }, source: "pickle" }).label, "⚡ 뮤즈");
+eq("metadata.agent=dot → 닷", C.agentOf({ metadata: { agent: "dot" } }).name, "닷");
+eq("metadata.agent=celeste → 셀", C.agentOf({ metadata: { agent: "celeste" } }).key, "cel");
+eq("metadata.agent=벨라 → bella", C.agentOf({ metadata: { agent: "벨라" } }).key, "bella");
+eq("agent 없음·source=pickle → 벨라", C.agentOf({ source: "pickle" }).key, "bella");
+eq("agent 없음·source=gpt → 셀", C.agentOf({ source: "gpt" }).key, "cel");
+eq("source=web → 직접", C.agentOf({ source: "web" }).key, "ceo");
+eq("출처 없음 → 직접", C.agentOf({}).key, "ceo");
+eq("출처 배지 tone", C.agentOf({ metadata: { agent: "muse" } }).tone, "muse");
+
+eq("마감 지남", C.dueState("2026-12-27", "2026-12-28").state, "over");
+eq("마감 지남 라벨", C.dueState("2026-12-27", "2026-12-28").label, "지남");
+eq("마감 오늘", C.dueState("2026-12-28", "2026-12-28").state, "today");
+eq("마감 예정", C.dueState("2026-12-29", "2026-12-28").state, "soon");
+ok("마감 없음 → null", C.dueState("", "2026-12-28") === null);
+var db1 = C.dueBadge({ dueDate: "2026-12-28" }, "2026-12-28");
+eq("dueBadge 오늘 문구", db1 && db1.text, "12/28 오늘");
+var db2 = C.dueBadge({ dueDate: "2027-01-05" }, "2026-12-28");
+eq("dueBadge 예정 문구", db2 && db2.text, "01/05 예정");
+ok("dueBadge 날짜 없으면 null", C.dueBadge({ due: "매일" }, "2026-12-28") === null);
+
+var cnt = C.actionCounts([
+  { done: false, assignee: "ceo", dueDate: "2026-12-28" },
+  { done: false, assignee: "ceo", dueDate: "2026-12-27" },
+  { done: false, assignee: "ceo", dueDate: "2026-12-29" },
+  { done: false, assignee: "pickle", dueDate: "2026-12-20" },
+  { done: true, assignee: "ceo", dueDate: "2026-12-20" },
+  { done: false, assignee: "ceo" }
+], "2026-12-28");
+eq("내가 체크할 일 4건(미완료 ceo)", cnt.mine, 4);
+eq("오늘 마감 3건(due<=today 미완료)", cnt.today, 3);
+eq("빈 목록은 0건", C.actionCounts([], "2026-12-28"), { mine: 0, today: 0 });
+
 JSON.stringify(R);
 """
 
