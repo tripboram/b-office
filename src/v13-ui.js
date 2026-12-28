@@ -158,9 +158,12 @@
 
   function renderApprBadge() {
     var b = $("deskApprBadge");
-    if (!b) return;
-    if (deskV.apprPending > 0) { b.textContent = String(deskV.apprPending); b.hidden = false; }
-    else b.hidden = true;
+    if (b) {
+      if (deskV.apprPending > 0) { b.textContent = String(deskV.apprPending); b.hidden = false; }
+      else b.hidden = true;
+    }
+    /* V1.3b — 오피스·현황 상단 「오늘 액션 요약 바」의 승인 대기 숫자도 같이 맞춘다. */
+    if (typeof renderActionBars === "function") renderActionBars();
   }
 
   function apprVisible(a) {

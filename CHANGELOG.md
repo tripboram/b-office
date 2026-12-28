@@ -7,6 +7,26 @@
 
 ## [Unreleased]
 
+### Added (2026-12-28, V1.3b — 에이전트 체크리스트 적재 SQL(06·07) + 오늘 액션 요약·클릭형 체크리스트 UI — `feat/v13b-actionable-desk`, 운영 무변경)
+
+**SQL 07 (`supabase/07_agent_tasks_rpc.sql`, + rollback·verify)**
+- `public.ingest_agent_task(p_token, p_idempotency_key, p_part_id, p_title, p_detail, p_priority, p_assignee, p_due_date, p_metadata)` — 06 의 `private.resolve_agent_ingest_key` 로 토큰 검증, `source = key.actor`.
+- `idempotency_key`(예: `drive:<file_id>:task:1`) 기준 멱등: `created` / `updated` / `unchanged` / `blocked_user_edited` / `blocked_deleted`.
+  대표가 앱에서 고치거나 체크한 행(`user_edited=true`)·삭제한 행(`deleted_at`)은 절대 덮어쓰거나 되살리지 않는다. `status` 는 만들 때 항상 `open`, UPDATE 는 status 를 건드리지 않는다.
+- 쓰기 이력은 `activity_logs`(`action='task.ingest'`, `actor=key.actor`, `channel='api'`). 실행 권한은 anon+authenticated 만(service_role 불가).
+- 로컬 PostgreSQL 16.2 실측 58/58 PASS(적용·재적용·멱등·보호·권한·롤백·재적용·verify).
+
+**SQL 06 (`supabase/06_drive_sync_rpc.sql`, + rollback·verify)** — Drive → B. Office 자동 적재(이전 라운드 산출물을 이 브랜치에 포함).
+- `private.agent_ingest_keys`(SHA-256 해시만), `set_agent_ingest_key` / `revoke_agent_ingest_key`(대표 세션 전용), `ingest_agent_report` / `ingest_agent_approval`(pending 생성·갱신만, 결정된 요청은 `blocked_decided`). 로컬 PostgreSQL 74/74 PASS.
+
+**UI — 한눈에 체크·결정하는 대시보드 (`src/index.html` · `src/v13-core.js` · `src/v13-ui.js`)**
+- `오피스`·`현황` 상단 공통 「오늘 액션 요약 바」: `승인 대기 N건`(→ 데스크 승인함) · `내가 체크할 일 N건`(→ 현황, assignee='ceo' 미완료) · `오늘 마감 N건`(→ 현황, due_date <= today 미완료).
+- 오피스 파트 카드 클릭 → 인라인 체크리스트(즉시 체크 토글, 기존 `update_task` / 로컬 상태 흐름 재사용). 현황 목록에서도 바로 체크.
+- 항목마다 **출처 배지**(🦉 벨라 · 🧠 셀 · 🔎 닷 · ⚡ 뮤즈 — `metadata.agent` 또는 `source`)와 **마감일 배지**(지남/오늘/예정).
+- 회의실 상단 4인 에이전트 협업 안내(접힘 카드): 벨라(COO·DB 창구) · 셀(Celeste·전략/감수) · 닷(Dot·리서치) · **⚡ 뮤즈(Muse = 콘텐츠 크리에이트 메인 · MEDIA 파트 메인)**. MEDIA 파트에도 「⚡ 뮤즈 메인」 표시.
+- 현황 필터에 `내가 체크` · `오늘 마감` 추가. 로컬 task 모델에 `dueDate`·`assignee`·`source` 반영(서버 행과 동기화).
+- `tools/v13_core_test.py` 57 → 80건(에이전트·마감 배지·액션 카운트). Playwright 모바일 390×844 실측 17/17 PASS(콘솔 오류 0 · 가로 넘침 0).
+
 ### Added (2026-12-11, V1.3a Executive Desk 착수 — `dev` 전용, 운영 무변경)
 
 **소스·산출물·환경 분리 (A안)**
