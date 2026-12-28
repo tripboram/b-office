@@ -7,6 +7,36 @@
 
 ## [Unreleased]
 
+### Added (2026-12-11, V1.3a Executive Desk 착수 — `dev` 전용, 운영 무변경)
+
+**소스·산출물·환경 분리 (A안)**
+- `src/index.html`(템플릿) + `src/v13-core.js` + `src/v13-ui.js` → `tools/build_v13.py --env staging|production` → 단일 HTML 산출물.
+  앱 구조(단일 HTML·프레임워크 없음)는 그대로고, **환경 차이는 ENV 블록 하나**로 줄였다.
+- `config/staging.json`·`config/production.json` 이 환경 값의 유일한 출처. publishable 키만 둔다.
+- `tools/check_env_isolation.py` — 다른 환경 ref·키·허용목록 밖 주소·secret 흔적을 배포 전에 자동 검사.
+- `tools/build_v13.py --check` — 루트 `index.html` 드리프트 검사(CI 포함).
+- 기존 `build_staging_bundle.py`·`build_production_bundle.py` 는 build_v13 산출물을 쓰도록 바뀌었다(환경 값을 다시 쓰지 않음).
+
+**Executive Desk (V1.3a 1차 구현)**
+- 새 탭 `데스크`: 수신함 · 승인함 · 보고서.
+- 통합 붙여넣기 수신함: 블록 파서, 부서·유형 자동 분류, 저장 전 미리보기, 신규/중복/변경 구분,
+  중복 저장 방지(같은 해시 0쓰기), 덮어쓰기 차단(blocked_overwrite), 입력값 검증, 부분 실패 처리 및 재시도.
+- CEO 승인함: 대기/결정/전체 필터, 위험도·마감 표시, 승인·반려(`decide_approval` 재사용).
+- 업무 보고서: 목록·마크다운 읽기·직접 작성(`create_report`). 마크다운은 먼저 escape 후 최소 문법만 적용(XSS 방지).
+- 비밀번호 재설정: 로그인 화면 → 재설정 메일(`/auth/v1/recover`) → 링크의 복구 토큰 감지·즉시 주소창 제거 →
+  새 비밀번호(`PUT /auth/v1/user`) → 복구 세션 폐기(`logout`)와 **재사용 거부 실측**.
+
+**SQL 05 (`supabase/05_v13_rpc.sql`)**
+- `desk_inbox` 장부(중복·변경 판정 정본) + RLS(select 만), `create_report`·`update_report`·`delete_report`·
+  `cancel_approval`·`import_desk_item`. 모두 security definer + `search_path=''` + 사람 세션 전용.
+- 테이블 변경 없음: `reports`·`approvals` 는 계속 읽기 전용, 쓰기는 RPC 만.
+- 롤백·확인 SQL 동봉. 로컬 PostgreSQL 42/42 PASS.
+
+**CI/CD (GitHub Actions 초안 — `deploy/github-actions/`)**
+- `ci.yml`(PR·dev push 정적 검사), `deploy-staging.yml`(dev → Cloudflare Pages), `deploy-production.yml`(태그·수동 → environment `production` 승인 후 Pages).
+- push 권한 제한(GitHub App Workflows 권한 없음)으로 `.github/workflows/` 가 아닌 `deploy/github-actions/` 에 두었다 — 옮기는 방법은 그 폴더 README.
+- 운영 승인 게이트는 environment Required reviewers 로 유지된다.
+
 ### Fixed (2026-11-30, V1.2 운영 전환 전 최종 마감 — J1-④·4xx·CSP·정리 SQL, `dev` 전용)
 
 **J1-④ 재접속 간헐 실패 — 원인 규명·수정 (`index.html`)**

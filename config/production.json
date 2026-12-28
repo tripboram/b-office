@@ -1,0 +1,11 @@
+{
+  "env": "production",
+  "supabase_url": "https://bjrkiogfrjmdlameaxws.supabase.co",
+  "publishable_key": "sb_publishable_H_wnBBqvpg1b6MftHp8Urw_ZJoz",
+  "allowed": {
+    "staging": [],
+    "production": ["https://bjrkiogfrjmdlameaxws.supabase.co"]
+  },
+  "deploy_target": "GitHub Pages · tripboram.github.io/b-office",
+  "note": "publishable 키만 둔다. service_role·API 토큰·DB 비밀번호는 어떤 config 파일에도 넣지 않는다."
+}
