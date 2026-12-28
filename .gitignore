@@ -5,3 +5,6 @@
 # Python
 __pycache__/
 *.pyc
+
+# V1.3 A안 — 환경별 산출물은 CI 가 만든다(커밋 금지)
+dist/

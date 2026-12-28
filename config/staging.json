@@ -1,0 +1,11 @@
+{
+  "env": "staging",
+  "supabase_url": "https://adqnpldmoqmzrvzjcwxl.supabase.co",
+  "publishable_key": "sb_publishable_Ecl2i4qqKmb9C1nOR325wg_IG6g0S4L",
+  "allowed": {
+    "staging": ["https://adqnpldmoqmzrvzjcwxl.supabase.co"],
+    "production": []
+  },
+  "deploy_target": "Cloudflare Pages · b-office-v12-stg-7q2m",
+  "note": "스테이징 빌드는 이 파일만 본다. 운영 값(프로젝트 ref·키)은 절대 넣지 않는다."
+}
