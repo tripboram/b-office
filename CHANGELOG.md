@@ -7,6 +7,18 @@
 
 ## [Unreleased]
 
+### Added (2026-12-29, V1.3c — 체크리스트 승인·보류·패스 3단 결정 버튼 — `feat/v13c-decision-buttons`, 운영 무변경)
+
+**UI (`src/index.html` · `src/v13-core.js` · `src/v13-ui.js` → `tools/build_v13.py --env staging`)**
+- 체크리스트(오피스 인라인 `#partCheck` · 현황 목록 · 파트 상세 모달)의 단일 체크박스 → **`승인` · `보류` · `패스` 3단 결정 버튼**(높이 32px·3열 세그먼트, 390px 안에서 줄바꿈·가로 넘침 없음).
+  - 매핑: 미결정=`open` · 승인=`done`(초록) · 보류=`blocked`(앰버) · 패스=`archived`(회색·취소선). 기존 `in_progress` 항목은 `진행` 배지로 유지.
+  - 이미 선택된 버튼을 다시 누르면 `open`(미결정)으로 되돌린다. 서버 쓰기는 기존 `update_task` RPC 에 기존 `status` enum 값만 보낸다 — **DB SQL 마이그레이션 없음**(로컬 PostgreSQL 16.2 실측 12/12 PASS: done·blocked·archived·open 전이, 허용 컬럼 검증, 감사 로그, 버전 충돌).
+- 항목 메타 줄에 현재 상태 배지(`승인됨` · `보류` · `패스` · `진행`) 표시. 상태별 카드 배경·취소선으로 한눈에 구분.
+- 상단 요약 카드(`내가 체크할 일` · `오늘 마감`)는 결정된 항목(`done`·`blocked`·`archived`)을 빼고 미결정(`open`·`in_progress`)만 집계한다.
+- 파트 카드·현황 진행률은 `결정 N/전체` + `승인 N · 보류 M · 패스 K` 보조 표기로 정리.
+- 현황 필터: `미결정` · `내가 체크` · `오늘 마감` · `승인됨` · `보류` · `패스` · `전체` · `마감 있는 일`.
+- `tools/v13_core_test.py` 80 → 102건. Playwright 모바일 390×844 실측 23/23 PASS(콘솔 오류 0 · 가로 넘침 0).
+
 ### Added (2026-12-28, V1.3b — 에이전트 체크리스트 적재 SQL(06·07) + 오늘 액션 요약·클릭형 체크리스트 UI — `feat/v13b-actionable-desk`, 운영 무변경)
 
 **SQL 07 (`supabase/07_agent_tasks_rpc.sql`, + rollback·verify)**
