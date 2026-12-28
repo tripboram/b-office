@@ -7,6 +7,19 @@
 
 ## [Unreleased]
 
+### Added (2026-12-29, V1.3d — 체크리스트 승인·완료·보류·패스 4단 결정 버튼 — `feat/v13d-four-decisions`, 운영 무변경)
+
+**UI (`src/index.html` · `src/v13-core.js` → `tools/build_v13.py --env staging`)**
+- 체크리스트(오피스 인라인 `#partCheck` · 현황 목록 · 파트 상세 모달)의 3단 결정 버튼 → **`승인` · `완료` · `보류` · `패스` 4단 결정 버튼**(높이 32px·4열 세그먼트 `repeat(4,minmax(0,1fr))`, 390px 안에서 1줄 정렬·줄바꿈·글자 잘림·가로 넘침 없음).
+  - 매핑(기존 `public.task_status` enum 5값 그대로 — **DB SQL 마이그레이션 없음**): 미결정=`open` · **승인=`in_progress`(파랑 — 대표 승인 완료, 진행/실행 단계)** · **완료=`done`(초록 — 이미 끝난 일)** · 보류=`blocked`(주황·앰버) · 패스=`archived`(회색·취소선).
+  - 이미 선택된 버튼을 다시 누르면 `open`(미결정)으로 되돌린다. 서버 쓰기는 기존 `update_task` RPC 에 기존 `status` enum 값만 보낸다.
+- 상태 배지: `승인됨`(파랑 `approve`·`in_progress`) · `완료`(초록 `complete`·`done`) · `보류`(주황 `hold`·`blocked`) · `패스`(회색 `pass`·`archived`). 상태별 카드 배경(파랑/초록/주황/회색)·패스 취소선.
+- 상단 요약 카드(`내가 체크할 일` · `오늘 마감`)는 **오직 `open`(미결정)만 집계**한다 — `in_progress`(승인)·`done`(완료)·`blocked`(보류)·`archived`(패스)는 모두 대표의 결정이 끝난 항목으로 제외.
+- 파트 카드: `결정 N/전체` + `승인 N · 완료 M · 보류 K · 패스 L` 보조 표기(좁은 화면에서는 두 줄로 자연스럽게 접힘). 파트 헤더·모달 카운트도 같은 형식.
+- 현황 필터: `미결정` · `내가 체크` · `오늘 마감` · `승인` · `완료` · `보류` · `패스` · `전체` · `마감 있는 일`. `미결정` 필터는 `open` 만 보여 준다.
+- `toggleTask()` 호환 래퍼는 기존처럼 `done`↔`open` 유지. `tools/v13_core_test.py` 102 → 108건(4단 매핑·토글·배지·`decisionCounts`·`actionCounts` 테스트 업데이트).
+- Playwright 모바일 390×844 실측 25/25 PASS — 4버튼 1줄 정렬(`topDiff 0`)·높이 32px·글자 잘림 0(`scrollWidth≤clientWidth`)·가로 넘침 0·`승인→완료→보류→패스→미결정` 5회 전이 및 `update_task` RPC 8회 호출 확인(콘솔·페이지·모의 RPC 오류 0).
+
 ### Added (2026-12-29, V1.3c — 체크리스트 승인·보류·패스 3단 결정 버튼 — `feat/v13c-decision-buttons`, 운영 무변경)
 
 **UI (`src/index.html` · `src/v13-core.js` · `src/v13-ui.js` → `tools/build_v13.py --env staging`)**

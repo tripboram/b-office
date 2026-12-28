@@ -524,21 +524,24 @@ var BOfficeDeskCore = (function () {
     return { state: st.state, label: st.label, iso: iso, short: short, text: short + " " + st.label };
   }
 
-  /* ---------------------------------------------------------------- V1.3c 승인·보류·패스 결정
-     tasks.status (public.task_status enum) 매핑 — DB 마이그레이션 없이 기존 enum 을 그대로 쓴다.
-       미결정 = open / 진행 = in_progress
-       승인   = done      (초록 계열)
-       보류   = blocked   (주황·앰버)
-       패스   = archived  (회색·취소선)
-     이미 선택된 결정을 다시 누르면 open(미결정)으로 되돌린다. */
+  /* ---------------------------------------------------------------- V1.3d 승인·완료·보류·패스 4단 결정
+     tasks.status (public.task_status enum) 매핑 — DB 마이그레이션 없이 기존 enum 5값을 그대로 쓴다.
+       미결정 = open
+       승인   = in_progress (파랑 — 대표 승인 완료, 진행/실행 단계)
+       완료   = done        (초록 — 이미 끝난 일)
+       보류   = blocked     (주황·앰버)
+       패스   = archived    (회색·취소선)
+     이미 선택된 결정을 다시 누르면 open(미결정)으로 되돌린다.
+     대표의 결정이 끝나지 않은 항목은 open 뿐이다(in_progress 포함 나머지는 모두 결정 완료). */
   var TASK_STATUSES = ["open", "in_progress", "blocked", "done", "archived"];
   var DECISIONS = [
-    { key: "approve", status: "done", label: "승인", badge: "승인됨" },
+    { key: "approve", status: "in_progress", label: "승인", badge: "승인됨" },
+    { key: "complete", status: "done", label: "완료", badge: "완료" },
     { key: "hold", status: "blocked", label: "보류", badge: "보류" },
     { key: "pass", status: "archived", label: "패스", badge: "패스" }
   ];
   var TASK_STATUS_LABEL = {
-    open: "미결정", in_progress: "진행", done: "승인됨", blocked: "보류", archived: "패스"
+    open: "미결정", in_progress: "승인됨", done: "완료", blocked: "보류", archived: "패스"
   };
 
   /* status 문자열이 없으면(구버전 로컬 데이터) done 불리언으로부터 유도한다. */
@@ -552,10 +555,10 @@ var BOfficeDeskCore = (function () {
     return normTaskStatus(t && t.status, !!(t && t.done));
   }
 
-  /* 미결정(open·in_progress)만 '아직 대표가 결정하지 않은 일'이다. */
+  /* 미결정(open)만 '아직 대표가 결정하지 않은 일'이다. 승인(in_progress)·완료(done)·보류·패스는
+     모두 대표의 결정이 끝난 항목이다. */
   function isUndecided(t) {
-    var s = taskStatus(t);
-    return s === "open" || s === "in_progress";
+    return taskStatus(t) === "open";
   }
 
   function isDecided(t) { return !isUndecided(t); }
@@ -563,14 +566,15 @@ var BOfficeDeskCore = (function () {
   function decisionOf(t) {
     var s = taskStatus(t);
     for (var i = 0; i < DECISIONS.length; i++) if (DECISIONS[i].status === s) return DECISIONS[i].key;
-    return s === "in_progress" ? "progress" : "";
+    return "";
   }
 
-  /* 화면 상태 배지 — 미결정(open)은 배지 없음, 진행(in_progress)은 파랑 '진행' 배지. */
+  /* 화면 상태 배지 — 미결정(open)은 배지 없음.
+     승인됨(in_progress·파랑) · 완료(done·초록) · 보류(blocked·주황) · 패스(archived·회색). */
   function statusBadge(t) {
     var s = taskStatus(t);
     if (s === "open") return null;
-    var key = s === "done" ? "approve" : s === "blocked" ? "hold" : s === "archived" ? "pass" : "progress";
+    var key = s === "in_progress" ? "approve" : s === "done" ? "complete" : s === "blocked" ? "hold" : "pass";
     return { key: key, status: s, label: TASK_STATUS_LABEL[s] };
   }
 
@@ -581,20 +585,20 @@ var BOfficeDeskCore = (function () {
     return cur === clicked ? "open" : clicked;
   }
 
-  /* 파트 카드·진행률 집계 — 결정 완료(승인+보류+패스)와 미결정을 나눠 센다. */
+  /* 파트 카드·진행률 집계 — 결정 완료(승인+완료+보류+패스)와 미결정(open)을 나눠 센다. */
   function decisionCounts(tasks) {
     var c = { total: 0, open: 0, in_progress: 0, done: 0, blocked: 0, archived: 0, decided: 0, undecided: 0 };
     (tasks || []).forEach(function (t) {
       c.total++;
       var s = taskStatus(t);
       c[s]++;
-      if (s === "done" || s === "blocked" || s === "archived") c.decided++; else c.undecided++;
+      if (s === "open") c.undecided++; else c.decided++;
     });
     return c;
   }
 
   /* 오늘 액션 요약 — 내가 체크할 일(assignee='ceo' 미결정) / 오늘 마감(due_date <= today 미결정).
-     이미 결정된 항목(done·blocked·archived)은 제외한다. */
+     오직 open 만 집계한다. 승인·완료·보류·패스는 모두 대표의 결정이 끝난 항목이라 제외한다. */
   function actionCounts(tasks, todayIso) {
     var mine = 0, today = 0, b = normIso(todayIso);
     (tasks || []).forEach(function (t) {
