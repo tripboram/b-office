@@ -524,11 +524,81 @@ var BOfficeDeskCore = (function () {
     return { state: st.state, label: st.label, iso: iso, short: short, text: short + " " + st.label };
   }
 
-  /* 오늘 액션 요약 — 내가 체크할 일(assignee='ceo' 미완료) / 오늘 마감(due_date <= today 미완료) */
+  /* ---------------------------------------------------------------- V1.3c 승인·보류·패스 결정
+     tasks.status (public.task_status enum) 매핑 — DB 마이그레이션 없이 기존 enum 을 그대로 쓴다.
+       미결정 = open / 진행 = in_progress
+       승인   = done      (초록 계열)
+       보류   = blocked   (주황·앰버)
+       패스   = archived  (회색·취소선)
+     이미 선택된 결정을 다시 누르면 open(미결정)으로 되돌린다. */
+  var TASK_STATUSES = ["open", "in_progress", "blocked", "done", "archived"];
+  var DECISIONS = [
+    { key: "approve", status: "done", label: "승인", badge: "승인됨" },
+    { key: "hold", status: "blocked", label: "보류", badge: "보류" },
+    { key: "pass", status: "archived", label: "패스", badge: "패스" }
+  ];
+  var TASK_STATUS_LABEL = {
+    open: "미결정", in_progress: "진행", done: "승인됨", blocked: "보류", archived: "패스"
+  };
+
+  /* status 문자열이 없으면(구버전 로컬 데이터) done 불리언으로부터 유도한다. */
+  function normTaskStatus(status, done) {
+    var s = trim(status).toLowerCase();
+    if (TASK_STATUSES.indexOf(s) >= 0) return s;
+    return done ? "done" : "open";
+  }
+
+  function taskStatus(t) {
+    return normTaskStatus(t && t.status, !!(t && t.done));
+  }
+
+  /* 미결정(open·in_progress)만 '아직 대표가 결정하지 않은 일'이다. */
+  function isUndecided(t) {
+    var s = taskStatus(t);
+    return s === "open" || s === "in_progress";
+  }
+
+  function isDecided(t) { return !isUndecided(t); }
+
+  function decisionOf(t) {
+    var s = taskStatus(t);
+    for (var i = 0; i < DECISIONS.length; i++) if (DECISIONS[i].status === s) return DECISIONS[i].key;
+    return s === "in_progress" ? "progress" : "";
+  }
+
+  /* 화면 상태 배지 — 미결정(open)은 배지 없음, 진행(in_progress)은 파랑 '진행' 배지. */
+  function statusBadge(t) {
+    var s = taskStatus(t);
+    if (s === "open") return null;
+    var key = s === "done" ? "approve" : s === "blocked" ? "hold" : s === "archived" ? "pass" : "progress";
+    return { key: key, status: s, label: TASK_STATUS_LABEL[s] };
+  }
+
+  /* 같은 결정을 다시 누르면 미결정(open)으로 되돌린다. */
+  function nextDecisionStatus(current, clicked) {
+    var cur = normTaskStatus(current, false);
+    if (TASK_STATUSES.indexOf(clicked) < 0) return cur;
+    return cur === clicked ? "open" : clicked;
+  }
+
+  /* 파트 카드·진행률 집계 — 결정 완료(승인+보류+패스)와 미결정을 나눠 센다. */
+  function decisionCounts(tasks) {
+    var c = { total: 0, open: 0, in_progress: 0, done: 0, blocked: 0, archived: 0, decided: 0, undecided: 0 };
+    (tasks || []).forEach(function (t) {
+      c.total++;
+      var s = taskStatus(t);
+      c[s]++;
+      if (s === "done" || s === "blocked" || s === "archived") c.decided++; else c.undecided++;
+    });
+    return c;
+  }
+
+  /* 오늘 액션 요약 — 내가 체크할 일(assignee='ceo' 미결정) / 오늘 마감(due_date <= today 미결정).
+     이미 결정된 항목(done·blocked·archived)은 제외한다. */
   function actionCounts(tasks, todayIso) {
     var mine = 0, today = 0, b = normIso(todayIso);
     (tasks || []).forEach(function (t) {
-      if (!t || t.done) return;
+      if (!t || !isUndecided(t)) return;
       if (trim(t.assignee).toLowerCase() === "ceo") mine++;
       var iso = taskDueIso(t);
       if (iso && b && iso <= b) today++;
@@ -560,7 +630,18 @@ var BOfficeDeskCore = (function () {
     taskDueIso: taskDueIso,
     dueState: dueState,
     dueBadge: dueBadge,
-    actionCounts: actionCounts
+    actionCounts: actionCounts,
+    TASK_STATUSES: TASK_STATUSES,
+    DECISIONS: DECISIONS,
+    TASK_STATUS_LABEL: TASK_STATUS_LABEL,
+    normTaskStatus: normTaskStatus,
+    taskStatus: taskStatus,
+    isUndecided: isUndecided,
+    isDecided: isDecided,
+    decisionOf: decisionOf,
+    statusBadge: statusBadge,
+    nextDecisionStatus: nextDecisionStatus,
+    decisionCounts: decisionCounts
   };
 })();
 

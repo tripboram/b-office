@@ -850,6 +850,42 @@
     .act-card .act-num{font-size:20px}
     .act-card .act-label{font-size:10.5px}
   }
+
+  /* ---------- V1.3c: 승인 · 보류 · 패스 3단 결정 버튼 ---------- */
+  .dseg{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; width:100%; max-width:264px; margin-top:8px}
+  .dbtn{
+    display:inline-flex; align-items:center; justify-content:center; min-width:0; min-height:32px; padding:0 6px;
+    border:1px solid #d5dbe4; border-radius:9px; background:#fff; color:#475467;
+    font-size:11.5px; font-weight:750; letter-spacing:-.01em; line-height:1; white-space:nowrap;
+    touch-action:manipulation; -webkit-tap-highlight-color:transparent;
+    transition:background .12s ease, border-color .12s ease, transform .1s ease;
+  }
+  .dbtn:active{transform:translateY(1px)}
+  .dbtn:focus-visible{outline:2px solid #94a3b8; outline-offset:1px}
+  .dbtn.approve.on{background:#ecfdf3; border-color:#75e0a7; color:#027a48}
+  .dbtn.hold.on{background:#fff7ed; border-color:#fdb022; color:#b54708}
+  .dbtn.pass.on{background:#eef0f3; border-color:#98a2b0; color:#344054}
+  .dbtn:not(.on):hover{background:#f8fafc; border-color:#c3ccd8}
+  .dec-badge{display:inline-flex; align-items:center; font-size:10px; font-weight:800; letter-spacing:-.01em; padding:2px 7px; border-radius:999px; white-space:nowrap}
+  .dec-badge.approve{background:#ecfdf3; color:#027a48}
+  .dec-badge.hold{background:#fff7ed; color:#b54708}
+  .dec-badge.pass{background:#eef0f3; color:#475467}
+  .dec-badge.progress{background:#eef4ff; color:#1d4ed8}
+  .task.st-done{background:#f6fef9; border-color:#d1fadf}
+  .task.st-blocked{background:#fffbf5; border-color:#fedf89}
+  .task.st-archived{background:#f9fafb; border-color:#e4e7ec}
+  .task.st-done .t-text{color:#475467}
+  .task.st-archived .t-text{color:#98a2b0; text-decoration:line-through; text-decoration-color:#cbd5e1}
+  .task-row.st-done{background:#f6fef9; border-radius:9px}
+  .task-row.st-blocked{background:#fffbf5; border-radius:9px}
+  .task-row.st-archived{background:#f9fafb; border-radius:9px}
+  .task-row.st-done .tr-text{color:#475467}
+  .task-row.st-archived .tr-text{color:#98a2b0; text-decoration:line-through; text-decoration-color:#cbd5e1}
+  .card-dec{display:flex; flex-wrap:wrap; align-items:center; gap:2px 7px; font-size:9.5px; font-weight:700; letter-spacing:-.01em; color:var(--muted-2); line-height:1.35}
+  .card-dec .cd-approve{color:#027a48}
+  .card-dec .cd-hold{color:#b54708}
+  .card-dec .cd-pass{color:#475467}
+  .pc-dec-sum{font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -1027,7 +1063,7 @@
           <p class="label">전체 진행률</p>
           <p class="big" id="overallPct">0%</p>
         </div>
-        <div class="stat-right"><b id="overallCount">0 / 0</b>완료 / 전체</div>
+        <div class="stat-right"><b id="overallCount">0 / 0</b>결정 / 전체</div>
       </div>
       <div class="bar"><i id="overallBar" style="width:0%"></i></div>
       <div class="status-list" id="partRows" style="margin-top:14px"></div>
@@ -1036,9 +1072,12 @@
     <div class="block">
       <h3 style="margin-bottom:10px">할 일 목록</h3>
       <div class="chips" id="statusFilters" style="margin-bottom:6px">
-        <button class="chip sel" type="button" data-filter="open">미완료</button>
+        <button class="chip sel" type="button" data-filter="open">미결정</button>
         <button class="chip" type="button" data-filter="mine">내가 체크</button>
         <button class="chip" type="button" data-filter="today">오늘 마감</button>
+        <button class="chip" type="button" data-filter="done">승인됨</button>
+        <button class="chip" type="button" data-filter="blocked">보류</button>
+        <button class="chip" type="button" data-filter="archived">패스</button>
         <button class="chip" type="button" data-filter="all">전체</button>
         <button class="chip" type="button" data-filter="due">마감 있는 일</button>
       </div>
@@ -1939,11 +1978,81 @@ var BOfficeDeskCore = (function () {
     return { state: st.state, label: st.label, iso: iso, short: short, text: short + " " + st.label };
   }
 
-  /* 오늘 액션 요약 — 내가 체크할 일(assignee='ceo' 미완료) / 오늘 마감(due_date <= today 미완료) */
+  /* ---------------------------------------------------------------- V1.3c 승인·보류·패스 결정
+     tasks.status (public.task_status enum) 매핑 — DB 마이그레이션 없이 기존 enum 을 그대로 쓴다.
+       미결정 = open / 진행 = in_progress
+       승인   = done      (초록 계열)
+       보류   = blocked   (주황·앰버)
+       패스   = archived  (회색·취소선)
+     이미 선택된 결정을 다시 누르면 open(미결정)으로 되돌린다. */
+  var TASK_STATUSES = ["open", "in_progress", "blocked", "done", "archived"];
+  var DECISIONS = [
+    { key: "approve", status: "done", label: "승인", badge: "승인됨" },
+    { key: "hold", status: "blocked", label: "보류", badge: "보류" },
+    { key: "pass", status: "archived", label: "패스", badge: "패스" }
+  ];
+  var TASK_STATUS_LABEL = {
+    open: "미결정", in_progress: "진행", done: "승인됨", blocked: "보류", archived: "패스"
+  };
+
+  /* status 문자열이 없으면(구버전 로컬 데이터) done 불리언으로부터 유도한다. */
+  function normTaskStatus(status, done) {
+    var s = trim(status).toLowerCase();
+    if (TASK_STATUSES.indexOf(s) >= 0) return s;
+    return done ? "done" : "open";
+  }
+
+  function taskStatus(t) {
+    return normTaskStatus(t && t.status, !!(t && t.done));
+  }
+
+  /* 미결정(open·in_progress)만 '아직 대표가 결정하지 않은 일'이다. */
+  function isUndecided(t) {
+    var s = taskStatus(t);
+    return s === "open" || s === "in_progress";
+  }
+
+  function isDecided(t) { return !isUndecided(t); }
+
+  function decisionOf(t) {
+    var s = taskStatus(t);
+    for (var i = 0; i < DECISIONS.length; i++) if (DECISIONS[i].status === s) return DECISIONS[i].key;
+    return s === "in_progress" ? "progress" : "";
+  }
+
+  /* 화면 상태 배지 — 미결정(open)은 배지 없음, 진행(in_progress)은 파랑 '진행' 배지. */
+  function statusBadge(t) {
+    var s = taskStatus(t);
+    if (s === "open") return null;
+    var key = s === "done" ? "approve" : s === "blocked" ? "hold" : s === "archived" ? "pass" : "progress";
+    return { key: key, status: s, label: TASK_STATUS_LABEL[s] };
+  }
+
+  /* 같은 결정을 다시 누르면 미결정(open)으로 되돌린다. */
+  function nextDecisionStatus(current, clicked) {
+    var cur = normTaskStatus(current, false);
+    if (TASK_STATUSES.indexOf(clicked) < 0) return cur;
+    return cur === clicked ? "open" : clicked;
+  }
+
+  /* 파트 카드·진행률 집계 — 결정 완료(승인+보류+패스)와 미결정을 나눠 센다. */
+  function decisionCounts(tasks) {
+    var c = { total: 0, open: 0, in_progress: 0, done: 0, blocked: 0, archived: 0, decided: 0, undecided: 0 };
+    (tasks || []).forEach(function (t) {
+      c.total++;
+      var s = taskStatus(t);
+      c[s]++;
+      if (s === "done" || s === "blocked" || s === "archived") c.decided++; else c.undecided++;
+    });
+    return c;
+  }
+
+  /* 오늘 액션 요약 — 내가 체크할 일(assignee='ceo' 미결정) / 오늘 마감(due_date <= today 미결정).
+     이미 결정된 항목(done·blocked·archived)은 제외한다. */
   function actionCounts(tasks, todayIso) {
     var mine = 0, today = 0, b = normIso(todayIso);
     (tasks || []).forEach(function (t) {
-      if (!t || t.done) return;
+      if (!t || !isUndecided(t)) return;
       if (trim(t.assignee).toLowerCase() === "ceo") mine++;
       var iso = taskDueIso(t);
       if (iso && b && iso <= b) today++;
@@ -1975,7 +2084,18 @@ var BOfficeDeskCore = (function () {
     taskDueIso: taskDueIso,
     dueState: dueState,
     dueBadge: dueBadge,
-    actionCounts: actionCounts
+    actionCounts: actionCounts,
+    TASK_STATUSES: TASK_STATUSES,
+    DECISIONS: DECISIONS,
+    TASK_STATUS_LABEL: TASK_STATUS_LABEL,
+    normTaskStatus: normTaskStatus,
+    taskStatus: taskStatus,
+    isUndecided: isUndecided,
+    isDecided: isDecided,
+    decisionOf: decisionOf,
+    statusBadge: statusBadge,
+    nextDecisionStatus: nextDecisionStatus,
+    decisionCounts: decisionCounts
   };
 })();
 
@@ -2332,8 +2452,9 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
           def.parts[id].tasks = sp.tasks.filter(function (t) {
             return t && typeof t.text === "string" && t.text.length > 0;
           }).map(function (t, i) {
+            var stt = BOfficeDeskCore.normTaskStatus(t.status, !!t.done);
             return {
-              id: t.id || id + "-s" + i, text: t.text, due: t.due || "", done: !!t.done,
+              id: t.id || id + "-s" + i, text: t.text, due: t.due || "", done: stt === "done", status: stt,
               dbId: t.dbId || null, version: (typeof t.version === "number" ? t.version : 0),
               sync: t.sync || (t.dbId ? "synced" : "local"),
               metadata: (t.metadata && typeof t.metadata === "object") ? t.metadata : {},
@@ -3024,9 +3145,11 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
           if (c2 === "conflict") return conflictTask(op, task);
           if (c2 !== "ok") return failOp(op, r2);
           if (r2.data && r2.data.version) { task.version = r2.data.version; task.metadata = r2.data.metadata || task.metadata; save(); }
-          if (!task.done) { task.sync = "synced"; save(); return "done"; }
+          /* V1.3c — 생성 직후 이미 결정(승인·보류·패스)된 항목이면 그 상태를 그대로 올린다. */
+          var decided = BOfficeDeskCore.taskStatus(task);
+          if (decided === "open") { task.sync = "synced"; save(); return "done"; }
           return api("/rest/v1/rpc/update_task", { method: "POST", token: t, body: {
-            p_id: task.dbId, p_expected_version: task.version, p_patch: { status: "done" }
+            p_id: task.dbId, p_expected_version: task.version, p_patch: { status: decided }
           } }).then(function (r3) {
             var c3 = classify(r3);
             if (c3 === "retry" || c3 === "missing") return "retry";
@@ -3049,7 +3172,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
       var expected = lt.version || op.expectedVersion || 1;
       var patch = {
         title: lt.text,
-        status: lt.done ? "done" : "open",
+        status: BOfficeDeskCore.taskStatus(lt),
         assignee: lt.assignee || "pickle",
         due_date: lt.dueDate || parseDue(lt.due),
         metadata: mergeMeta(lt, { due_raw: lt.due || null })
@@ -3660,7 +3783,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
   function applyRemoteToTask(t, r) {
     t.text = r.title || t.text;
     t.due = remoteDue(r);
-    t.done = r.status === "done";
+    t.status = BOfficeDeskCore.normTaskStatus(r.status, r.status === "done");
+    t.done = t.status === "done";
     t.version = r.version;
     t.dbId = r.id;
     t.metadata = r.metadata || {};
@@ -3679,7 +3803,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
     var id = remoteLocalId(r);
     var t = findTask(pid, id);
     if (!t) {
-      t = { id: id, text: r.title, due: remoteDue(r), done: r.status === "done",
+      var rst = BOfficeDeskCore.normTaskStatus(r.status, r.status === "done");
+      t = { id: id, text: r.title, due: remoteDue(r), done: rst === "done", status: rst,
         dbId: r.id, version: r.version, sync: "synced", metadata: r.metadata || {},
         dueDate: iso10(r.due_date) || parseDue(r.metadata && r.metadata.due_raw) || null,
         assignee: r.assignee || "pickle", source: r.source || "web" };
@@ -3847,7 +3972,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
         t.version = r.version;
         t.text = r.title || t.text;
         t.due = remoteDue(r);
-        t.done = r.status === "done";
+        t.status = BOfficeDeskCore.normTaskStatus(r.status, r.status === "done");
+        t.done = t.status === "done";
         t.sync = "synced";
         t.metadata = r.metadata || {};
         t.dueDate = iso10(r.due_date) || parseDue(r.metadata && r.metadata.due_raw) || null;
@@ -3866,9 +3992,10 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
       var pid = String(r.part_id || "").toLowerCase();
       if (!state.parts[pid]) return;
       if (state.parts[pid].tasks.some(function (t) { return t.dbId === r.id; })) return;
+      var rst = BOfficeDeskCore.normTaskStatus(r.status, r.status === "done");
       state.parts[pid].tasks.push({
         id: remoteLocalId(r), text: r.title, due: remoteDue(r),
-        done: r.status === "done", dbId: r.id, version: r.version, sync: "synced",
+        done: rst === "done", status: rst, dbId: r.id, version: r.version, sync: "synced",
         metadata: r.metadata || {},
         dueDate: iso10(r.due_date) || parseDue(r.metadata && r.metadata.due_raw) || null,
         assignee: r.assignee || "pickle",
@@ -5523,6 +5650,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
     found.task.text = vals.text || found.task.text;
     found.task.due = vals.due || "";
     found.task.done = !!vals.done;
+    found.task.status = vals.done ? "done" : "open";
     save(); renderAll();
     var op = { type: "task.update", partId: found.partId, localId: found.task.id,
       dbId: found.task.dbId, expectedVersion: found.task.version,
@@ -6597,6 +6725,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
     flushDebouncedSettings: flushDebouncedSettings,
     fetchAllTasks: fetchAllTasks,
     mergeTasks: mergeTasks,
+    setTaskDecision: setTaskDecision,
     mergeSettings: mergeSettings,
     pullAll: pullAll,
     parseDue: parseDue,
@@ -6686,10 +6815,11 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
     return null;
   }
 
+  /* V1.3c — 결정 집계: done(승인)+blocked(보류)+archived(패스)=결정(decided), open·in_progress=미결정(undecided).
+     기존 호출부 호환을 위해 done 키는 '승인' 건수로 유지한다. */
   function counts(id) {
-    var ts = state.parts[id].tasks, done = 0;
-    ts.forEach(function (t) { if (t.done) done++; });
-    return { done: done, total: ts.length };
+    var ts = (state.parts[id] && state.parts[id].tasks) || [];
+    return BOfficeDeskCore.decisionCounts(ts);
   }
 
   function $(id) { return document.getElementById(id); }
@@ -6741,7 +6871,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
       if (!st || !p) return;
       (p.tasks || []).forEach(function (t, i) {
         var task = { id: pid + "-s" + Date.now().toString(36) + "-" + i, text: t.text,
-          due: t.due || "", done: false, dbId: null, version: 0, sync: "pending", metadata: {},
+          due: t.due || "", done: false, status: "open", dbId: null, version: 0, sync: "pending", metadata: {},
           dueDate: parseDue(t.due || "") || null, assignee: "pickle", source: "web" };
         st.tasks.push(task);
         added++;
@@ -6907,10 +7037,10 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
   function renderCards() {
     var box = $("partCards");
     box.innerHTML = "";
-    var totalTasks = 0, doneTasks = 0;
+    var totalTasks = 0, decidedTasks = 0;
     PARTS.forEach(function (p) {
       var c = counts(p.id);
-      totalTasks += c.total; doneTasks += c.done;
+      totalTasks += c.total; decidedTasks += c.decided;
       var isOpen = officePartId === p.id;
       var card = document.createElement("button");
       card.type = "button";
@@ -6931,14 +7061,23 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
       card.appendChild(top);
       card.appendChild(el("p", "card-desc", p.desc));
 
+      /* V1.3c — 결정 완료(승인+보류+패스) / 전체 + 승인·보류·패스 보조 표기 */
+      var cdec = el("div", "card-dec");
+      cdec.appendChild(el("span", "cd-approve", "승인 " + c.done));
+      cdec.appendChild(el("span", null, "·"));
+      cdec.appendChild(el("span", "cd-hold", "보류 " + c.blocked));
+      cdec.appendChild(el("span", null, "·"));
+      cdec.appendChild(el("span", "cd-pass", "패스 " + c.archived));
+      card.appendChild(cdec);
+
       var foot = el("div", "card-foot");
       var mb = el("div", "mini-bar");
       var fill = el("i");
-      fill.style.width = (c.total ? Math.round(c.done / c.total * 100) : 0) + "%";
+      fill.style.width = (c.total ? Math.round(c.decided / c.total * 100) : 0) + "%";
       mb.appendChild(fill);
       foot.appendChild(mb);
-      foot.appendChild(el("span", "card-num", loadingTasks() ? "불러오는 중" : (c.done + "/" + c.total)));
-      foot.appendChild(el("span", "card-go", isOpen ? "접기 ↑" : "체크 →"));
+      foot.appendChild(el("span", "card-num", loadingTasks() ? "불러오는 중" : (c.decided + "/" + c.total)));
+      foot.appendChild(el("span", "card-go", isOpen ? "접기 ↑" : "결정 →"));
       card.appendChild(foot);
 
       card.addEventListener("click", function () { selectOfficePart(p.id); });
@@ -6946,7 +7085,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
     });
     $("cardsSummary").textContent = loadingTasks()
       ? "7개 파트 · 서버에서 불러오는 중…"
-      : "7개 파트 · 완료 " + doneTasks + "/" + totalTasks;
+      : "7개 파트 · 결정 " + decidedTasks + "/" + totalTasks;
     renderPartCheck();
     renderActionBars();
   }
@@ -6978,6 +7117,40 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
   function sourceBadgeEl(task) {
     var a = BOfficeDeskCore.agentOf(task);
     return el("span", "src-badge " + a.tone, a.label);
+  }
+
+  /* V1.3c — 현재 상태 배지(승인됨 / 보류 / 패스 / 진행). 미결정(open)은 배지 없음. */
+  function statusBadgeEl(task) {
+    var b = BOfficeDeskCore.statusBadge(task);
+    if (!b) return null;
+    return el("span", "dec-badge " + b.key, b.label);
+  }
+
+  /* V1.3c — 3단 결정 버튼(승인 · 보류 · 패스).
+     이미 선택된 버튼을 다시 누르면 미결정(open)으로 되돌린다. */
+  function decisionSeg(partId, t) {
+    var cur = BOfficeDeskCore.taskStatus(t);
+    var wrap = el("div", "dseg");
+    wrap.setAttribute("role", "group");
+    wrap.setAttribute("aria-label", "결정: " + t.text);
+    BOfficeDeskCore.DECISIONS.forEach(function (d) {
+      var on = cur === d.status;
+      var b = el("button", "dbtn " + d.key + (on ? " on" : ""), d.label);
+      b.type = "button";
+      b.setAttribute("data-status", d.status);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.setAttribute("aria-label", d.label + " — " + t.text);
+      b.addEventListener("click", function (ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        setTaskDecision(partId, t.id, d.status);
+      });
+      wrap.appendChild(b);
+    });
+    return wrap;
+  }
+
+  function decisionSummaryText(c) {
+    return "승인 " + c.done + " · 보류 " + c.blocked + " · 패스 " + c.archived;
   }
 
   /* 마감일 배지 — 지남 / 오늘 / 예정. 날짜 없이 글자 기한만 있으면 기존 배지로 보인다. */
@@ -7074,7 +7247,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
     head.appendChild(em);
     var tt = el("div", "pc-title");
     tt.appendChild(el("b", null, p.code + " · " + p.name));
-    tt.appendChild(el("span", null, c.done + " / " + c.total + " 완료 · 항목을 누르면 바로 체크됩니다"));
+    tt.appendChild(el("span", "pc-dec-sum", "결정 " + c.decided + " / " + c.total + " · " + decisionSummaryText(c)));
     head.appendChild(tt);
     var ma = BOfficeDeskCore.mainAgentOf(p.code);
     if (ma) head.appendChild(el("span", "pc-tag", ma.emoji + " " + ma.name + " 메인"));
@@ -7094,21 +7267,21 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
     } else {
       var ul = el("ul", "pc-list");
       st.tasks.forEach(function (t) {
-        var li = el("li", "task" + (t.done ? " done" : ""));
-        var tick = el("button", "tick", "✓");
-        tick.type = "button";
-        tick.setAttribute("aria-pressed", t.done ? "true" : "false");
-        tick.setAttribute("aria-label", (t.done ? "완료 취소: " : "완료: ") + t.text);
-        tick.addEventListener("click", function () { toggleTask(p.id, t.id); });
-        li.appendChild(tick);
+        var stt = BOfficeDeskCore.taskStatus(t);
+        var li = el("li", "task st-" + stt);
+        li.setAttribute("data-status", stt);
+        li.setAttribute("data-task-id", t.id);
         var main = el("div", "t-main");
         main.appendChild(el("span", "t-text", t.text));
         var meta = el("div", "t-meta");
+        var sb = statusBadgeEl(t);
+        if (sb) meta.appendChild(sb);
         meta.appendChild(sourceBadgeEl(t));
         var db = dueBadgeEl(t, today);
         if (db) meta.appendChild(db);
-        if (String(t.assignee || "") === "ceo") meta.appendChild(el("span", "badge", "대표 체크"));
+        if (String(t.assignee || "") === "ceo" && BOfficeDeskCore.isUndecided(t)) meta.appendChild(el("span", "badge", "대표 체크"));
         main.appendChild(meta);
+        main.appendChild(decisionSeg(p.id, t));
         li.appendChild(main);
         ul.appendChild(li);
       });
@@ -7202,7 +7375,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
     rows.innerHTML = "";
     PARTS.forEach(function (p) {
       var c = counts(p.id);
-      td += c.done; tt += c.total;
+      td += c.decided; tt += c.total;
       var row = document.createElement("button");
       row.type = "button";
       row.className = "prow";
@@ -7214,10 +7387,10 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
       row.appendChild(nm);
       var bar = el("span", "pr-bar");
       var fill = el("i");
-      fill.style.width = (c.total ? Math.round(c.done / c.total * 100) : 0) + "%";
+      fill.style.width = (c.total ? Math.round(c.decided / c.total * 100) : 0) + "%";
       bar.appendChild(fill);
       row.appendChild(bar);
-      row.appendChild(el("span", "pr-num", c.done + "/" + c.total));
+      row.appendChild(el("span", "pr-num", c.decided + "/" + c.total));
       row.addEventListener("click", function () { openPart(p.id); });
       rows.appendChild(row);
     });
@@ -7237,12 +7410,16 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
     var today = todayIso();
     PARTS.forEach(function (p) {
       var ts = state.parts[p.id].tasks.filter(function (t) {
-        if (statusFilter === "open") return !t.done;
-        if (statusFilter === "due") return !t.done && !!t.due;
-        if (statusFilter === "mine") return !t.done && String(t.assignee || "") === "ceo";
+        var undecided = BOfficeDeskCore.isUndecided(t);
+        if (statusFilter === "open") return undecided;
+        if (statusFilter === "due") return undecided && !!t.due;
+        if (statusFilter === "mine") return undecided && String(t.assignee || "") === "ceo";
         if (statusFilter === "today") {
           var iso = BOfficeDeskCore.taskDueIso(t);
-          return !t.done && !!iso && iso <= today;
+          return undecided && !!iso && iso <= today;
+        }
+        if (statusFilter === "done" || statusFilter === "blocked" || statusFilter === "archived") {
+          return BOfficeDeskCore.taskStatus(t) === statusFilter;
         }
         return true;
       });
@@ -7251,39 +7428,39 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
       head.style.margin = "12px 0 2px";
       head.appendChild(el("span", "badge", p.emoji + " " + p.code));
       var cnt = counts(p.id);
-      head.appendChild(el("span", "badge", cnt.done + "/" + cnt.total + " 완료"));
+      head.appendChild(el("span", "badge", cnt.decided + "/" + cnt.total + " 결정"));
       box.appendChild(head);
 
       ts.forEach(function (t) {
-        var row = el("div", "task-row");
-        var chk = el("button", "check-mini" + (t.done ? " on" : ""), "✓");
-        chk.type = "button";
-        chk.setAttribute("aria-label", (t.done ? "완료 취소: " : "완료: ") + t.text);
-        chk.addEventListener("click", function () { toggleTask(p.id, t.id); });
-        row.appendChild(chk);
+        var stt = BOfficeDeskCore.taskStatus(t);
+        var row = el("div", "task-row st-" + stt);
+        row.setAttribute("data-status", stt);
+        row.setAttribute("data-task-id", t.id);
         var main = el("div", "tr-main");
         var txt = el("div", "tr-text", t.text);
-        if (t.done) { txt.style.color = "#98a2b0"; txt.style.textDecoration = "line-through"; }
         txt.style.cursor = "pointer";
         txt.title = "파트 상세 열기";
         txt.addEventListener("click", function () { openPart(p.id); });
         main.appendChild(txt);
-        /* V1.3b — 항목마다 출처 배지(벨라/셀/닷/뮤즈)와 마감일 배지(지남/오늘/예정) */
+        /* V1.3b — 출처 배지(벨라/셀/닷/뮤즈)와 마감일 배지(지남/오늘/예정) + V1.3c 결정 상태 배지 */
         var meta = el("div", "tr-meta");
+        var sb = statusBadgeEl(t);
+        if (sb) meta.appendChild(sb);
         meta.appendChild(sourceBadgeEl(t));
         var db = dueBadgeEl(t, today);
         if (db) meta.appendChild(db);
-        if (String(t.assignee || "") === "ceo" && !t.done) meta.appendChild(el("span", "badge", "대표 체크"));
+        if (String(t.assignee || "") === "ceo" && BOfficeDeskCore.isUndecided(t)) meta.appendChild(el("span", "badge", "대표 체크"));
         main.appendChild(meta);
+        main.appendChild(decisionSeg(p.id, t));
         row.appendChild(main);
         box.appendChild(row);
         shown++;
       });
     });
     if (!shown) {
-      var emptyText = statusFilter === "open" ? "남은 일이 없습니다."
-        : statusFilter === "mine" ? "대표님이 체크할 미완료 항목이 없습니다."
-          : statusFilter === "today" ? "오늘 마감(지난 마감 포함)인 미완료 항목이 없습니다."
+      var emptyText = statusFilter === "open" ? "결정을 기다리는 항목이 없습니다."
+        : statusFilter === "mine" ? "대표님이 결정할 미결정 항목이 없습니다."
+          : statusFilter === "today" ? "오늘 마감(지난 마감 포함)인 미결정 항목이 없습니다."
             : "해당하는 항목이 없습니다.";
       var e = el("div", "empty", emptyText);
       if (!taskTotal()) {
@@ -7389,7 +7566,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
       var empty = el("li", "empty", "저장된 업무가 없습니다. 아래 버튼으로 예시를 넣거나 직접 추가하세요.");
       empty.setAttribute("data-empty", "1");
       list.appendChild(empty);
-      $("mCount").textContent = "0 / 0 완료";
+      $("mCount").textContent = "0 / 0 결정";
       var seedBox = el("li", "seed-row");
       seedBox.appendChild(seedButton("이 파트 예시 " + (p.tasks || []).length + "개 추가", currentPart));
       seedBox.appendChild(el("span", "hint", "자동으로 만들지 않습니다. 누를 때만 이 기기와 서버에 추가됩니다."));
@@ -7397,20 +7574,20 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
       return;
     }
     st.tasks.forEach(function (t) {
-      var li = el("li", "task" + (t.done ? " done" : ""));
-      var tick = el("button", "tick", "✓");
-      tick.type = "button";
-      tick.setAttribute("aria-pressed", t.done ? "true" : "false");
-      tick.setAttribute("aria-label", (t.done ? "완료 취소: " : "완료: ") + t.text);
-      tick.addEventListener("click", function () { toggleTask(currentPart, t.id); });
-      li.appendChild(tick);
+      var stt = BOfficeDeskCore.taskStatus(t);
+      var li = el("li", "task st-" + stt);
+      li.setAttribute("data-status", stt);
+      li.setAttribute("data-task-id", t.id);
       var main = el("div", "t-main");
       main.appendChild(el("span", "t-text", t.text));
       var mmeta = el("div", "t-meta");
+      var msb = statusBadgeEl(t);
+      if (msb) mmeta.appendChild(msb);
       mmeta.appendChild(sourceBadgeEl(t));
       var mdb = dueBadgeEl(t, todayIso());
       if (mdb) mmeta.appendChild(mdb);
       main.appendChild(mmeta);
+      main.appendChild(decisionSeg(currentPart, t));
       li.appendChild(main);
       var del = el("button", "del", "✕");
       del.type = "button";
@@ -7420,7 +7597,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
       list.appendChild(li);
     });
     var c = counts(currentPart);
-    $("mCount").textContent = c.done + " / " + c.total + " 완료";
+    $("mCount").textContent = c.decided + " / " + c.total + " 결정 · " + decisionSummaryText(c);
   }
 
   function closeModal() {
@@ -7429,18 +7606,30 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
     currentPart = null;
   }
 
-  function toggleTask(partId, taskId) {
+  /* V1.3c — 결정 변경의 유일한 진입점. status 는 'done'(승인) · 'blocked'(보류) · 'archived'(패스).
+     이미 선택된 결정을 다시 누르면 nextDecisionStatus 가 'open'(미결정)으로 되돌린다. */
+  function setTaskDecision(partId, taskId, status) {
     if (!requireWriteTab()) return;
+    if (!state || !state.parts[partId]) return;
     var ts = state.parts[partId].tasks;
     var hit = null;
-    for (var i = 0; i < ts.length; i++) {
-      if (ts[i].id === taskId) { ts[i].done = !ts[i].done; hit = ts[i]; break; }
-    }
+    for (var i = 0; i < ts.length; i++) { if (ts[i].id === taskId) { hit = ts[i]; break; } }
+    if (!hit) return;
+    var cur = BOfficeDeskCore.taskStatus(hit);
+    var next = BOfficeDeskCore.nextDecisionStatus(cur, status);
+    if (next === cur) return;
+    hit.status = next;
+    hit.done = next === "done";
     save();
     renderCards();
     renderStatus();
     if (currentPart) renderModalTasks();
-    if (hit) cloudTaskUpdated(partId, hit);
+    cloudTaskUpdated(partId, hit);
+  }
+
+  /* 구버전 호환 — 미결정이면 승인(done), 이미 승인이면 미결정(open). */
+  function toggleTask(partId, taskId) {
+    setTaskDecision(partId, taskId, "done");
   }
 
   function addTask(partId, text) {
@@ -7460,7 +7649,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = BOfficeDes
       }
     }
     var ts = state.parts[partId].tasks;
-    var task = { id: partId + "-" + Date.now().toString(36), text: text, due: due, done: false,
+    var task = { id: partId + "-" + Date.now().toString(36), text: text, due: due, done: false, status: "open",
       dbId: null, version: 0, sync: "pending", metadata: {},
       dueDate: due ? parseDue(due) : null, assignee: "pickle", source: "web" };
     ts.push(task);
